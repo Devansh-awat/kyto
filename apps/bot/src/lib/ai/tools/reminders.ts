@@ -114,6 +114,75 @@ function describeTrigger(trigger: ReminderTrigger | null): string {
   return 'on a call to its webhook URL';
 }
 
+// Required, never defaulted: with 'message' as a silent default a research
+// brief ("read the channels, search the web, post the report") was saved as a
+// message reminder and its instructions were posted verbatim every day (#293).
+const kindSchema = z
+  .enum(['message', 'script', 'bash', 'agent'])
+  .describe(
+    "What runs each fire. 'message' posts `text` VERBATIM and runs nothing. If `text` is instructions to carry out (research, check, summarize, report back), the kind is 'agent'."
+  );
+
+const replyInThreadSchema = z
+  .boolean()
+  .optional()
+  .describe(
+    "Post each fire as a reply in THIS thread (the one this conversation is in) instead of a new top-level message. Use it whenever the person says 'here', 'in this thread' or 'post it here'. It implies channelId = this conversation's channel; not available in a DM."
+  );
+
+/** What one fire does, said in the tool's result so the model can't misread it. */
+const KIND_EFFECT: Record<Reminder['kind'], string> = {
+  agent: 'runs your text as instructions and posts its reply',
+  bash: 'runs the command and posts its output',
+  message: 'posts your text VERBATIM (it runs nothing)',
+  script: 'fetches the URL and posts its content',
+};
+
+function describeTarget({
+  channelId,
+  replyThreadTs,
+}: {
+  channelId: string | null;
+  replyThreadTs: string | null;
+}): string {
+  if (!channelId) {
+    return 'in a DM to the person who asked';
+  }
+  return replyThreadTs
+    ? `as a reply in the thread ${replyThreadTs} of <#${channelId}>`
+    : `as a NEW top-level message in <#${channelId}>`;
+}
+
+/**
+ * The channel and thread `replyInThread` means: the thread this message is in.
+ * A channel the model named must be that thread's channel, or the reply would
+ * land in a thread that isn't there.
+ */
+function resolveReplyThread({
+  channelId,
+  message,
+}: {
+  channelId: string | null;
+  message: Message;
+}): { channelId: string; replyThreadTs: string } | { error: string } {
+  const here = slack.decodeThreadId(message.threadId);
+  if (here.channel.startsWith('D')) {
+    return {
+      error:
+        "replyInThread only works in a channel; a DM reminder already lands in the asker's DM.",
+    };
+  }
+  if (channelId && channelId !== here.channel) {
+    return {
+      error: `replyInThread posts into the thread you're in now, which is in <#${here.channel}>, not <#${channelId}>. Drop channelId to post here, or drop replyInThread to post top-level there.`,
+    };
+  }
+  if (!here.threadTs) {
+    return { error: "There's no thread here to reply in." };
+  }
+  return { channelId: here.channel, replyThreadTs: here.threadTs };
+}
+
 const SLACK_ID = /^[A-Z0-9]{6,}$/;
 const SLACK_TS = /^\d{9,}\.\d+$/;
 const MAX_THRESHOLD = 10_000;
@@ -148,10 +217,7 @@ An 'agent' reminder receives the event (the message text, the reaction, the webh
         .describe(
           "The message to post, or for kind 'agent' the instructions to follow."
         ),
-      kind: z
-        .enum(['message', 'script', 'bash', 'agent'])
-        .optional()
-        .describe("What runs each fire. Defaults to 'message'."),
+      kind: kindSchema,
       command: z
         .string()
         .min(1)
@@ -168,6 +234,7 @@ An 'agent' reminder receives the event (the message text, the reaction, the webh
         .describe(
           'Post into this channel (id or #name) instead of DMing. Only a channel the asker and kyto are both in, where ordinary members may post.'
         ),
+      replyInThread: replyInThreadSchema,
       editors: editorsSchema,
       maxRuns: z
         .number()
@@ -234,7 +301,7 @@ An 'agent' reminder receives the event (the message text, the reaction, the webh
         .describe("'github': event names, optionally .action; empty = any."),
     }),
     execute: async (input) => {
-      const kind = input.kind ?? 'message';
+      const { kind } = input;
       if (kind === 'bash' && !input.command) {
         return { error: "kind 'bash' requires a command.", success: false };
       }
@@ -249,9 +316,17 @@ An 'agent' reminder receives the event (the message text, the reaction, the webh
       if ('error' in built) {
         return { error: built.error, success: false };
       }
-      const targetChannel = input.channelId
+      const named = input.channelId
         ? toRawSlackChannelId(input.channelId)
         : null;
+      const thread = input.replyInThread
+        ? resolveReplyThread({ channelId: named, message })
+        : null;
+      if (thread && 'error' in thread) {
+        return { error: thread.error, success: false };
+      }
+      const targetChannel = thread?.channelId ?? named;
+      const replyThreadTs = thread?.replyThreadTs ?? null;
       const channelRefusal =
         targetChannel &&
         (await reminderChannelRefusal({
@@ -270,6 +345,7 @@ An 'agent' reminder receives the event (the message text, the reaction, the webh
           editorUserIds: parsedEditors.editors,
           kind,
           maxRuns: input.maxRuns ?? null,
+          replyThreadTs,
           schedule: { recurrence: 'event' },
           text: input.text,
           threadId:
@@ -280,12 +356,11 @@ An 'agent' reminder receives the event (the message text, the reaction, the webh
           webhookSecret: needsSecret ? randomBytes(24).toString('hex') : null,
         });
         await refreshEventReminders();
-        const where = targetChannel ? `in <#${targetChannel}>` : 'via DM';
         const counted =
           built.trigger.source === 'slack_replies' ||
           (built.trigger.source === 'slack_reaction' &&
             built.trigger.minReactions);
-        const summary = `Set up a ${kind} reminder ${describeTrigger(built.trigger)}, posting ${where}. ${counted ? 'Fires once per message or thread.' : `Fires at most once every ${EVENT_COOLDOWN_SECONDS_BY_KIND[kind] / 60} min.`}`;
+        const summary = `Set up a ${kind} reminder ${describeTrigger(built.trigger)}: each fire ${KIND_EFFECT[kind]}, ${describeTarget({ channelId: targetChannel, replyThreadTs })}. ${counted ? 'Fires once per message or thread.' : `Fires at most once every ${EVENT_COOLDOWN_SECONDS_BY_KIND[kind] / 60} min.`}`;
         if (!needsSecret) {
           return { id: reminder.id, success: true, summary };
         }
@@ -487,7 +562,7 @@ export function scheduleRecurringReminderTool({
     description: `Schedule a RECURRING task for the user who sent the current message: kyto repeatedly posts on the schedule until cancelled or its run cap is reached. By default it DMs that user; it may instead post in a channel they and kyto are both in. For a one-time reminder, use scheduleReminder instead.
 
 Four kinds, each recomputing its message at fire time except 'message':
-- 'message' (default): posts \`text\` verbatim. Min interval 60s.
+- 'message': posts \`text\` verbatim and nothing else. Min interval 60s.
 - 'script': fetches \`url\` and posts its content, prefixed by \`text\`. Min interval 60s.
 - 'bash': runs \`command\` and posts its exact stdout/stderr, prefixed by \`text\`. It runs in THIS THREAD'S sandbox, which persists. So write a script to a file now, and the reminder can run it on every fire. Min interval 5 minutes.
 - 'agent': runs \`text\` as instructions for a headless kyto with the full toolset (it can search, read Slack history, run bash, and decide what to say), and posts whatever it replies. Use this when the message must be computed fresh each time. Min interval 1 hour, since each fire is a real model run.
@@ -503,10 +578,7 @@ An 'agent' job that sends, edits or deletes a message AS its creator (sendAsUser
         .describe(
           "The message to post, or for kind 'agent' the instructions to follow."
         ),
-      kind: z
-        .enum(['message', 'script', 'bash', 'agent'])
-        .optional()
-        .describe("What runs each fire. Defaults to 'message'."),
+      kind: kindSchema,
       command: z
         .string()
         .min(1)
@@ -523,6 +595,7 @@ An 'agent' job that sends, edits or deletes a message AS its creator (sendAsUser
         .describe(
           'Post into this channel (id or #name) instead of DMing. Only a channel the asker and kyto are both in, where ordinary members may post.'
         ),
+      replyInThread: replyInThreadSchema,
       editors: editorsSchema,
       maxRuns: z
         .number()
@@ -539,10 +612,11 @@ An 'agent' job that sends, edits or deletes a message AS its creator (sendAsUser
     }),
     execute: async ({
       text,
-      kind = 'message',
+      kind,
       command,
       url,
       channelId,
+      replyInThread,
       editors,
       maxRuns,
       recurrence,
@@ -578,7 +652,15 @@ An 'agent' job that sends, edits or deletes a message AS its creator (sendAsUser
         return { error: built.error, success: false };
       }
 
-      const targetChannel = channelId ? toRawSlackChannelId(channelId) : null;
+      const named = channelId ? toRawSlackChannelId(channelId) : null;
+      const thread = replyInThread
+        ? resolveReplyThread({ channelId: named, message })
+        : null;
+      if (thread && 'error' in thread) {
+        return { error: thread.error, success: false };
+      }
+      const targetChannel = thread?.channelId ?? named;
+      const replyThreadTs = thread?.replyThreadTs ?? null;
       const channelRefusal =
         targetChannel &&
         (await reminderChannelRefusal({
@@ -596,6 +678,7 @@ An 'agent' job that sends, edits or deletes a message AS its creator (sendAsUser
           editorUserIds: parsedEditors.editors,
           kind,
           maxRuns: maxRuns ?? null,
+          replyThreadTs,
           schedule: built.schedule,
           text,
           // A 'bash' reminder reuses this thread's persistent sandbox, and an
@@ -605,7 +688,6 @@ An 'agent' job that sends, edits or deletes a message AS its creator (sendAsUser
           url: url ?? null,
           userId: message.author.userId,
         });
-        const where = targetChannel ? `in <#${targetChannel}>` : 'via DM';
         const cap = maxRuns ? `, up to ${maxRuns} time(s)` : '';
         const shared = parsedEditors.editors
           ? ` Editable by ${parsedEditors.editors.map((id) => `<@${id}>`).join(', ')}.`
@@ -614,7 +696,7 @@ An 'agent' job that sends, edits or deletes a message AS its creator (sendAsUser
           id: reminder.id,
           nextRunAt: reminder.nextRunAt.toISOString(),
           success: true,
-          summary: `Scheduled a recurring ${kind} (${recurrence}) reminder ${where}${cap}. Next fires ${reminder.nextRunAt.toISOString()}.${shared}`,
+          summary: `Scheduled a recurring ${kind} reminder (${recurrence}${cap}): each fire ${KIND_EFFECT[kind]}, ${describeTarget({ channelId: targetChannel, replyThreadTs })}. Next fires ${reminder.nextRunAt.toISOString()}.${shared}`,
         };
       } catch (error) {
         return { error: errorMessage(error), success: false };
@@ -655,6 +737,12 @@ You may only edit a reminder the person you are talking to created, or one they 
         .describe(
           'Post into this channel (id or #name) instead of DMing; same rule as when creating.'
         ),
+      replyInThread: z
+        .boolean()
+        .optional()
+        .describe(
+          "true: from now on post each fire as a reply in THIS thread (moves the reminder to this conversation's channel if needed). false: back to new top-level messages. Moving it to another channel without this drops the thread."
+        ),
       editors: editorsSchema,
       maxRuns: z
         .number()
@@ -677,6 +765,7 @@ You may only edit a reminder the person you are talking to created, or one they 
       command,
       url,
       channelId,
+      replyInThread,
       editors,
       maxRuns,
       recurrence,
@@ -776,7 +865,14 @@ You may only edit a reminder the person you are talking to created, or one they 
       }
       // Checked against the CREATOR: the reminder posts as their job, so an
       // editor can't send it somewhere its creator couldn't post.
-      const targetChannel = channelId ? toRawSlackChannelId(channelId) : null;
+      const named = channelId ? toRawSlackChannelId(channelId) : null;
+      const thread = replyInThread
+        ? resolveReplyThread({ channelId: named, message })
+        : null;
+      if (thread && 'error' in thread) {
+        return { error: thread.error, success: false };
+      }
+      const targetChannel = thread?.channelId ?? named;
       const channelRefusal =
         targetChannel &&
         (await reminderChannelRefusal({
@@ -795,6 +891,11 @@ You may only edit a reminder the person you are talking to created, or one they 
           id,
           kind,
           maxRuns,
+          // undefined keeps it, unless the channel moved (updateReminderRow).
+          replyThreadTs:
+            replyInThread === undefined
+              ? undefined
+              : (thread?.replyThreadTs ?? null),
           schedule,
           text,
           url: url ?? undefined,
@@ -805,7 +906,7 @@ You may only edit a reminder the person you are talking to created, or one they 
         return {
           nextRunAt: updated.nextRunAt.toISOString(),
           success: true,
-          summary: `Updated the ${updated.kind} reminder (${describeSchedule(updated)}). Next fires ${updated.nextRunAt.toISOString()}. This is read back from the saved row, so it IS the confirmation: no need to list it again.`,
+          summary: `Updated the ${updated.kind} reminder (${describeSchedule(updated)}): each fire ${KIND_EFFECT[updated.kind]}, ${describeTarget(updated)}. Next fires ${updated.nextRunAt.toISOString()}. This is read back from the saved row, so it IS the confirmation: no need to list it again.`,
         };
       } catch (error) {
         return { error: errorMessage(error), success: false };
@@ -835,7 +936,7 @@ export function listRemindersTool({ message }: { message: Message }) {
             ? `${row.runCount}/${row.maxRuns}`
             : `${row.runCount}`,
           schedule: describeSchedule(row),
-          target: row.channelId ? `<#${row.channelId}>` : 'DM',
+          target: describeTarget(row),
           text: row.text,
           // A webhook's URL is its key: only to its creator, only in a DM.
           ...(row.webhookSecret &&

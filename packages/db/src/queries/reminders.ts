@@ -1,4 +1,5 @@
 import { and, eq, isNull, lte, or, sql } from 'drizzle-orm';
+import type { PgUpdateSetSource } from 'drizzle-orm/pg-core';
 import { db } from '../client';
 import {
   type NewReminder,
@@ -23,6 +24,7 @@ export async function createReminder(input: {
   text: string;
   schedule: ReminderSchedule;
   channelId?: string | null;
+  replyThreadTs?: string | null;
   editorUserIds?: string[] | null;
   maxRuns?: number | null;
   kind?: ReminderKind;
@@ -40,6 +42,7 @@ export async function createReminder(input: {
     asUserApproval: input.asUserApproval ?? 'ask',
     text: input.text,
     channelId: input.channelId ?? null,
+    replyThreadTs: input.channelId ? (input.replyThreadTs ?? null) : null,
     maxRuns: input.maxRuns ?? null,
     kind: input.kind ?? 'message',
     command: input.command ?? null,
@@ -120,13 +123,20 @@ export async function updateReminder(input: {
   command?: string | null;
   url?: string | null;
   channelId?: string | null;
+  replyThreadTs?: string | null;
   editorUserIds?: string[] | null;
   maxRuns?: number | null;
   schedule?: ReminderSchedule;
   asUserApproval?: 'always' | 'ask' | 'next';
 }): Promise<Reminder | null> {
   const { id, schedule, ...rest } = input;
-  const patch: Partial<NewReminder> = { ...rest };
+  const patch: PgUpdateSetSource<typeof reminders> = { ...rest };
+  // A reply thread belongs to one channel: moving the reminder (the App Home
+  // editor resends the channel on every save) drops it unless a new one is
+  // set in the same edit, or the reply would target a ts that isn't there.
+  if (input.channelId !== undefined && input.replyThreadTs === undefined) {
+    patch.replyThreadTs = sql`case when ${reminders.channelId} is not distinct from ${input.channelId} then ${reminders.replyThreadTs} else null end`;
+  }
   if (schedule) {
     Object.assign(patch, scheduleColumns(schedule));
     // A new schedule takes effect from now, not from the old next-run instant.

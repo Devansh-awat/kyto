@@ -5,6 +5,7 @@ import {
 } from '@repo/db/queries';
 import type { KytoBot as Chat } from '@/harness/bot';
 import { fetchUrlText } from '@/lib/ai/tools/url';
+import { slack } from '@/lib/chat';
 import { type ResolvedIdentity, resolveIdentity } from '@/lib/identity';
 import logger from '@/lib/logger';
 import { runReminderAgent } from '@/lib/reminders/agent';
@@ -171,9 +172,15 @@ export async function fireReminder({
       await Bun.sleep(delayMs);
     }
     try {
-      // A channel target posts into that channel; otherwise DM the user.
+      // A channel target posts into that channel (into its thread when the
+      // reminder was set up to reply there); otherwise DM the user.
       const target = reminder.channelId
-        ? bot.channel(reminder.channelId)
+        ? bot.thread(
+            slack.encodeThreadId({
+              channel: reminder.channelId,
+              threadTs: reminder.replyThreadTs ?? '',
+            })
+          )
         : await bot.openDM(reminder.userId);
       await target.post({
         iconEmoji: identity.iconEmoji,

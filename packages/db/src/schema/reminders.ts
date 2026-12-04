@@ -111,6 +111,10 @@ export const reminders = pgTable(
     threadId: text('thread_id'),
     // Where the reminder fires: a channel id (raw C…/G…) or null = DM the user.
     channelId: text('channel_id'),
+    // Post each fire as a reply in this thread of `channelId` (its root ts)
+    // instead of a new top-level message. Null = top-level. Cleared whenever
+    // `channelId` changes, since a ts only means something in its own channel.
+    replyThreadTs: text('reply_thread_ts'),
     // Optional cap: stop (deactivate) after this many fires. Null = forever.
     maxRuns: integer('max_runs'),
     runCount: integer('run_count').notNull().default(0),

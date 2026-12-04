@@ -272,9 +272,12 @@ async function runAgent(
       ...Object.keys(built.tools).filter((name) => words.has(name)),
     ]);
 
+    const placement = reminder.replyThreadTs
+      ? `as a reply in the thread whose root ts is ${reminder.replyThreadTs}; earlier runs' reports are in that thread too`
+      : 'as a new top-level message';
     const prompt = `${reminder.text}\n\n<output_destination>${
       reminder.channelId
-        ? `the channel <#${reminder.channelId}> (id ${reminder.channelId}), as a new top-level message`
+        ? `the channel <#${reminder.channelId}> (id ${reminder.channelId}), ${placement}`
         : `a DM to <@${reminder.userId}> (id ${reminder.userId}), the person who set this job up`
     }</output_destination>`;
     const result = streamAttempt({
@@ -295,9 +298,14 @@ async function runAgent(
       if (!target) {
         return false;
       }
-      return reminder.channelId
-        ? target.match(CONVERSATION_ID)?.[0] === reminder.channelId
-        : target.match(USER_ID)?.[0] === reminder.userId;
+      if (!reminder.channelId) {
+        return target.match(USER_ID)?.[0] === reminder.userId;
+      }
+      // A top-level post doesn't stand in for the reply a thread reminder owes.
+      return (
+        target.match(CONVERSATION_ID)?.[0] === reminder.channelId &&
+        (!reminder.replyThreadTs || target.includes(reminder.replyThreadTs))
+      );
     };
     let text = '';
     const actions: string[] = [];
