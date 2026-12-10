@@ -23,6 +23,8 @@ const MIN_INTERVAL_SECONDS_BY_KIND: Record<ReminderKind, number> = {
   script: MIN_INTERVAL_SECONDS_DEFAULT,
 };
 
+const MINUTES_PER_HOUR = 60;
+
 export type Recurrence = 'interval' | 'daily' | 'weekly' | 'cron';
 
 export interface ScheduleArgs {
@@ -96,6 +98,28 @@ export function buildSchedule(
       };
     }
     return { ok: true, schedule: { intervalSeconds, recurrence: 'interval' } };
+  }
+  // A daily/weekly time is stored as minutes past UTC midnight, so "16:00 in
+  // Berlin" came out an hour off and drifted again at every DST change (#269).
+  // With a timezone it becomes the same schedule as a cron read in that zone.
+  if (
+    (recurrence === 'daily' || recurrence === 'weekly') &&
+    args.timezone &&
+    args.timezone !== 'UTC' &&
+    timeOfDayMinutes !== undefined &&
+    (recurrence === 'daily' || weekday !== undefined)
+  ) {
+    const minute = timeOfDayMinutes % MINUTES_PER_HOUR;
+    const hour = Math.floor(timeOfDayMinutes / MINUTES_PER_HOUR);
+    const day = recurrence === 'weekly' ? String(weekday) : '*';
+    return buildSchedule(
+      {
+        cron: `${minute} ${hour} * * ${day}`,
+        recurrence: 'cron',
+        timezone: args.timezone,
+      },
+      kind
+    );
   }
   if (recurrence === 'daily') {
     if (timeOfDayMinutes === undefined) {

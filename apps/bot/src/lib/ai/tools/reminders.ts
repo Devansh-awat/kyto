@@ -566,7 +566,7 @@ const scheduleFields = {
     .max(64)
     .optional()
     .describe(
-      "For 'cron': the IANA timezone the expression is read in, e.g. 'Asia/Kolkata', 'America/New_York'. Defaults to UTC. Use the asker's timezone when you know it."
+      "The IANA timezone the time is read in, for 'cron', 'daily' and 'weekly', e.g. 'Europe/Berlin', 'Asia/Kolkata'. Defaults to UTC. ALWAYS pass the asker's timezone when they give a local time: then timeOfDayMinutes/weekday are THEIR local time and daylight saving is handled."
     ),
   intervalSeconds: z
     .number()
@@ -584,7 +584,7 @@ const scheduleFields = {
     .max(MINUTES_PER_DAY - 1)
     .optional()
     .describe(
-      "Required when recurrence is 'daily' or 'weekly'. Minutes since UTC midnight, e.g. 9:00 UTC = 540."
+      "Required when recurrence is 'daily' or 'weekly'. Minutes since midnight in `timezone` (UTC if none), e.g. 9:00 = 540."
     ),
   weekday: z
     .number()
@@ -593,7 +593,7 @@ const scheduleFields = {
     .max(6)
     .optional()
     .describe(
-      "Required when recurrence is 'weekly'. 0 = Sunday through 6 = Saturday, UTC."
+      "Required when recurrence is 'weekly'. 0 = Sunday through 6 = Saturday, in `timezone` (UTC if none)."
     ),
 };
 
@@ -650,7 +650,7 @@ An 'agent' job that sends, edits or deletes a message AS its creator (sendAsUser
       recurrence: z
         .enum(['interval', 'daily', 'weekly', 'cron'])
         .describe(
-          "'interval' repeats every N seconds; 'daily' fires once a day at a UTC time; 'weekly' fires once a week on a UTC weekday+time; 'cron' follows a cron expression in a timezone (anything else: weekdays only, the 1st of the month, twice a day)."
+          "'interval' repeats every N seconds; 'daily' fires once a day at a time; 'weekly' once a week on a weekday+time (both in `timezone`, default UTC); 'cron' follows a cron expression in a timezone (anything else: weekdays only, the 1st of the month, twice a day)."
         ),
       ...scheduleFields,
     }),
@@ -1040,20 +1040,35 @@ export function resumeReminderTool({ message }: { message: Message }) {
 export function cancelReminderTool({ message }: { message: Message }) {
   const isOwner = isOwnerOf(message);
   return tool({
+    // #270: "how can I stop it" was read as "stop it", and the reminder (which
+    // can't be brought back) was deleted. A question gets an answer.
     description:
-      'Cancel a recurring reminder by id (get the id from listReminders). Only reminders the current user created or was named an editor of.',
+      'DELETE a reminder for good, by id (from listReminders); it cannot be undone. Only when the person explicitly TELLS you to cancel/delete/stop it ("cancel it", "stop the reminder", "delete it"). A QUESTION about stopping ("how do I stop it?", "can I turn this off?") is not that: explain how (pause keeps it, cancel deletes it) and offer to do it, then wait for their answer. When they just want a break, use pauseReminder instead. Only reminders the current user created or was named an editor of.',
     inputSchema: z.object({
       id: z.string().min(1),
     }),
     execute: async ({ id }) => {
+      const before = await getReminder(id);
       const cancelled = await cancelReminderRow({
         id,
         isOwner,
         userId: message.author.userId,
       });
-      return cancelled
-        ? { success: true }
-        : { error: NOT_ALLOWED, success: false };
+      if (!(cancelled && before)) {
+        return { error: NOT_ALLOWED, success: false };
+      }
+      // What it was, so a mistaken cancel can be recreated as it was.
+      return {
+        cancelled: {
+          kind: before.kind,
+          schedule: describeSchedule(before),
+          target: describeTarget(before),
+          text: before.text,
+          ...(before.command ? { command: before.command } : {}),
+          ...(before.url ? { url: before.url } : {}),
+        },
+        success: true,
+      };
     },
   });
 }
