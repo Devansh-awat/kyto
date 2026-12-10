@@ -566,7 +566,7 @@ const scheduleFields = {
     .max(64)
     .optional()
     .describe(
-      "The IANA timezone the time is read in, for 'cron', 'daily' and 'weekly', e.g. 'Europe/Berlin', 'Asia/Kolkata'. Defaults to UTC. ALWAYS pass the asker's timezone when they give a local time: then timeOfDayMinutes/weekday are THEIR local time and daylight saving is handled."
+      'Leave this out: the time is read in the asker\'s own timezone from their Slack profile (an edit keeps the reminder\'s zone). Pass an IANA name, e.g. \'America/New_York\', ONLY when the person names another zone ("9am New York time", "in UTC"). timeOfDayMinutes/weekday/cron are local to that zone and daylight saving is handled.'
     ),
   intervalSeconds: z
     .number()
@@ -584,7 +584,7 @@ const scheduleFields = {
     .max(MINUTES_PER_DAY - 1)
     .optional()
     .describe(
-      "Required when recurrence is 'daily' or 'weekly'. Minutes since midnight in `timezone` (UTC if none), e.g. 9:00 = 540."
+      "Required when recurrence is 'daily' or 'weekly'. Minutes since midnight, local to the asker (or `timezone`), e.g. 9:00 = 540."
     ),
   weekday: z
     .number()
@@ -593,7 +593,7 @@ const scheduleFields = {
     .max(6)
     .optional()
     .describe(
-      "Required when recurrence is 'weekly'. 0 = Sunday through 6 = Saturday, in `timezone` (UTC if none)."
+      "Required when recurrence is 'weekly'. 0 = Sunday through 6 = Saturday, local to the asker (or `timezone`)."
     ),
 };
 
@@ -650,7 +650,7 @@ An 'agent' job that sends, edits or deletes a message AS its creator (sendAsUser
       recurrence: z
         .enum(['interval', 'daily', 'weekly', 'cron'])
         .describe(
-          "'interval' repeats every N seconds; 'daily' fires once a day at a time; 'weekly' once a week on a weekday+time (both in `timezone`, default UTC); 'cron' follows a cron expression in a timezone (anything else: weekdays only, the 1st of the month, twice a day)."
+          "'interval' repeats every N seconds; 'daily' fires once a day at a time; 'weekly' once a week on a weekday+time (both in the asker's own timezone unless `timezone` names another); 'cron' follows a cron expression in a timezone (anything else: weekdays only, the 1st of the month, twice a day)."
         ),
       ...scheduleFields,
     }),
@@ -681,13 +681,16 @@ An 'agent' job that sends, edits or deletes a message AS its creator (sendAsUser
       if (!parsedEditors.ok) {
         return { error: parsedEditors.error, success: false };
       }
+      // The model used to pick the zone, and left it out or guessed (#269):
+      // the person's Slack profile is the truth unless they named another.
+      const zone = timezone ?? message.author.timezone ?? 'UTC';
       const built = buildSchedule(
         {
           cron,
           intervalSeconds,
           recurrence,
           timeOfDayMinutes,
-          timezone,
+          timezone: zone,
           weekday,
         },
         kind
@@ -854,13 +857,15 @@ You may only edit a reminder the person you are talking to created, or one they 
 
       let schedule: ReminderSchedule | undefined;
       if (recurrence) {
+        // An editor may live elsewhere: the reminder keeps its own zone.
         const built = buildSchedule(
           {
             cron,
             intervalSeconds,
             recurrence,
             timeOfDayMinutes,
-            timezone,
+            timezone:
+              timezone ?? existing.timezone ?? message.author.timezone ?? 'UTC',
             weekday,
           },
           nextKind
