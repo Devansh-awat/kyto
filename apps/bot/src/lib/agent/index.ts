@@ -123,7 +123,7 @@ import {
   type Escalation,
   rememberUpgrade,
 } from '@/lib/ai/tools/upgrade-model';
-import { buildTools } from '@/lib/ai/toolset';
+import { buildTools, TURN_TOOL_CEILING } from '@/lib/ai/toolset';
 import { runQueuedTurn } from '@/lib/ai/turn-queue';
 import { createCodingMonitor, DELEGATE_NOTE } from '@/lib/anti-coding';
 import { recordByokOutcome, resolveUserRouting } from '@/lib/byok';
@@ -681,6 +681,12 @@ async function executeTurn(
   // Every attempt that failed this turn, so the terminal log line explains the
   // whole fallback walk (which models were tried, and why each one died).
   const attempts: AttemptFailure[] = [];
+  // This turn's tool calls and results (renderTurn's gatheredResults), so an
+  // interrupt can hand them to the follow-up instead of throwing them away.
+  let turnResults: GatheredResult[] = [];
+  // Every model was tried (or the budget ran out) and none answered: the one
+  // ending whose plan may show Slack's "Something went wrong" (#242).
+  let noModelLeft = false;
   let reply: ReturnType<typeof createReply> | undefined;
   let errorStage: AgentErrorStage = 'before_output';
   // The attempt that wrote the reply, for the footer under it: how long the turn
@@ -1110,7 +1116,32 @@ async function executeTurn(
       const carried = [...unanswered, ...(addressed ? [message] : [])]
         .filter(({ id }) => id !== resume.message.id)
         .slice(-MAX_CARRIED_UNANSWERED);
-      runTurn({ ...resume, unanswered: carried }).catch((error: unknown) => {
+      // #286/#287: an interrupt used to throw the cut turn's work away, and its
+      // follow-up redid all of it (a 12-minute review run again, the same repo
+      // list fetched three times). Its tool calls and results now go to the
+      // follow-up as REAL calls, the way a fallback or a restart carries them.
+      // Another person's follow-up never gets what read the asker's private
+      // data, and a `!secret` turn carries nothing either way.
+      const sameAuthor = resume.message.author.userId === message.author.userId;
+      const handOver =
+        reason === 'interrupt' && !secret
+          ? turnResults.filter(
+              (result) => sameAuthor || !isPrivateObservation(result)
+            )
+          : [];
+      runTurn({
+        ...resume,
+        unanswered: carried,
+        ...(handOver.length > 0
+          ? {
+              priorCheckpoint: {
+                at: new Date().toISOString(),
+                results: handOver,
+                text: '',
+              },
+            }
+          : {}),
+      }).catch((error: unknown) => {
         logger.error(
           { err: error, threadId },
           '[agent] failed to run interrupted follow-up turn'
@@ -1170,6 +1201,7 @@ async function executeTurn(
         }),
       getSandboxContext: () => sandboxContext,
       guardCodeTool: codingMonitor.guardTool,
+      maxToolCalls: TURN_TOOL_CEILING,
       message: turnMessage,
       onOutputOnly: () => {
         outputOnly = true;
@@ -1239,6 +1271,9 @@ async function executeTurn(
           `- ${nameField({ name: author.fullName ?? author.userName })}: ${clamp(text, UNANSWERED_PREVIEW_LENGTH)}`
       );
       messageText = `${messageText}\n\n<unanswered_earlier>These earlier messages in the thread were addressed to you, and a newer message interrupted you before you replied to them:\n${lines.join('\n')}\nAnswer them in this reply too, unless the thread has already settled them.</unanswered_earlier>`;
+    }
+    if (!resumed && priorCheckpoint?.results.length) {
+      messageText = `${messageText}\n\n<interrupted_work>A newer message interrupted your previous turn in this thread before it finished. That turn's tool calls and their full results come right after this message, as real calls: they are done and still valid, and any files they made are still in the sandbox. Reuse them, don't run them again. Answer the newer message, and finish the interrupted work too if it still applies.</interrupted_work>`;
     }
     if (resumed) {
       const found = priorCheckpoint?.results.length
@@ -1335,6 +1370,7 @@ async function executeTurn(
     const gatheredResults: GatheredResult[] = [
       ...(priorCheckpoint?.results ?? []),
     ];
+    turnResults = gatheredResults;
     const gatheredKeys = new Set<string>(
       gatheredResults.map(
         (result) => `${result.toolName}:${stableInput(result.input)}`
@@ -2801,6 +2837,7 @@ async function executeTurn(
           throw error;
         }
         if (!retryAttempt) {
+          noModelLeft = true;
           if (router.budgetExhausted) {
             throw new BudgetExhaustedError(router.spendLimitMessage, {
               cause: error,
@@ -3173,6 +3210,7 @@ async function executeTurn(
         // list moves under it.
         onNewMessage: () => moveTodosDown(threadId),
         onPosted: (ts) => planMessages.push(ts),
+        showFailure: () => noModelLeft && !controller.signal.aborted,
         recipientTeamId: slack.teamId ?? '',
         recipientUserId: turnMessage.author.userId,
         taskDisplayMode: 'plan',

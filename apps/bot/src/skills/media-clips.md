@@ -7,6 +7,7 @@ description: 'Editing an image (recolour, tint, resize, crop), and getting a GIF
 
 Someone asking for "the GIF" or "a clip of that" wants a FILE in the thread, not a list of GIF sites you couldn't open.
 
+0. **A reaction GIF by description** ("the GIF of the cat falling off the table"), when there is no source video to cut: GIPHY's API needs a key kyto doesn't have, but its pages don't. `fetchUrl` `https://giphy.com/search/<words-joined-by-dashes>`, take the ids from the `/gifs/<slug>-<ID>` links, download a candidate with `curl -sL -o g.gif https://media.giphy.com/media/<ID>/giphy.gif`, check it is the right one with viewImage (a few candidates in parallel), then uploadFile it. A web search with `site:giphy.com <words>` (domain only, no path) finds older ones.
 1. **Find the source, then make it.** Once you know the video (a YouTube link, a tweet, a page with a video), download it and cut what they asked for yourself:
    - `yt-dlp -f 'bv*[height<=720]+ba/b[height<=720]' -o src.mp4 '<url>'` (add `--download-sections '*0:10-0:20'` for just a part).
    - A GIF: `ffmpeg -ss 10 -t 5 -i src.mp4 -vf "fps=12,scale=480:-1:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse" -loop 0 out.gif`. Keep it under ~15 MB (shorter, smaller or lower fps if not).

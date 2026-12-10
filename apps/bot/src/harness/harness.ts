@@ -1138,6 +1138,10 @@ export class SlackHarness {
       // nothing, and a caller that takes its messages back (a silent turn's
       // plan, #34) needs them anyway.
       onPosted?: (ts: string) => void;
+      // Whether a throw out of the stream is the turn really failing, so its
+      // open cards are left as they were and Slack titles the plan "Something
+      // went wrong". Anything else closes them as done.
+      showFailure?: (error: unknown) => boolean;
       // Per-message identity override (needs chat:write.customize). Used so a
       // subagent's own streamed message posts as "kyto subagent" + its icon.
       username?: string;
@@ -1463,26 +1467,32 @@ export class SlackHarness {
         );
       }
     };
-    // A message ALWAYS stops with every card it holds closed as done, whatever
-    // ended it, a model provider's failure included (owner's call 2026-12-10,
-    // #242: Slack's "Something went wrong" headline is never to be shown; what
-    // failed is said in the reply instead).
+    // A message stops with every card it holds closed as done, whatever ended
+    // it, EXCEPT a turn that failed outright (`showFailure`, #242: no model
+    // was left to answer). A provider failing mid-turn while another model
+    // finishes it is not that: a successful turn once showed "Something went
+    // wrong" on a length rotation.
     const stopStreamer = async ({
+      failed = false,
       final,
       settle: given = [],
     }: {
+      /** The turn itself failed: its cards keep the statuses it gave them. */
+      failed?: boolean;
       final: boolean;
       /** Chunks that finish the message's open cards. */
       settle?: StreamChunk[];
     }): Promise<void> => {
-      const settle = [
-        ...given.map((chunk) =>
-          chunk.type === 'task_update' && chunk.status !== 'complete'
-            ? { ...chunk, status: 'complete' as const }
-            : chunk
-        ),
-        ...closingChunks(given),
-      ];
+      const settle = failed
+        ? given
+        : [
+            ...given.map((chunk) =>
+              chunk.type === 'task_update' && chunk.status !== 'complete'
+                ? { ...chunk, status: 'complete' as const }
+                : chunk
+            ),
+            ...closingChunks(given),
+          ];
       // Cards went out in this stream if any are being closed: a text-only
       // latch later in the turn must not leave them open.
       const closesCards = settle.some((chunk) => chunk.type === 'task_update');
@@ -1723,6 +1733,7 @@ export class SlackHarness {
     // of the appends (its card budget and onRotate must see them in order).
     let pending: Promise<IteratorResult<string | StreamChunk>> | undefined;
     let cutShort = false;
+    let failedOutright = false;
     try {
       while (true) {
         pending ??= iterator.next();
@@ -1779,8 +1790,10 @@ export class SlackHarness {
         await iterator.return?.().catch(() => undefined);
       }
       // A turn cut mid-card would leave the card `in_progress`, drawn as
-      // "Something went wrong": the stop closes it as done, whatever the cut.
+      // "Something went wrong": the stop closes it as done, unless the turn
+      // failed outright.
       cutShort = true;
+      failedOutright = options.showFailure?.(error) ?? false;
       throw error;
     } finally {
       // A block that never closed gives back the reply it held (#223).
@@ -1798,6 +1811,7 @@ export class SlackHarness {
         await postRefusedText();
       } else {
         await stopStreamer({
+          failed: failedOutright,
           final: true,
           settle: cutShort ? options.onRotate?.() : undefined,
         });

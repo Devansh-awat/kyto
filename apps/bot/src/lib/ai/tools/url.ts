@@ -62,6 +62,8 @@ const permalinkSchema = z.looseObject({
   permalink: z.string().optional(),
 });
 
+const MAX_PERMALINKS = 50;
+
 function channelIdFromThread(thread: Thread): string | undefined {
   const [platform, channelId] = thread.id.split(':');
   return platform === 'slack' ? channelId : undefined;
@@ -76,18 +78,23 @@ export function getPermalinkTool({
 }) {
   return tool({
     description:
-      "Get a shareable Slack permalink for a message, e.g. to reference it elsewhere: in this channel by default, or in any channel the asker can read. If it fails, don't build a link by hand; say you couldn't get one.",
+      "Get shareable Slack permalinks for messages, e.g. to cite them: in this channel by default, or in any channel the asker can read. Citing several messages? Pass ALL their ts in ONE call (`messageTs` takes a list), not one call each. If a link fails, don't build it by hand; say you couldn't get one.",
     inputSchema: z.object({
       channelId: z
         .string()
         .optional()
         .describe(
-          "The message's channel id; omit for the current channel. Needed for a message found elsewhere (e.g. by searchSlack)."
+          "The messages' channel id; omit for the current channel. Needed for a message found elsewhere (e.g. by searchSlack)."
         ),
+      // #263: a summary citing 10 messages ran 10 serial calls, 2-4s each.
       messageTs: z
-        .string()
-        .min(1)
-        .describe('Timestamp (ts) of the message, e.g. 1781599802.270109.'),
+        .union([
+          z.string().min(1),
+          z.array(z.string().min(1)).min(1).max(MAX_PERMALINKS),
+        ])
+        .describe(
+          `Timestamp (ts) of the message, e.g. 1781599802.270109, or a list of up to ${MAX_PERMALINKS} ts in that channel.`
+        ),
     }),
     execute: async ({ channelId: requested, messageTs }) => {
       try {
@@ -108,19 +115,38 @@ export function getPermalinkTool({
         ) {
           return { error: PRIVATE_CHANNEL_REFUSAL, success: false };
         }
-        const result = permalinkSchema.parse(
-          await slack.webClient.apiCall('chat.getPermalink', {
-            channel: channelId,
-            message_ts: messageTs,
+        const wanted = typeof messageTs === 'string' ? [messageTs] : messageTs;
+        const links = await Promise.all(
+          wanted.map(async (ts) => {
+            const result = permalinkSchema.parse(
+              await slack.webClient
+                .apiCall('chat.getPermalink', {
+                  channel: channelId,
+                  message_ts: ts,
+                })
+                .catch((error: unknown) => ({
+                  error: errorMessage(error),
+                  ok: false,
+                }))
+            );
+            return result.ok && result.permalink
+              ? { permalink: result.permalink, ts }
+              : { error: result.error ?? 'unknown', ts };
           })
         );
-        if (!(result.ok && result.permalink)) {
-          return {
-            error: `Could not get permalink: ${result.error ?? 'unknown'}`,
-            success: false,
-          };
+        const [only] = links;
+        if (typeof messageTs === 'string' && only) {
+          return 'permalink' in only
+            ? { permalink: only.permalink, success: true }
+            : {
+                error: `Could not get permalink: ${only.error}`,
+                success: false,
+              };
         }
-        return { permalink: result.permalink, success: true };
+        return {
+          permalinks: links,
+          success: links.some((link) => 'permalink' in link),
+        };
       } catch (error) {
         logger.warn({ error: errorMessage(error) }, '[getPermalink] failed');
         return { error: errorMessage(error), success: false };

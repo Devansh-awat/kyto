@@ -83,6 +83,10 @@ async function main(): Promise<void> {
           // so the model cannot install them at runtime.
           'dnsutils',
           'whois',
+          // OCR: vision models misread small print and logos, and a leading
+          // question made one "see" the text it was asked about (#291).
+          'tesseract-ocr',
+          'tesseract-ocr-eng',
           'sudo',
           // A real display for the stealth browser: some anti-bot checks flag
           // headless Chromium even with CloakBrowser's fingerprint patches. The

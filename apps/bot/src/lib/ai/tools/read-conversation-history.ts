@@ -16,6 +16,67 @@ import {
   markStoredSelfMention,
 } from './utils';
 
+// #296: one status table over 11 submissions took 28 calls, one per thread.
+const MAX_BATCH_THREADS = 20;
+// #204: a whole thread for an export, every page, in one call.
+const MAX_ALL_MESSAGES = 2000;
+const ALL_PAGES = 20;
+const reactionsSchema = z
+  .array(z.looseObject({ count: z.number().optional(), name: z.string() }))
+  .catch([]);
+
+const readSchema = z.object({
+  permalink: z
+    .string()
+    .optional()
+    .describe(
+      'A Slack message link (https://….slack.com/archives/C…/p…), pasted whole. Reads the thread that message is in; channelId and threadTs are then not needed. Prefer this to converting a link by hand.'
+    ),
+  channelId: z.string().optional(),
+  threadId: z.string().optional(),
+  threadTs: z.string().optional(),
+  limit: z
+    .number()
+    .int()
+    .min(1)
+    .max(200)
+    .default(40)
+    .describe(
+      'How many messages, counted back from the NEWEST. Max 200: for a whole thread use `all`, for a channel `since`.'
+    ),
+  all: z
+    .boolean()
+    .optional()
+    .describe(
+      `A THREAD only: every message in it, all pages (up to ${MAX_ALL_MESSAGES}), for an export or a full count. limit is ignored.`
+    ),
+  after: z
+    .string()
+    .optional()
+    .describe(
+      "A message ts: only messages posted after it. To poll for replies to your own post, pass that post's ts: one call per check."
+    ),
+  since: z
+    .string()
+    .optional()
+    .describe(
+      'CHANNEL history only: a time window like "14d", "36h", "2w" or a date (2026-11-01, UTC). Pages the channel back to then in this one call (up to 1000 messages) and says whether it got all of it and the range it covered. Instead of cursor-paging by hand.'
+    ),
+  includeThreads: z
+    .boolean()
+    .optional()
+    .describe(
+      'With `since`: also read the replies of the threads in the window (up to 60 threads), each reply placed after its thread starter.'
+    ),
+  cursor: z
+    .string()
+    .optional()
+    .describe(
+      'The `nextCursor` from a previous readConversationHistory response, verbatim. NOT a message ts: to start at a message, pass it as threadTs or permalink.'
+    ),
+});
+type ReadArgs = z.infer<typeof readSchema>;
+
 export function readConversationHistoryTool({
   askerUserId,
   currentThreadId,
@@ -23,228 +84,237 @@ export function readConversationHistoryTool({
   askerUserId: string;
   currentThreadId: string;
 }) {
+  const readOne = async ({
+    after,
+    all,
+    channelId,
+    cursor,
+    includeThreads,
+    limit,
+    permalink,
+    since,
+    threadId,
+    threadTs,
+  }: ReadArgs) => {
+    const link = permalink?.trim() ? parseSlackPermalink(permalink) : null;
+    if (permalink?.trim() && !link) {
+      throw new Error(
+        `${permalink} is not a Slack message link (https://<workspace>.slack.com/archives/<CHANNEL>/p<digits>).`
+      );
+    }
+    // gpt-6-luna fills every optional field, so an unused one arrives as "".
+    const decodedThread = threadId?.startsWith('slack:')
+      ? slack.decodeThreadId(threadId)
+      : undefined;
+    // The model sent only {limit, after} twice in one turn, the thread it
+    // meant in context but never named (#56): nothing named means THIS
+    // thread (or, with just a threadTs, this channel).
+    const current = slack.decodeThreadId(currentThreadId);
+    const named = Boolean(link || channelId || decodedThread);
+    const resolvedChannelId =
+      link?.channelId ||
+      channelId ||
+      (decodedThread ? `slack:${decodedThread.channel}` : undefined) ||
+      `slack:${current.channel}`;
+    const resolvedThreadTs =
+      link?.threadTs ||
+      threadTs ||
+      decodedThread?.threadTs ||
+      (named || since ? undefined : current.threadTs) ||
+      undefined;
+    // A message ts passed as the cursor came back `invalid_cursor` four times
+    // in one turn, each a 3-4s round trip, and the model kept guessing (#65).
+    if (cursor && MESSAGE_TS.test(cursor)) {
+      throw new Error(
+        `cursor ${cursor} is a message timestamp, not a pagination cursor. Pass the nextCursor from the previous response, or omit cursor and pass the thread's ts as threadTs to start from its first page.`
+      );
+    }
+
+    const sinceTs = since?.trim() ? parseSince(since) : undefined;
+    if (sinceTs && resolvedThreadTs) {
+      throw new Error(
+        '`since` windows a CHANNEL; for a thread pass `after` (a message ts) or just limit.'
+      );
+    }
+    const oldest = after?.trim() || sinceTs || undefined;
+    if (after?.trim() && !MESSAGE_TS.test(after.trim())) {
+      throw new Error(
+        `after must be a message ts like 1791695940.351679, not ${after.trim()}.`
+      );
+    }
+
+    const chatChannelId = toChatSlackChannelId(resolvedChannelId);
+    const dmNote = await dmSourceNote({
+      channelIds: [toRawSlackChannelId(chatChannelId)],
+      currentThreadId,
+    });
+    const dmSource = dmNote ? { dmSource: dmNote } : {};
+
+    const refusal = await assertReadableChannel(chatChannelId, {
+      askerUserId,
+      currentThreadId,
+    }).then(
+      () => undefined,
+      (error: unknown) => error
+    );
+    if (refusal) {
+      // kyto's bot can't read it (a DM, or a private channel it isn't in —
+      // or one the asker isn't in). The asker's OWN token can read exactly
+      // the conversations they are in, so asking for one of theirs is the
+      // consent (owner's call 2026-10-05: no click per read).
+      const token = await askerSlackToken(askerUserId);
+      if (!token) {
+        const connect = slackAuthorizeUrl(askerUserId);
+        throw new Error(
+          connect
+            ? `kyto's bot can't read that conversation (a DM, or a private channel kyto isn't in), so reading its history won't work. To find something in it, use searchSlack with \`in:<#${toRawSlackChannelId(chatChannelId)}>\` and the words: it searches with the asker's own access, so it covers the private channels they are in. To read it in full, they can connect their own Slack account: ${connect}`
+            : String(refusal instanceof Error ? refusal.message : refusal)
+        );
+      }
+      return {
+        ...(await readAsAsker({
+          channel: toRawSlackChannelId(chatChannelId),
+          cursor,
+          limit,
+          oldest,
+          threadTs: resolvedThreadTs,
+          token,
+        })),
+        ...dmSource,
+      };
+    }
+
+    if (sinceTs && oldest) {
+      return {
+        ...(await readWindow({
+          channelId: chatChannelId,
+          currentThreadId,
+          includeThreads: Boolean(includeThreads),
+          oldest,
+        })),
+        ...dmSource,
+      };
+    }
+
+    // `all` walks the thread's pages in one fetch, bounded by
+    // MAX_ALL_MESSAGES.
+    const readThread = () =>
+      slack.fetchMessages(`${chatChannelId}:${resolvedThreadTs}`, {
+        cursor,
+        limit: all ? MAX_ALL_MESSAGES : limit,
+        ...(all ? { maxPages: ALL_PAGES } : {}),
+        oldest,
+      });
+    const result = await (resolvedThreadTs
+      ? readThread()
+      : slack.fetchChannelMessages(chatChannelId, {
+          cursor,
+          limit,
+          oldest,
+        })
+    ).catch((error: unknown) => {
+      // A bare thread_not_found read as "that thread is gone"; it is almost
+      // always a channel or ts copied wrong from a link.
+      if (String(error).includes('invalid_cursor')) {
+        throw new Error(
+          'invalid_cursor: a cursor is only valid as the exact nextCursor of the previous response for the SAME channel/thread. Omit it to start from the first page again.'
+        );
+      }
+      if (String(error).includes('thread_not_found') && !link) {
+        throw new Error(
+          `No message ${resolvedThreadTs} in ${chatChannelId}. If this came from a link, pass the whole link as \`permalink\` instead of copying the channel and ts out of it.`
+        );
+      }
+      throw error;
+    });
+
+    return {
+      channelId: chatChannelId,
+      messages: result.messages.map((message) => ({
+        id: message.id,
+        threadId: message.threadId,
+        // The thread being answered is already in the prompt as live
+        // conversation; only another conversation's pings are stale.
+        text:
+          message.threadId === currentThreadId
+            ? message.text
+            : markStoredSelfMention(message.text),
+        author: {
+          userId: message.author.userId,
+          userName: message.author.userName,
+          fullName: message.author.fullName,
+          isBot: message.author.isBot,
+          isMe: message.author.isMe,
+        },
+        dateSent: message.metadata.dateSent?.toISOString(),
+        edited: message.metadata.edited,
+        isMention: message.isMention,
+        reactions: reactionsSchema.parse(message.raw.reactions ?? []),
+        attachments: (message.attachments ?? []).map((attachment) => ({
+          type: attachment.type,
+          name: attachment.name,
+          mimeType: attachment.mimeType,
+          url: attachment.url,
+        })),
+      })),
+      nextCursor: result.nextCursor,
+      // Only messages after `after` are known to be in this read.
+      ...(oldest || all
+        ? {}
+        : { note: `The newest ${limit} messages, oldest first.` }),
+      ...(all
+        ? {
+            complete: !result.nextCursor,
+            note: result.nextCursor
+              ? `The first ${result.messages.length} messages of the thread; it has more (pass nextCursor to go on).`
+              : `The whole thread: ${result.messages.length} messages, oldest first.`,
+          }
+        : {}),
+      threadTs: resolvedThreadTs ?? null,
+      ...dmSource,
+    };
+  };
+
   return tool({
     description:
-      "Read channel history or thread replies. The current conversation is always readable. Another private channel, DM or group DM (including the person's DMs with other people or apps) is read with THEIR OWN connected Slack account, so it works for any conversation they are in once they have connected one (the error links them to it otherwise).",
-    inputSchema: z.object({
-      permalink: z
-        .string()
-        .optional()
-        .describe(
-          'A Slack message link (https://….slack.com/archives/C…/p…), pasted whole. Reads the thread that message is in; channelId and threadTs are then not needed. Prefer this to converting a link by hand.'
-        ),
-      channelId: z.string().optional(),
-      threadId: z.string().optional(),
-      threadTs: z.string().optional(),
-      limit: z
-        .number()
-        .int()
+      "Read channel history or thread replies. The current conversation is always readable. Another private channel, DM or group DM (including the person's DMs with other people or apps) is read with THEIR OWN connected Slack account, so it works for any conversation they are in once they have connected one (the error links them to it otherwise). Reading 3+ threads? Pass them all in `threads`, one call.",
+    inputSchema: readSchema.extend({
+      threads: z
+        .array(
+          readSchema.pick({
+            channelId: true,
+            limit: true,
+            permalink: true,
+            threadTs: true,
+          })
+        )
         .min(1)
-        .max(200)
-        .default(40)
-        .describe('How many messages, counted back from the NEWEST.'),
-      after: z
-        .string()
+        .max(MAX_BATCH_THREADS)
         .optional()
         .describe(
-          "A message ts: only messages posted after it. To poll for replies to your own post, pass that post's ts: one call per check."
-        ),
-      since: z
-        .string()
-        .optional()
-        .describe(
-          'CHANNEL history only: a time window like "14d", "36h", "2w" or a date (2026-11-01, UTC). Pages the channel back to then in this one call (up to 1000 messages) and says whether it got all of it and the range it covered. Instead of cursor-paging by hand.'
-        ),
-      includeThreads: z
-        .boolean()
-        .optional()
-        .describe(
-          'With `since`: also read the replies of the threads in the window (up to 60 threads), each reply placed after its thread starter.'
-        ),
-      cursor: z
-        .string()
-        .optional()
-        .describe(
-          'The `nextCursor` from a previous readConversationHistory response, verbatim. NOT a message ts: to start at a message, pass it as threadTs or permalink.'
+          `Several threads at once (up to ${MAX_BATCH_THREADS}), each a permalink or channelId+threadTs: one call instead of one per thread, e.g. for a status table over many submissions. The other fields are ignored when this is given.`
         ),
     }),
-    execute: rememberRepeatReads(
-      async ({
-        after,
-        channelId,
-        cursor,
-        includeThreads,
-        limit,
-        permalink,
-        since,
-        threadId,
-        threadTs,
-      }) => {
-        const link = permalink?.trim() ? parseSlackPermalink(permalink) : null;
-        if (permalink?.trim() && !link) {
-          throw new Error(
-            `${permalink} is not a Slack message link (https://<workspace>.slack.com/archives/<CHANNEL>/p<digits>).`
-          );
-        }
-        // gpt-6-luna fills every optional field, so an unused one arrives as "".
-        const decodedThread = threadId?.startsWith('slack:')
-          ? slack.decodeThreadId(threadId)
-          : undefined;
-        // The model sent only {limit, after} twice in one turn, the thread it
-        // meant in context but never named (#56): nothing named means THIS
-        // thread (or, with just a threadTs, this channel).
-        const current = slack.decodeThreadId(currentThreadId);
-        const named = Boolean(link || channelId || decodedThread);
-        const resolvedChannelId =
-          link?.channelId ||
-          channelId ||
-          (decodedThread ? `slack:${decodedThread.channel}` : undefined) ||
-          `slack:${current.channel}`;
-        const resolvedThreadTs =
-          link?.threadTs ||
-          threadTs ||
-          decodedThread?.threadTs ||
-          (named || since ? undefined : current.threadTs) ||
-          undefined;
-        // A message ts passed as the cursor came back `invalid_cursor` four times
-        // in one turn, each a 3-4s round trip, and the model kept guessing (#65).
-        if (cursor && MESSAGE_TS.test(cursor)) {
-          throw new Error(
-            `cursor ${cursor} is a message timestamp, not a pagination cursor. Pass the nextCursor from the previous response, or omit cursor and pass the thread's ts as threadTs to start from its first page.`
-          );
-        }
-
-        const sinceTs = since?.trim() ? parseSince(since) : undefined;
-        if (sinceTs && resolvedThreadTs) {
-          throw new Error(
-            '`since` windows a CHANNEL; for a thread pass `after` (a message ts) or just limit.'
-          );
-        }
-        const oldest = after?.trim() || sinceTs || undefined;
-        if (after?.trim() && !MESSAGE_TS.test(after.trim())) {
-          throw new Error(
-            `after must be a message ts like 1791695940.351679, not ${after.trim()}.`
-          );
-        }
-
-        const chatChannelId = toChatSlackChannelId(resolvedChannelId);
-        const dmNote = await dmSourceNote({
-          channelIds: [toRawSlackChannelId(chatChannelId)],
-          currentThreadId,
-        });
-        const dmSource = dmNote ? { dmSource: dmNote } : {};
-
-        const refusal = await assertReadableChannel(chatChannelId, {
-          askerUserId,
-          currentThreadId,
-        }).then(
-          () => undefined,
-          (error: unknown) => error
-        );
-        if (refusal) {
-          // kyto's bot can't read it (a DM, or a private channel it isn't in —
-          // or one the asker isn't in). The asker's OWN token can read exactly
-          // the conversations they are in, so asking for one of theirs is the
-          // consent (owner's call 2026-10-05: no click per read).
-          const token = await askerSlackToken(askerUserId);
-          if (!token) {
-            const connect = slackAuthorizeUrl(askerUserId);
-            throw new Error(
-              connect
-                ? `kyto's bot can't read that conversation (a DM, or a private channel kyto isn't in), so reading its history won't work. To find something in it, use searchSlack with \`in:<#${toRawSlackChannelId(chatChannelId)}>\` and the words: it searches with the asker's own access, so it covers the private channels they are in. To read it in full, they can connect their own Slack account: ${connect}`
-                : String(refusal instanceof Error ? refusal.message : refusal)
-            );
-          }
-          return {
-            ...(await readAsAsker({
-              channel: toRawSlackChannelId(chatChannelId),
-              cursor,
-              limit,
-              oldest,
-              threadTs: resolvedThreadTs,
-              token,
-            })),
-            ...dmSource,
-          };
-        }
-
-        if (sinceTs && oldest) {
-          return {
-            ...(await readWindow({
-              channelId: chatChannelId,
-              currentThreadId,
-              includeThreads: Boolean(includeThreads),
-              oldest,
-            })),
-            ...dmSource,
-          };
-        }
-
-        const result = await (resolvedThreadTs
-          ? slack.fetchMessages(`${chatChannelId}:${resolvedThreadTs}`, {
-              cursor,
-              limit,
-              oldest,
-            })
-          : slack.fetchChannelMessages(chatChannelId, {
-              cursor,
-              limit,
-              oldest,
-            })
-        ).catch((error: unknown) => {
-          // A bare thread_not_found read as "that thread is gone"; it is almost
-          // always a channel or ts copied wrong from a link.
-          if (String(error).includes('invalid_cursor')) {
-            throw new Error(
-              'invalid_cursor: a cursor is only valid as the exact nextCursor of the previous response for the SAME channel/thread. Omit it to start from the first page again.'
-            );
-          }
-          if (String(error).includes('thread_not_found') && !link) {
-            throw new Error(
-              `No message ${resolvedThreadTs} in ${chatChannelId}. If this came from a link, pass the whole link as \`permalink\` instead of copying the channel and ts out of it.`
-            );
-          }
-          throw error;
-        });
-
-        return {
-          channelId: chatChannelId,
-          messages: result.messages.map((message) => ({
-            id: message.id,
-            threadId: message.threadId,
-            // The thread being answered is already in the prompt as live
-            // conversation; only another conversation's pings are stale.
-            text:
-              message.threadId === currentThreadId
-                ? message.text
-                : markStoredSelfMention(message.text),
-            author: {
-              userId: message.author.userId,
-              userName: message.author.userName,
-              fullName: message.author.fullName,
-              isBot: message.author.isBot,
-              isMe: message.author.isMe,
-            },
-            dateSent: message.metadata.dateSent?.toISOString(),
-            edited: message.metadata.edited,
-            isMention: message.isMention,
-            attachments: (message.attachments ?? []).map((attachment) => ({
-              type: attachment.type,
-              name: attachment.name,
-              mimeType: attachment.mimeType,
-              url: attachment.url,
-            })),
-          })),
-          nextCursor: result.nextCursor,
-          // Only messages after `after` are known to be in this read.
-          ...(oldest
-            ? {}
-            : { note: `The newest ${limit} messages, oldest first.` }),
-          threadTs: resolvedThreadTs ?? null,
-          ...dmSource,
-        };
+    execute: rememberRepeatReads(async (input) => {
+      if (!input.threads?.length) {
+        return readOne(input);
       }
-    ),
+      const results = await Promise.all(
+        input.threads.map(async (one) => {
+          try {
+            return await readOne(one);
+          } catch (error) {
+            return {
+              channelId: one.channelId,
+              error: error instanceof Error ? error.message : String(error),
+              permalink: one.permalink,
+              threadTs: one.threadTs,
+            };
+          }
+        })
+      );
+      return { results };
+    }),
   });
 }
 

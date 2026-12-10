@@ -37,7 +37,9 @@ export function searchWebTool({ apiKey }: { apiKey: string }) {
       const site = SITE_WITH_PATH.exec(query);
       if (url || site) {
         return {
-          error: `Not searched: this query is after one specific page. Read it directly with fetchUrl (${url ?? site?.[0].replace(/^site:/i, 'https://')}). To search across a whole site, use site:<domain> without a path.`,
+          // #200: told only "no path", the model retried site:giphy.com/…
+          // six times; the query it may send is spelled out.
+          error: `Not searched: this query is after one specific page. Read it directly with fetchUrl (${url ?? site?.[0].replace(/^site:/i, 'https://')}).${site ? ` To search that whole site instead, send exactly: ${query.replace(SITE_WITH_PATH, 'site:$1')}` : ''}`,
           resultCount: 0,
         };
       }

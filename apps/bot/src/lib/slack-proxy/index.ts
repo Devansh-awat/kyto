@@ -63,6 +63,7 @@ const PROXY_TOKEN_TTL_MS = 60 * 60 * 1000;
 // history in a loop would otherwise run the app into Slack's rate limits, which
 // are shared with every other turn and with kyto's own replies.
 const SLACK_CALL_BUDGET = 300;
+const BUDGET_METHOD = 'kyto.budget';
 
 interface ProxyToken {
   calls: number;
@@ -230,6 +231,19 @@ export async function handleSlackProxy(
   } catch {
     return json({ error: 'invalid_method', ok: false }, 400);
   }
+  // What is left of the turn's call budget, so a long walk can plan to fit
+  // it instead of being cut off by turn_budget_exceeded halfway (#284).
+  if (method === BUDGET_METHOD) {
+    return json(
+      {
+        left: Math.max(0, SLACK_CALL_BUDGET - token.calls),
+        limit: SLACK_CALL_BUDGET,
+        ok: true,
+        used: token.calls,
+      },
+      200
+    );
+  }
   if (method === DIRECTORY_METHOD) {
     let raw: unknown;
     try {
@@ -370,7 +384,7 @@ slack — query the Slack Web API, READ-ONLY, through kyto's host-side proxy.
 
   usage:  slack <api.method> ['<json arguments>']
           slack channels [name substring] [--purpose] [--limit N]
-          slack history <channel id> [--limit N | --all] [--since YYYY-MM-DD] [--threads]
+          slack history <channel id> [--limit N | --all] [--since YYYY-MM-DD] [--threads] [--max-threads N]
 
   channels  every PUBLIC channel in the workspace, from kyto's own directory
             (kept current from Slack's channel events; no Slack calls). Prints
@@ -495,24 +509,34 @@ cat > /usr/local/lib/kyto/slack-history <<'KYTO_SLACK_HISTORY'
 """slack history - page a channel's history into a local file, read-only.
 
   usage:  slack history <channel id> [--limit N | --all] [--since YYYY-MM-DD]
-                        [--threads] [--out FILE]
+                        [--threads] [--max-threads N] [--out FILE]
 
-Writes one JSON object per message (oldest first) to FILE, default
-/tmp/slack-history/<channel>.jsonl, and prints ONLY a coverage summary:
-how many messages, the oldest/newest dates, whether the channel's history
-was exhausted, and why it stopped. Search and summarise the FILE with
+Writes one JSON object per message to FILE, default
+/tmp/slack-history/<channel>.jsonl, as it arrives (a run cut short leaves
+what it got), sorted oldest first once it finishes, and prints ONLY a
+coverage summary: how many messages, the oldest/newest dates, whether the
+history was exhausted, why it stopped, and per-sender counts (main messages
+and thread replies, user ids). Search and summarise the FILE with
 python/grep/jq afterwards instead of printing all of it.
 
-  --limit N   newest N messages (default 1000)
-  --all       page until the history is exhausted or the turn's Slack
-              call budget runs out (the summary says which)
-  --since D   stop at messages older than this date (UTC)
-  --threads   also fetch each thread's replies (one call per thread)
+  --limit N        newest N messages (default 1000)
+  --all            page until the history is exhausted or the turn's Slack
+                   call budget runs out (the summary says which)
+  --since D        stop at messages older than this date (UTC)
+  --threads        also fetch thread replies (one call per thread). Planned
+                   against the turn's call budget BEFORE it starts: when
+                   there are more threads than calls left, the newest ones
+                   are fetched and the summary says how many were not.
+  --max-threads N  fetch at most the newest N threads
 """
-import json, os, sys, time, urllib.request, urllib.error
+import json, os, signal, sys, time, urllib.request, urllib.error
+from collections import Counter
 from datetime import datetime, timezone
 
 PAGE = 999
+# Calls kept back for whatever the turn does after this walk.
+BUDGET_RESERVE = 10
+TOP_SENDERS = 100
 
 
 def usage(code):
@@ -553,14 +577,57 @@ def slim(message):
     files = [f.get("name") for f in message.get("files", []) if f.get("name")]
     if files:
         out["files"] = files
+    reactions = [{"name": r.get("name"), "count": r.get("count")} for r in message.get("reactions", [])]
+    if reactions:
+        out["reactions"] = reactions
     return out
+
+
+state = {"messages": [], "replies": 0, "pages": 0, "threads": None, "main": Counter(), "inThreads": Counter()}
+
+
+def summary(channel, out, since, exhausted, stopped, cut):
+    messages = state["messages"]
+    stamps = sorted(float(m["ts"]) for m in messages if m.get("ts"))
+    senders = set(state["main"]) | set(state["inThreads"])
+    ranked = sorted(senders, key=lambda s: -(state["main"][s] + state["inThreads"][s]))
+    result = {
+        "channel": channel,
+        "file": out,
+        "messages": len(messages),
+        "threadReplies": state["replies"],
+        "oldest": day(stamps[0]) if stamps else None,
+        "newest": day(stamps[-1]) if stamps else None,
+        "pages": state["pages"],
+        "exhausted": exhausted,
+        "complete": exhausted and not stopped and not (state["threads"] or {}).get("notFetched"),
+        "stoppedBecause": cut or stopped,
+        # user id (or bot id): main-channel messages, thread replies.
+        "senders": {s: {"main": state["main"][s], "replies": state["inThreads"][s]} for s in ranked[:TOP_SENDERS]},
+    }
+    if len(ranked) > TOP_SENDERS:
+        result["sendersNotListed"] = len(ranked) - TOP_SENDERS
+    if since:
+        result["since"] = day(since)
+    if state["threads"] is not None:
+        result["threads"] = state["threads"]
+    print(json.dumps(result, indent=1))
+    if not result["complete"]:
+        print(
+            "Not the whole channel: something was not fetched (see stoppedBecause / threads). Say so when you report on it.",
+            file=sys.stderr,
+        )
+
+
+def sender(message):
+    return message.get("user") or message.get("bot_id") or "unknown"
 
 
 def main(argv):
     if not argv or argv[0] in ("-h", "--help", "help"):
         usage(0)
     channel, rest = argv[0], argv[1:]
-    limit, every, since, threads, out = 1000, False, None, False, None
+    limit, every, since, threads, out, max_threads = 1000, False, None, False, None, None
     i = 0
     while i < len(rest):
         flag = rest[i]
@@ -568,13 +635,17 @@ def main(argv):
             every = True
         elif flag == "--threads":
             threads = True
-        elif flag in ("--limit", "--since", "--out") and i + 1 < len(rest):
+        elif flag in ("--limit", "--since", "--out", "--max-threads") and i + 1 < len(rest):
             value = rest[i + 1]
             i += 1
-            if flag == "--limit":
+            if flag in ("--limit", "--max-threads"):
                 if not value.isdigit() or int(value) < 1:
                     usage(2)
-                limit = int(value)
+                if flag == "--limit":
+                    limit = int(value)
+                else:
+                    max_threads = int(value)
+                    threads = True
             elif flag == "--since":
                 try:
                     since = datetime.strptime(value, "%Y-%m-%d").replace(tzinfo=timezone.utc).timestamp()
@@ -588,8 +659,19 @@ def main(argv):
         i += 1
     out = out or f"/tmp/slack-history/{channel}.jsonl"
     os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
+    handle = open(out, "w")
 
-    messages, cursor, pages, stopped, exhausted = [], None, 0, None, False
+    # A bash timeout or a stop sends SIGTERM: what was fetched is on disk, and
+    # the summary still says how far it got.
+    def on_term(signum, frame):
+        handle.flush()
+        summary(channel, out, since, False, None, "killed before finishing (file is partial, unsorted)")
+        sys.exit(124)
+
+    signal.signal(signal.SIGTERM, on_term)
+
+    messages = state["messages"]
+    cursor, stopped, exhausted = None, None, False
     while True:
         args = {"channel": channel, "limit": PAGE}
         if cursor:
@@ -600,8 +682,14 @@ def main(argv):
         if not page.get("ok"):
             stopped = page.get("error", "unknown error")
             break
-        pages += 1
-        messages.extend(page.get("messages", []))
+        state["pages"] += 1
+        for message in page.get("messages", []):
+            if not every and len(messages) >= limit:
+                break
+            messages.append(message)
+            state["main"][sender(message)] += 1
+            handle.write(json.dumps(slim(message), ensure_ascii=False) + "\\n")
+        handle.flush()
         cursor = (page.get("response_metadata") or {}).get("next_cursor")
         if not (page.get("has_more") and cursor):
             exhausted = True
@@ -609,66 +697,57 @@ def main(argv):
         if not every and len(messages) >= limit:
             stopped = f"reached --limit {limit}"
             break
-    if not every:
-        messages = messages[:limit]
-    messages.sort(key=lambda m: float(m.get("ts", 0)))
 
-    fetched_threads, thread_stop = 0, None
     replies = {}
     if threads and not stopped:
-        for parent in messages:
-            if not parent.get("reply_count"):
-                continue
-            got, cursor = [], None
+        parents = sorted((m for m in messages if m.get("reply_count")), key=lambda m: -float(m["ts"]))
+        budget = call("kyto.budget", {})
+        left = budget.get("left") if budget.get("ok") else None
+        plan = len(parents)
+        if max_threads is not None:
+            plan = min(plan, max_threads)
+        if left is not None:
+            plan = min(plan, max(0, left - BUDGET_RESERVE))
+        state["threads"] = {"withReplies": len(parents), "planned": plan, "fetched": 0, "notFetched": len(parents) - plan, "stoppedBecause": None}
+        if plan < len(parents):
+            why = "--max-threads" if max_threads is not None and plan == max_threads else f"the turn's Slack call budget ({left} calls left)"
+            state["threads"]["stoppedBecause"] = f"{len(parents) - plan} older threads not fetched: {why}"
+            print(f"threads: {len(parents)} with replies, fetching the newest {plan} ({why})", file=sys.stderr)
+        for parent in parents[:plan]:
+            got, cursor, failed = [], None, None
             while True:
                 args = {"channel": channel, "ts": parent["ts"], "limit": PAGE}
                 if cursor:
                     args["cursor"] = cursor
                 page = call("conversations.replies", args)
                 if not page.get("ok"):
-                    thread_stop = page.get("error", "unknown error")
+                    failed = page.get("error", "unknown error")
                     break
                 got.extend(m for m in page.get("messages", []) if m.get("ts") != parent["ts"])
                 cursor = (page.get("response_metadata") or {}).get("next_cursor")
                 if not (page.get("has_more") and cursor):
                     break
-            if thread_stop:
-                break
-            replies[parent["ts"]] = got
-            fetched_threads += 1
-
-    count = 0
-    with open(out, "w") as handle:
-        for message in messages:
-            handle.write(json.dumps(slim(message), ensure_ascii=False) + "\\n")
-            count += 1
-            for reply in replies.get(message.get("ts"), []):
+            for reply in got:
+                state["inThreads"][sender(reply)] += 1
+                state["replies"] += 1
                 handle.write(json.dumps(slim(reply), ensure_ascii=False) + "\\n")
-                count += 1
+            handle.flush()
+            replies[parent["ts"]] = got
+            if failed:
+                state["threads"]["stoppedBecause"] = failed
+                state["threads"]["notFetched"] = len(parents) - state["threads"]["fetched"]
+                break
+            state["threads"]["fetched"] += 1
+    handle.close()
 
-    summary = {
-        "channel": channel,
-        "file": out,
-        "messages": len(messages),
-        "linesWritten": count,
-        "oldest": day(messages[0]["ts"]) if messages else None,
-        "newest": day(messages[-1]["ts"]) if messages else None,
-        "pages": pages,
-        "exhausted": exhausted,
-        "complete": exhausted and not stopped,
-        "stoppedBecause": stopped,
-    }
-    if since:
-        summary["since"] = day(since)
-    if threads:
-        with_replies = sum(1 for m in messages if m.get("reply_count"))
-        summary["threads"] = {"withReplies": with_replies, "fetched": fetched_threads, "stoppedBecause": thread_stop}
-    print(json.dumps(summary, indent=1))
-    if not exhausted:
-        print(
-            "Not the whole channel: older history exists beyond what was fetched. Say so when you report on it.",
-            file=sys.stderr,
-        )
+    # Finished: rewrite the file oldest first, each thread's replies after
+    # its starter.
+    with open(out, "w") as sorted_handle:
+        for message in sorted(messages, key=lambda m: float(m.get("ts", 0))):
+            sorted_handle.write(json.dumps(slim(message), ensure_ascii=False) + "\\n")
+            for reply in replies.get(message.get("ts"), []):
+                sorted_handle.write(json.dumps(slim(reply), ensure_ascii=False) + "\\n")
+    summary(channel, out, since, exhausted, stopped, None)
 
 
 main(sys.argv[1:])

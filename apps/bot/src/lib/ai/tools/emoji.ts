@@ -30,7 +30,9 @@ import { errorMessage } from '@/lib/utils/error';
 const EMOJI_LIST_TTL_MS = 30 * 60 * 1000;
 const EMOJI_FETCH_TIMEOUT_MS = 10_000;
 const MAX_EMOJI_BYTES = 512 * 1024;
-const MAX_MATCHES = 25;
+const MAX_MATCHES = 200;
+const DEFAULT_MATCHES = 25;
+const CLOSE_NAMES = 10;
 
 // Slack's own limits for a custom emoji image: 128x128 and 128KB. A submission
 // larger than this is rejected by whoever adds it, so it is checked here rather
@@ -99,30 +101,57 @@ export function lookupEmojiTool() {
         .boolean()
         .default(false)
         .describe(
-          'Treat the name as a substring and list matching emoji names instead of describing one.'
+          'Treat the name as a substring and list matching emoji names instead of describing one. Best matches first: the exact name, then names starting with it, then names containing it, shortest first.'
         ),
+      limit: z
+        .number()
+        .int()
+        .min(1)
+        .max(MAX_MATCHES)
+        .default(DEFAULT_MATCHES)
+        .describe(
+          `With search: how many names to return (max ${MAX_MATCHES}).`
+        ),
+      offset: z
+        .number()
+        .int()
+        .min(0)
+        .default(0)
+        .describe('With search: skip this many, to page through `total`.'),
     }),
-    execute: async ({ name, search }) => {
+    execute: async ({ limit, name, offset, search }) => {
       const wanted = name.replace(/:/g, '').trim().toLowerCase();
       try {
         const emoji = await emojiList();
+        // #290: with no ranking, `heidi` listed `heidi-drift-1-1-1c4e` before
+        // `heidi-love`, and the first 50 alphabetically hid the one wanted.
+        const band = (key: string) => {
+          if (key === wanted) {
+            return 0;
+          }
+          return key.startsWith(wanted) ? 1 : 2;
+        };
+        const ranked = Object.keys(emoji)
+          .filter((key) => key.includes(wanted))
+          .sort(
+            (a, b) =>
+              band(a) - band(b) || a.length - b.length || a.localeCompare(b)
+          );
         if (search) {
-          const matches = Object.keys(emoji)
-            .filter((key) => key.includes(wanted))
-            .slice(0, MAX_MATCHES);
+          const matches = ranked.slice(offset, offset + limit);
           return {
             matches,
+            offset,
             summary:
-              matches.length > 0
-                ? `${matches.length} custom emoji match "${wanted}".`
+              ranked.length > 0
+                ? `${ranked.length} custom emoji match "${wanted}"; ${matches.length} shown from ${offset}, best first.`
                 : `No custom emoji name contains "${wanted}".`,
+            total: ranked.length,
           };
         }
         const resolved = resolveAlias(emoji, wanted);
         if (!resolved.url) {
-          const near = Object.keys(emoji)
-            .filter((key) => key.includes(wanted))
-            .slice(0, 10);
+          const near = ranked.slice(0, CLOSE_NAMES);
           return {
             error: `No custom emoji named ":${wanted}:" in this workspace.${near.length > 0 ? ` Close names: ${near.join(', ')}.` : ' It may be a standard unicode emoji, which you already know.'}`,
             found: false,

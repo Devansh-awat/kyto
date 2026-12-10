@@ -275,6 +275,17 @@ const SLACK_READ_TOOLS = new Set([
   'summarizeThread',
 ]);
 const SLACK_TOOL_BUDGET = 120;
+// Research turns ran away: 100+ calls on a one-fact question, 13 minutes of
+// searching for what the first hit already stated. At these counts the next
+// result carries a "stop if you have it" note; the turn's own ceiling then
+// takes the tools away so the next step can only write.
+const TOOL_CALL_CHECKPOINTS = [25, 60];
+/** A main turn's tool calls before it must answer with what it has. */
+export const TURN_TOOL_CEILING = 100;
+// Two searches sharing this much of their words are the same search reworded.
+const NEAR_DUPLICATE_SIMILARITY = 0.75;
+const SEARCH_TOOLS = new Set(['searchSlack', 'searchWeb']);
+const SEARCH_INPUT = z.object({ query: z.string() });
 // An identical Slack lookup within this long is answered from the turn's own
 // copy (#119: one research turn ran the same search, same cursor, over and
 // over — 125 calls, 12 minutes). Anything outward, or a `wait`, clears the
@@ -314,6 +325,10 @@ const UPLOAD_POLL_MS = 1000;
 // 385 MB pack OOM-killed the 2 GiB pod four times running on 2026-10-27. Slack
 // itself takes files up to 1 GB.
 const MAX_UPLOAD_BYTES = 1024 * 1024 * 1024;
+const BYTES_PER_MB = 1024 * 1024;
+// Under Slack's 1 GB per file, with room for its own accounting.
+const SPLIT_PART_BYTES = 950 * BYTES_PER_MB;
+const MAX_FILES_PER_POST = 10;
 // Slack's upload endpoint answers "OK - <bytes received>".
 const UPLOAD_RECEIVED = /^OK - (\d+)$/;
 
@@ -767,6 +782,62 @@ export async function buildTools({
     loadSkill: loadSkillTool({ skills: await listSkills() }),
     uploadFile: uploadFileTool({
       upload: async ({ filename, path, title }) => {
+        const { session, sessionWorkDir } = getSandboxContext();
+        const sandboxPath = nodePath.normalize(
+          path.startsWith('/') ? path : nodePath.join(sessionWorkDir, path)
+        );
+        const size = sandboxPath.startsWith(`${sessionWorkDir}/`)
+          ? await session.fileSize({ path: sandboxPath })
+          : null;
+        // #254: a 1.7 GB VM image was split by hand, uploaded in parts and
+        // explained in prose. Over Slack's limit it is split HERE, each part
+        // sent like any upload, with the line that joins and checks them.
+        if (size !== null && size > MAX_UPLOAD_BYTES) {
+          const name = nodePath.basename(filename ?? sandboxPath);
+          const partsDir = `${sandboxPath}.parts`;
+          const split = await session.run({
+            command: `set -e; rm -rf ${shellQuote(partsDir)}; mkdir -p ${shellQuote(partsDir)}; split -b ${SPLIT_PART_BYTES} -d -a 2 ${shellQuote(sandboxPath)} ${shellQuote(`${partsDir}/${name}.part-`)}; sha256sum ${shellQuote(sandboxPath)} | cut -d' ' -f1; ls ${shellQuote(partsDir)}`,
+          });
+          const [hash, ...parts] = split.stdout.trim().split('\n');
+          if (split.exitCode !== 0 || !hash || parts.length === 0) {
+            throw new Error(
+              `Splitting ${name} for upload failed (exit ${split.exitCode}): ${split.stderr.trim().slice(0, 300)}. The disk may be full; free space and try again.`
+            );
+          }
+          try {
+            const files: Awaited<ReturnType<typeof stageSandboxFile>>[] = [];
+            for (const part of parts) {
+              files.push(
+                await stageSandboxFile({ path: `${partsDir}/${part}` })
+              );
+            }
+            const restore = `cat ${parts.map((part) => shellQuote(part)).join(' ')} > ${shellQuote(name)} && echo '${hash}  ${name}' | sha256sum -c`;
+            // Slack takes at most 10 files per message.
+            for (
+              let index = 0;
+              index < files.length;
+              index += MAX_FILES_PER_POST
+            ) {
+              await thread.post({
+                files: files.slice(index, index + MAX_FILES_PER_POST),
+                markdown:
+                  index === 0
+                    ? `${title ?? name}: ${Math.round(size / BYTES_PER_MB)} MB, over Slack's per-file limit, so it is in ${parts.length} parts. Download them all into one folder, then run:\n\`\`\`\n${restore}\n\`\`\`\n(sha256 of the whole file: \`${hash}\`)`
+                    : `${title ?? name}, parts continued`,
+              });
+            }
+          } finally {
+            await Promise.resolve(
+              session.run({ command: `rm -rf ${shellQuote(partsDir)}` })
+            ).catch(() => undefined);
+          }
+          return {
+            filename: name,
+            parts: parts.length,
+            sha256: hash,
+            uploaded: true,
+          };
+        }
         const file = await stageSandboxFile({ filename, path });
         await thread.post({
           files: [file],
@@ -1142,6 +1213,8 @@ export async function buildTools({
   const loadedNames = new Set<string>();
   const preloadedNames = new Set<string>();
   let loadToolsCalls = 0;
+  const checkpointsPassed = new Set<number>();
+  const earlierSearches: { query: string; words: Set<string> }[] = [];
   const trackUse = <T extends Tool>(name: string, entry: T): T => {
     const original = entry.execute;
     if (typeof original !== 'function') {
@@ -1155,7 +1228,7 @@ export async function buildTools({
         totalCalls += 1;
         if (maxToolCalls !== undefined && totalCalls > maxToolCalls) {
           return {
-            error: `Not run: this run has made ${maxToolCalls} tool calls, its limit. Stop working now and write your report with what you have, saying plainly what is left undone.`,
+            error: `Not run: this run has made ${maxToolCalls} tool calls, its limit. Stop working now and write your answer with what you have, saying plainly what is left undone (the person can ask you to continue).`,
             success: false,
           };
         }
@@ -1204,6 +1277,45 @@ export async function buildTools({
         const finishEffect = EFFECT_TOOLS.has(name)
           ? startEffect({ input, threadId: thread.id, tool: name })
           : undefined;
+        // A reworded repeat of an earlier search: the exact repeat is served
+        // from the turn's copy above, this one only gets a note.
+        const searched = SEARCH_TOOLS.has(name)
+          ? SEARCH_INPUT.safeParse(input)
+          : undefined;
+        const query = searched?.success ? searched.data.query : undefined;
+        let nearDuplicate: string | undefined;
+        if (query) {
+          const words = new Set(
+            query
+              .toLowerCase()
+              .split(/[^\p{L}\p{N}]+/u)
+              .filter((word) => word.length > 1)
+          );
+          const similar = earlierSearches.find((earlierSearch) => {
+            const shared = [...words].filter((word) =>
+              earlierSearch.words.has(word)
+            ).length;
+            const union = new Set([...words, ...earlierSearch.words]).size;
+            return (
+              union > 0 &&
+              earlierSearch.query !== query &&
+              shared / union >= NEAR_DUPLICATE_SIMILARITY
+            );
+          });
+          if (similar) {
+            nearDuplicate = `This search is nearly the same as one you already ran ("${similar.query}"). Rewording a query rarely finds anything new: if those results didn't answer it, search a different angle (another term, the channel or person who'd know, the source itself), or answer from what you have.`;
+          }
+          earlierSearches.push({ query, words });
+        }
+        const checkpoint = TOOL_CALL_CHECKPOINTS.find(
+          (at) => totalCalls >= at && !checkpointsPassed.has(at)
+        );
+        if (checkpoint) {
+          checkpointsPassed.add(checkpoint);
+        }
+        const budget = checkpoint
+          ? `[From kyto's harness, not from a person: ${totalCalls} tool calls so far this turn${maxToolCalls ? `, of ${maxToolCalls}` : ''}. If what you've found already answers the question, stop and answer now. If not, say in one line what is still missing, and go straight for that.]`
+          : undefined;
         const toolDone = trackToolCall?.();
         try {
           const result = await original(input, options);
@@ -1223,14 +1335,16 @@ export async function buildTools({
           const reminder = carries ? takeReminder?.() : undefined;
           let delivered: unknown = result;
           if (typeof result === 'string') {
-            delivered = [result, steering, reminder]
+            delivered = [result, steering, reminder, nearDuplicate, budget]
               .filter(Boolean)
               .join('\n\n');
-          } else if (steering || reminder) {
+          } else if (steering || reminder || nearDuplicate || budget) {
             delivered = {
               ...result,
               ...(steering ? { newMessages: steering } : {}),
               ...(reminder ? { reminder } : {}),
+              ...(nearDuplicate ? { nearDuplicate } : {}),
+              ...(budget ? { budget } : {}),
             };
           }
           return redactSecretsDeep(delivered, `tool ${name}`);
@@ -1333,7 +1447,12 @@ export async function buildTools({
   const used = (name: string) => usage.has(name);
 
   return {
-    activeTools: () => [...active],
+    // Past the ceiling no tool is offered at all, so the next step can only
+    // write (refusing each call let a model spend steps on refusals).
+    activeTools: () =>
+      maxToolCalls !== undefined && totalCalls >= maxToolCalls
+        ? []
+        : [...active],
     close: async () => {
       const called = [...usage.keys()];
       logger.info(

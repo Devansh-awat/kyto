@@ -31,6 +31,20 @@ function capText(text: string, max: number): string {
     : text;
 }
 
+const MS_PER_SECOND = 1000;
+// #235: a raw ts read as a date by eye slipped a day; the ISO form is exact.
+function tsIso(ts: string | null | undefined): string | undefined {
+  const seconds = Number(ts);
+  return ts && Number.isFinite(seconds)
+    ? new Date(seconds * MS_PER_SECOND).toISOString().replace('.000Z', 'Z')
+    : undefined;
+}
+
+// #294: Slack search has no OR, so "a OR b" searched for all three words
+// together and its honest 0 read as "neither was said".
+const OR_SPLIT = /\s+OR\s+(?=(?:[^"]*"[^"]*")*[^"]*$)/;
+const MAX_OR_PARTS = 8;
+
 const contextMessageSchema = z
   .looseObject({
     text: z.string().nullish(),
@@ -42,6 +56,7 @@ const contextMessageSchema = z
       capText(message.text ?? '', CONTEXT_TEXT_CHARS)
     ),
     ts: message.ts ?? undefined,
+    iso: tsIso(message.ts),
     userId: message.user_id ?? undefined,
   }));
 
@@ -93,6 +108,7 @@ const slackSearchResponseSchema = z.looseObject({
                 : undefined,
               isAuthorBot: message.is_author_bot,
               messageTs: message.message_ts ?? undefined,
+              messageIso: tsIso(message.message_ts),
               permalink: message.permalink ?? undefined,
               teamId: message.team_id ?? undefined,
             }))
@@ -190,6 +206,7 @@ const userSearchResponseSchema = z.looseObject({
                 capText(match.text ?? '', HIT_TEXT_CHARS)
               ),
               messageTs: match.ts ?? undefined,
+              messageIso: tsIso(match.ts),
               permalink: match.permalink ?? undefined,
               teamId: match.team ?? undefined,
             }))
@@ -230,113 +247,232 @@ export function searchSlackTool({ message }: { message: Message }) {
         .min(1)
         .max(500)
         .describe(
-          'Search text. Supports Slack modifiers like from:@user, in:#channel, in:@user (DM), has:link, has:star, before:2026-01-01, after:2026-01-01, is:thread, filename:name, ext:filetype.'
+          'Search text. Supports Slack modifiers like from:@user, in:#channel, in:@user (DM), has:link, has:star, before:2026-01-01, after:2026-01-01, is:thread, filename:name, ext:filetype. Slack has no OR: `a OR b` here runs one search per term and returns perTerm.'
         ),
     }),
     execute: rememberRepeatReads(async ({ cursor, order, query: asked }) => {
-      // `in:C0123ABCD` (a bare id) matches nothing and says so with an empty
-      // ok, which read as "not in that channel"; `in:<#C0123ABCD>` and
-      // `in:#name` both work (checked 2026-10-17).
-      const query = asked.replace(/\bin:([CGD][A-Z0-9]{8,})\b/g, 'in:<#$1>');
-      const userId = message.author.userId;
-      const currentChannel = slack.channelIdFromThreadId(message.threadId);
-      const parsedRaw = actionTokenSchema.safeParse(message.raw);
-      const eventToken = parsedRaw.success
-        ? (parsedRaw.data.action_token ??
-          parsedRaw.data.assistant_thread?.action_token)
-        : undefined;
-      const actionToken =
-        eventToken ??
-        recallActionToken({ channel: currentChannel, ts: message.id });
-      // #33: the user account's turn has no token of its own and borrows the
-      // app's; this says whether that worked on a double mention.
-      logger.debug(
-        { fromEvent: Boolean(eventToken), hasToken: Boolean(actionToken) },
-        '[searchSlack] action token'
+      const parts = cursor?.trim() ? [] : asked.split(OR_SPLIT);
+      if (parts.length < 2) {
+        return searchOnce({ cursor, order, query: asked });
+      }
+      const searched = parts.slice(0, MAX_OR_PARTS);
+      const results = await Promise.all(
+        searched.map(async (part) => ({
+          part,
+          result: await searchOnce({ order, query: part.trim() }),
+        }))
       );
-
-      // An empty search made without the asker's view (no token of theirs and
-      // no action token, so kyto's account searched) can't tell "not there"
-      // from "not visible": a private channel the asker is in but kyto's
-      // account isn't was reported as "no match" (2026-10-17).
-      const blindSpot = () => {
-        const connect = slackAuthorizeUrl(userId);
-        return ` This search could not see private channels kyto's account isn't in, nor the person's DMs, so "no results" does not mean it isn't there.${connect ? ` If it could be in one of those, they can connect their own Slack account so kyto searches as them: ${connect}` : ''}`;
+      return {
+        note: `Slack search has no OR: this ran one search per term${parts.length > MAX_OR_PARTS ? ` (the first ${MAX_OR_PARTS}; ${parts.slice(MAX_OR_PARTS).join(', ')} not searched)` : ''}. perTerm says what each found; page one term on with its own nextCursor.`,
+        perTerm: results.map(({ part, result }) => ({
+          query: part.trim(),
+          ...result,
+        })),
+        success: results.some(({ result }) => result.success),
       };
-      const found = async ({
+    }),
+  });
+
+  async function searchOnce({
+    cursor,
+    order,
+    query: asked,
+  }: {
+    cursor?: string;
+    order?: 'newest' | 'oldest';
+    query: string;
+  }) {
+    // `in:C0123ABCD` (a bare id) matches nothing and says so with an empty
+    // ok, which read as "not in that channel"; `in:<#C0123ABCD>` and
+    // `in:#name` both work (checked 2026-10-17).
+    const query = asked.replace(/\bin:([CGD][A-Z0-9]{8,})\b/g, 'in:<#$1>');
+    const userId = message.author.userId;
+    const currentChannel = slack.channelIdFromThreadId(message.threadId);
+    const parsedRaw = actionTokenSchema.safeParse(message.raw);
+    const eventToken = parsedRaw.success
+      ? (parsedRaw.data.action_token ??
+        parsedRaw.data.assistant_thread?.action_token)
+      : undefined;
+    const actionToken =
+      eventToken ??
+      recallActionToken({ channel: currentChannel, ts: message.id });
+    // #33: the user account's turn has no token of its own and borrows the
+    // app's; this says whether that worked on a double mention.
+    logger.debug(
+      { fromEvent: Boolean(eventToken), hasToken: Boolean(actionToken) },
+      '[searchSlack] action token'
+    );
+
+    // An empty search made without the asker's view (no token of theirs and
+    // no action token, so kyto's account searched) can't tell "not there"
+    // from "not visible": a private channel the asker is in but kyto's
+    // account isn't was reported as "no match" (2026-10-17).
+    const blindSpot = () => {
+      const connect = slackAuthorizeUrl(userId);
+      return ` This search could not see private channels kyto's account isn't in, nor the person's DMs, so "no results" does not mean it isn't there.${connect ? ` If it could be in one of those, they can connect their own Slack account so kyto searches as them: ${connect}` : ''}`;
+    };
+    const found = async ({
+      messages,
+      nextCursor,
+      totalMatches,
+      via,
+    }: {
+      messages: unknown[];
+      nextCursor: string | undefined;
+      totalMatches?: number;
+      via: string;
+    }) => {
+      logger.debug(
+        { count: messages.length, query, totalMatches, via },
+        '[searchSlack] complete'
+      );
+      const dmNote = await dmSourceNote({
+        channelIds: messages.map((hit) =>
+          hit && typeof hit === 'object' && 'channelId' in hit
+            ? String(hit.channelId)
+            : undefined
+        ),
+        currentThreadId: message.threadId,
+      });
+      return {
+        ...(dmNote ? { dmSource: dmNote } : {}),
         messages,
         nextCursor,
-        totalMatches,
-        via,
-      }: {
-        messages: unknown[];
-        nextCursor: string | undefined;
-        totalMatches?: number;
-        via: string;
-      }) => {
-        logger.debug(
-          { count: messages.length, query, totalMatches, via },
-          '[searchSlack] complete'
-        );
-        const dmNote = await dmSourceNote({
-          channelIds: messages.map((hit) =>
-            hit && typeof hit === 'object' && 'channelId' in hit
-              ? String(hit.channelId)
-              : undefined
-          ),
-          currentThreadId: message.threadId,
-        });
-        return {
-          ...(dmNote ? { dmSource: dmNote } : {}),
-          messages,
-          nextCursor,
-          resultCount: messages.length,
-          success: true,
-          summary: `Slack search found ${messages.length} message${messages.length === 1 ? '' : 's'} on this page for "${query}".${ignoredCursor && cursor?.trim() ? ` "${cursor}" is not a cursor, so this is page 1; page on with nextCursor, verbatim.` : ''}${totalMatches === undefined ? '' : ` Slack counts ${totalMatches} matches for the whole query, so that is the answer to "how many", no paging needed.`}${messages.length === 0 && via === "kyto's account" && !actionToken ? blindSpot() : ''}`,
-          ...(totalMatches === undefined ? {} : { totalMatches }),
-        };
+        resultCount: messages.length,
+        success: true,
+        summary: `Slack search found ${messages.length} message${messages.length === 1 ? '' : 's'} on this page for "${query}".${ignoredCursor && cursor?.trim() ? ` "${cursor}" is not a cursor, so this is page 1; page on with nextCursor, verbatim.` : ''}${totalMatches === undefined ? '' : ` Slack counts ${totalMatches} matches for the whole query, so that is the answer to "how many", no paging needed.`}${messages.length === 0 && via === "kyto's account" && !actionToken ? blindSpot() : ''}`,
+        ...(totalMatches === undefined ? {} : { totalMatches }),
       };
-      const failed = (error: string) => ({
-        error: `Slack search failed: ${error}`,
-        success: false,
-        summary: `Slack search failed for "${query}": ${error}`,
-      });
+    };
+    const failed = (error: string) => ({
+      error: `Slack search failed: ${error}`,
+      success: false,
+      summary: `Slack search failed for "${query}": ${error}`,
+    });
 
-      // Each API pages with its own cursor, and one handed to another is
-      // invalid_cursor at best, so a cursor names the way in that issued it.
-      const prefix = Object.values(CURSOR_PREFIX).find((tag) =>
-        cursor?.startsWith(tag)
+    // Each API pages with its own cursor, and one handed to another is
+    // invalid_cursor at best, so a cursor names the way in that issued it.
+    const prefix = Object.values(CURSOR_PREFIX).find((tag) =>
+      cursor?.startsWith(tag)
+    );
+    // gpt-6-luna fills in EVERY optional field, so on page 1 it sends "0",
+    // "1", ":" or " " — 97 of 98 searches in its first week carried one, and
+    // refusing them (or passing them to Slack as invalid_cursor) left kyto
+    // with no search at all. Slack's cursors are long opaque strings, so a
+    // short untagged one is a placeholder: search page 1 and say so.
+    const ignoredCursor =
+      cursor !== undefined &&
+      !prefix &&
+      cursor.trim().length < MIN_SLACK_CURSOR_CHARS;
+    const realCursor = ignoredCursor ? undefined : cursor;
+    const pageCursor = prefix ? realCursor?.slice(prefix.length) : realCursor;
+
+    // `search.messages`, as the asker (their token) or as kyto's account.
+    const searchMessages = async ({
+      client,
+      keep,
+      tag,
+      token,
+    }: {
+      client: WebClient;
+      keep?: (channelId: string | undefined) => boolean;
+      tag: string;
+      token?: string;
+    }) => {
+      const response = userSearchResponseSchema.safeParse(
+        await client.apiCall('search.messages', {
+          count: SEARCH_PAGE_SIZE,
+          // `*` opts into cursor pagination; without it Slack answers with
+          // page numbers and never returns a next_cursor.
+          cursor: (prefix === tag && pageCursor) || '*',
+          query,
+          ...(order
+            ? {
+                sort: 'timestamp',
+                sort_dir: order === 'oldest' ? 'asc' : 'desc',
+              }
+            : {}),
+          ...(token ? { token } : {}),
+        })
       );
-      // gpt-6-luna fills in EVERY optional field, so on page 1 it sends "0",
-      // "1", ":" or " " — 97 of 98 searches in its first week carried one, and
-      // refusing them (or passing them to Slack as invalid_cursor) left kyto
-      // with no search at all. Slack's cursors are long opaque strings, so a
-      // short untagged one is a placeholder: search page 1 and say so.
-      const ignoredCursor =
-        cursor !== undefined &&
-        !prefix &&
-        cursor.trim().length < MIN_SLACK_CURSOR_CHARS;
-      const realCursor = ignoredCursor ? undefined : cursor;
-      const pageCursor = prefix ? realCursor?.slice(prefix.length) : realCursor;
+      if (!response.success) {
+        logger.warn(
+          { issues: response.error.issues.slice(0, 3), query },
+          '[searchSlack] unexpected search response shape'
+        );
+        return {
+          error: 'unexpected response from Slack',
+          ok: false as const,
+        };
+      }
+      const parsed = response.data;
+      if (!parsed.ok) {
+        return { error: parsed.error ?? 'unknown', ok: false as const };
+      }
+      const matches = parsed.messages?.matches ?? [];
+      // Slack puts this cursor under `messages`, not `response_metadata`
+      // — read from the wrong place, a user search never had a page 2.
+      const next =
+        parsed.messages?.paging?.next_cursor ??
+        parsed.messages?.pagination?.next_cursor ??
+        parsed.response_metadata?.next_cursor;
+      return {
+        ok: true as const,
+        // Slack's count for the whole query. Only meaningful unfiltered:
+        // past `keep` it would count channels the asker isn't in.
+        total: keep ? undefined : parsed.messages?.total,
+        matches: keep
+          ? matches.filter(({ channelId }) => keep(channelId))
+          : matches,
+        next: next ? `${tag}${next}` : undefined,
+      };
+    };
 
-      // `search.messages`, as the asker (their token) or as kyto's account.
-      const searchMessages = async ({
-        client,
-        keep,
-        tag,
-        token,
-      }: {
-        client: WebClient;
-        keep?: (channelId: string | undefined) => boolean;
-        tag: string;
-        token?: string;
-      }) => {
-        const response = userSearchResponseSchema.safeParse(
-          await client.apiCall('search.messages', {
-            count: SEARCH_PAGE_SIZE,
-            // `*` opts into cursor pagination; without it Slack answers with
-            // page numbers and never returns a next_cursor.
-            cursor: (prefix === tag && pageCursor) || '*',
+    // 1. The asker's own token: exactly their view, their DMs included
+    //    (`search:read` covers DMs; a bot token never can).
+    const ownToken = await askerSlackToken(userId);
+    if (ownToken && (!prefix || prefix === CURSOR_PREFIX.asker)) {
+      const result = await searchMessages({
+        client: slack.webClient,
+        tag: CURSOR_PREFIX.asker,
+        token: ownToken,
+      });
+      if (!result.ok) {
+        logger.warn(
+          { error: result.error, query },
+          '[searchSlack] search as the asker failed'
+        );
+        return failed(result.error);
+      }
+      return found({
+        messages: result.matches,
+        nextCursor: result.next,
+        totalMatches: result.total,
+        via: 'asker token',
+      });
+    }
+
+    // 2. Slack's per-mention assistant token: the ASKER's view, private
+    //    channels and DMs they are in included — the bot token holds
+    //    `search:read.private`/`.im`/`.mpim` (checked 2026-10-17; a docs page
+    //    claiming bots get public search only is out of date). Slack
+    //    searches public channels only unless `channel_types` says
+    //    otherwise, and leaves bot messages out unless `include_bots` does:
+    //    kyto is asked about other bots' posts all the time. It sorts by
+    //    time too: an ordered search skipping this step (gpt-6-luna sends
+    //    `order` on every call) went straight to kyto's account. Gone ~2
+    //    minutes into the turn.
+    if (actionToken && !prefix) {
+      const parsedResponse = slackSearchResponseSchema.safeParse(
+        await slack.webClient
+          .apiCall('assistant.search.context', {
+            action_token: actionToken,
+            channel_types: ['public_channel', 'private_channel', 'mpim', 'im'],
+            content_types: ['messages'],
+            cursor: pageCursor,
+            include_bots: true,
+            include_context_messages: true,
+            limit: 10,
             query,
             ...(order
               ? {
@@ -344,178 +480,79 @@ export function searchSlackTool({ message }: { message: Message }) {
                   sort_dir: order === 'oldest' ? 'asc' : 'desc',
                 }
               : {}),
-            ...(token ? { token } : {}),
           })
-        );
-        if (!response.success) {
-          logger.warn(
-            { issues: response.error.issues.slice(0, 3), query },
-            '[searchSlack] unexpected search response shape'
-          );
-          return {
-            error: 'unexpected response from Slack',
-            ok: false as const,
-          };
-        }
-        const parsed = response.data;
-        if (!parsed.ok) {
-          return { error: parsed.error ?? 'unknown', ok: false as const };
-        }
-        const matches = parsed.messages?.matches ?? [];
-        // Slack puts this cursor under `messages`, not `response_metadata`
-        // — read from the wrong place, a user search never had a page 2.
-        const next =
-          parsed.messages?.paging?.next_cursor ??
-          parsed.messages?.pagination?.next_cursor ??
-          parsed.response_metadata?.next_cursor;
-        return {
-          ok: true as const,
-          // Slack's count for the whole query. Only meaningful unfiltered:
-          // past `keep` it would count channels the asker isn't in.
-          total: keep ? undefined : parsed.messages?.total,
-          matches: keep
-            ? matches.filter(({ channelId }) => keep(channelId))
-            : matches,
-          next: next ? `${tag}${next}` : undefined,
-        };
-      };
-
-      // 1. The asker's own token: exactly their view, their DMs included
-      //    (`search:read` covers DMs; a bot token never can).
-      const ownToken = await askerSlackToken(userId);
-      if (ownToken && (!prefix || prefix === CURSOR_PREFIX.asker)) {
-        const result = await searchMessages({
-          client: slack.webClient,
-          tag: CURSOR_PREFIX.asker,
-          token: ownToken,
-        });
-        if (!result.ok) {
-          logger.warn(
-            { error: result.error, query },
-            '[searchSlack] search as the asker failed'
-          );
-          return failed(result.error);
-        }
+          .catch((error: unknown) => ({
+            error: toLogError(error).err.message,
+            ok: false,
+          }))
+      );
+      const response = parsedResponse.success ? parsedResponse.data : undefined;
+      const messages = response?.results?.messages ?? [];
+      // An empty FIRST page falls through to kyto's account too: cheap, and
+      // the assistant search has missed what plain search finds.
+      if (response?.ok && (messages.length > 0 || pageCursor)) {
         return found({
-          messages: result.matches,
-          nextCursor: result.next,
-          totalMatches: result.total,
-          via: 'asker token',
+          messages,
+          nextCursor: response.response_metadata?.next_cursor || undefined,
+          via: 'action token',
         });
       }
-
-      // 2. Slack's per-mention assistant token: the ASKER's view, private
-      //    channels and DMs they are in included — the bot token holds
-      //    `search:read.private`/`.im`/`.mpim` (checked 2026-10-17; a docs page
-      //    claiming bots get public search only is out of date). Slack
-      //    searches public channels only unless `channel_types` says
-      //    otherwise, and leaves bot messages out unless `include_bots` does:
-      //    kyto is asked about other bots' posts all the time. It sorts by
-      //    time too: an ordered search skipping this step (gpt-6-luna sends
-      //    `order` on every call) went straight to kyto's account. Gone ~2
-      //    minutes into the turn.
-      if (actionToken && !prefix) {
-        const parsedResponse = slackSearchResponseSchema.safeParse(
-          await slack.webClient
-            .apiCall('assistant.search.context', {
-              action_token: actionToken,
-              channel_types: [
-                'public_channel',
-                'private_channel',
-                'mpim',
-                'im',
-              ],
-              content_types: ['messages'],
-              cursor: pageCursor,
-              include_bots: true,
-              include_context_messages: true,
-              limit: 10,
-              query,
-              ...(order
-                ? {
-                    sort: 'timestamp',
-                    sort_dir: order === 'oldest' ? 'asc' : 'desc',
-                  }
-                : {}),
-            })
-            .catch((error: unknown) => ({
-              error: toLogError(error).err.message,
-              ok: false,
-            }))
+      if (pageCursor) {
+        return failed(
+          response?.error === 'invalid_cursor'
+            ? 'that cursor has expired (the search token behind it lasts ~2 minutes). Re-run the query without a cursor to start again at page 1.'
+            : (response?.error ?? 'unknown')
         );
-        const response = parsedResponse.success
-          ? parsedResponse.data
-          : undefined;
-        const messages = response?.results?.messages ?? [];
-        // An empty FIRST page falls through to kyto's account too: cheap, and
-        // the assistant search has missed what plain search finds.
-        if (response?.ok && (messages.length > 0 || pageCursor)) {
+      }
+      logger.warn(
+        { error: response?.ok ? 'no results' : response?.error, query },
+        "[searchSlack] assistant search gave nothing; trying kyto's account"
+      );
+    }
+
+    // 3. kyto's user account. It sees every public channel and the private
+    //    channels and DMs IT is in — so only hits from conversations the
+    //    ASKER is in are kept (owner's call, 2026-10-05), or anyone could
+    //    search a private channel, or kyto's DMs with other people, through
+    //    it. Fails closed: a membership lookup that errors keeps nothing.
+    if (slack.userAccountId && (!prefix || prefix === CURSOR_PREFIX.account)) {
+      try {
+        const askerChannels = await channelsOf(userId);
+        askerChannels.add(currentChannel);
+        const result = await searchMessages({
+          client: slack.requireUserAccountClient(),
+          keep: (channelId) =>
+            channelId !== undefined && askerChannels.has(channelId),
+          tag: CURSOR_PREFIX.account,
+        });
+        if (result.ok) {
           return found({
-            messages,
-            nextCursor: response.response_metadata?.next_cursor || undefined,
-            via: 'action token',
+            messages: result.matches,
+            nextCursor: result.next,
+            via: "kyto's account",
           });
-        }
-        if (pageCursor) {
-          return failed(
-            response?.error === 'invalid_cursor'
-              ? 'that cursor has expired (the search token behind it lasts ~2 minutes). Re-run the query without a cursor to start again at page 1.'
-              : (response?.error ?? 'unknown')
-          );
         }
         logger.warn(
-          { error: response?.ok ? 'no results' : response?.error, query },
-          "[searchSlack] assistant search gave nothing; trying kyto's account"
+          { error: result.error, query },
+          "[searchSlack] search as kyto's account failed"
+        );
+      } catch (error) {
+        logger.warn(
+          { ...toLogError(error), query },
+          "[searchSlack] search as kyto's account failed"
         );
       }
+      return failed("kyto's account search failed");
+    }
 
-      // 3. kyto's user account. It sees every public channel and the private
-      //    channels and DMs IT is in — so only hits from conversations the
-      //    ASKER is in are kept (owner's call, 2026-10-05), or anyone could
-      //    search a private channel, or kyto's DMs with other people, through
-      //    it. Fails closed: a membership lookup that errors keeps nothing.
-      if (
-        slack.userAccountId &&
-        (!prefix || prefix === CURSOR_PREFIX.account)
-      ) {
-        try {
-          const askerChannels = await channelsOf(userId);
-          askerChannels.add(currentChannel);
-          const result = await searchMessages({
-            client: slack.requireUserAccountClient(),
-            keep: (channelId) =>
-              channelId !== undefined && askerChannels.has(channelId),
-            tag: CURSOR_PREFIX.account,
-          });
-          if (result.ok) {
-            return found({
-              messages: result.matches,
-              nextCursor: result.next,
-              via: "kyto's account",
-            });
-          }
-          logger.warn(
-            { error: result.error, query },
-            "[searchSlack] search as kyto's account failed"
-          );
-        } catch (error) {
-          logger.warn(
-            { ...toLogError(error), query },
-            "[searchSlack] search as kyto's account failed"
-          );
-        }
-        return failed("kyto's account search failed");
-      }
-
-      const connect = slackAuthorizeUrl(userId);
-      return {
-        error: connect
-          ? `Slack search is unavailable right now. The person can connect their own Slack account, which also lets kyto search their DMs: ${connect}`
-          : 'Slack search is unavailable right now.',
-        success: false,
-        summary:
-          "Could not search Slack: no assistant search token this turn, and kyto's user account is not configured.",
-      };
-    }),
-  });
+    const connect = slackAuthorizeUrl(userId);
+    return {
+      error: connect
+        ? `Slack search is unavailable right now. The person can connect their own Slack account, which also lets kyto search their DMs: ${connect}`
+        : 'Slack search is unavailable right now.',
+      success: false,
+      summary:
+        "Could not search Slack: no assistant search token this turn, and kyto's user account is not configured.",
+    };
+  }
 }

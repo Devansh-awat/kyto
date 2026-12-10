@@ -120,7 +120,10 @@ export async function deploySiteFromSandbox({
         return { error: `Could not read ${relative} from sandbox.`, ok: false };
       }
       if (bytes.byteLength > MAX_FILE_BYTES) {
-        return { error: `File too large: ${relative}`, ok: false };
+        return {
+          error: `File too large: ${relative} (over 50 MB). A site is not for big downloads: send the file with uploadFile, which splits anything over 1 GB itself.`,
+          ok: false,
+        };
       }
       totalBytes += bytes.byteLength;
       if (totalBytes > MAX_TOTAL_BYTES) {
