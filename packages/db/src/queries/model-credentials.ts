@@ -166,20 +166,3 @@ export async function setCredentialValidation(input: {
       )
     );
 }
-
-/** Per-key opt-in to spending the SHARED service budget when the key fails. */
-export async function setCredentialServiceFallback(input: {
-  allowed: boolean;
-  provider: string;
-  userId: string;
-}): Promise<void> {
-  await db
-    .update(userModelCredentials)
-    .set({ serviceFallback: input.allowed })
-    .where(
-      and(
-        eq(userModelCredentials.userId, input.userId),
-        eq(userModelCredentials.provider, input.provider)
-      )
-    );
-}

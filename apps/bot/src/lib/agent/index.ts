@@ -1,8 +1,10 @@
 import { mkdir, readdir, rm, writeFile } from 'node:fs/promises';
 import {
   byokEffortFormat,
+  catalogAttempt,
   describeImages,
   GEMINI_PROVIDER,
+  GLM_FLASH_MODEL,
   HACKCLUB_PROVIDER,
   LEADERBOARD_FALLBACK,
   MAX_STEPS,
@@ -135,9 +137,7 @@ import {
 import {
   agentErrorMessage,
   BudgetExhaustedError,
-  ByokExhaustedError,
   DegenerateOutputError,
-  isProviderFailure,
   SharedCapError,
   StreamInterruptedError,
 } from '@/lib/errors';
@@ -626,6 +626,7 @@ async function executeTurn(
     message: secret ? undefined : message,
     pendingMessages: [],
     steering: [],
+    toolsInFlight: 0,
   };
   const slot = turnSlot({ asUserAccount, threadId });
   setTurn({ threadId: slot, turn: activeTurn });
@@ -785,6 +786,24 @@ async function executeTurn(
     | undefined;
 
   const cleanup = async (): Promise<void> => {
+    // A turn cut by a stop or an interrupt leaves what it launched running:
+    // the detached jobs are kept on purpose (#166), but a headless browser the
+    // model started is never wanted by the next turn, and a leftover Chromium
+    // starved the sandbox until bootstrap timed out and `ls` took 107s (#288).
+    const cutBy = abortReasonOf(controller.signal);
+    if (
+      (cutBy === 'interrupt' || cutBy === 'stop') &&
+      sandboxSession.materialized
+    ) {
+      await sandboxSession
+        .run({
+          // `[c]hrom` matches chrome but not this shell's own command line,
+          // which `pkill -f` would otherwise kill first.
+          command:
+            "pkill -KILL -f '[c]hrom(e|ium)|[h]eadless_shell|[p]laywright' 2>/dev/null; true",
+        })
+        .catch(() => undefined);
+    }
     proxies.revoke();
     await closeTools?.().catch(() => undefined);
     await sandboxSession.destroy().catch(() => undefined);
@@ -833,25 +852,16 @@ async function executeTurn(
       await reply?.flush({ thread });
     } else {
       // A turn that ends with NO output at all leaves only a "Thinking
-      // completed" plan behind (#34): a skip, a turn stopped or interrupted
-      // before it spoke (twice on 2026-11-04, and again 2026-11-09 when a
-      // correction cut the turn off before the model was even called). Output
-      // is reply text or any tool result: once kyto has said or done anything,
-      // the plan is the record of it and stays (owner's call, 2026-10-08).
-      let ended = false;
+      // completed" plan behind (#34): a skip, a turn stopped, interrupted or
+      // failed before it spoke. Output is reply text or a tool call other than
+      // `skip`: once kyto has said or done anything, the plan is the record of
+      // it and stays (owner's call, 2026-10-08). EVERY ending is checked: gated
+      // to skips and aborts, a failed or fallen-back turn kept its bare card.
       try {
         await streamSegmented({ message, thread });
         await reply?.flush({ thread });
-      } catch (error) {
-        ended = abortReasonOf(controller.signal) !== undefined;
-        throw error;
       } finally {
-        if (
-          (turnSkipped || ended) &&
-          !reply?.hasPosted() &&
-          !outputSeen &&
-          planMessages.length > 0
-        ) {
+        if (!(reply?.hasPosted() || outputSeen) && planMessages.length > 0) {
           const { channel } = slack.decodeThreadId(thread.id);
           for (const ts of planMessages) {
             await slack.webClient.chat
@@ -985,19 +995,6 @@ async function executeTurn(
             "_i couldn't answer that privately, every model i tried failed. try again in a bit_"
           )
           .catch(() => undefined);
-        return;
-      }
-      // You chose not to use shared models, so none were used. Only they can
-      // act on it, so it goes to them alone instead of the whole thread.
-      if (error instanceof ByokExhaustedError) {
-        await thread
-          .postEphemeral(message.author, agentErrorMessage({ error }))
-          .catch((postError: unknown) => {
-            logger.warn(
-              { err: postError, threadId },
-              '[agent] could not post the BYOK failure notice'
-            );
-          });
         return;
       }
       // Theirs alone too, and the same words a turn refused at its start gets.
@@ -1181,6 +1178,12 @@ async function executeTurn(
       takeReminder,
       takeSteering: () => takeSteering(activeTurn),
       thread: turnThread,
+      trackToolCall: () => {
+        activeTurn.toolsInFlight += 1;
+        return () => {
+          activeTurn.toolsInFlight -= 1;
+        };
+      },
       unredactedEmail:
         turnFlags?.ok === true && turnFlags.flags.noRedact === true,
     });
@@ -1356,6 +1359,7 @@ async function executeTurn(
     // output cap before any text (see the `length` retry below). Once per turn.
     let lowEffortAttempt: ModelAttempt | undefined;
     let lowEffortRetried = false;
+    let ownKeyNoticeSent = false;
     // An earlier turn in this thread escalated, so this one starts there too
     // (see claimStickyUpgrade for the two bounds). `used` is set with it: the
     // turn is already on the strongest rung kyto has, and letting it ask for
@@ -1453,6 +1457,7 @@ async function executeTurn(
       cached,
       fallback: LEADERBOARD_FALLBACK,
       hackclubProvider: HACKCLUB_PROVIDER,
+      ownFallback: catalogAttempt(GLM_FLASH_MODEL),
       ownModelsOnly: () => codingMonitor.ownModelsOnly,
       primary: PRIMARY_ATTEMPT,
       lead: lead === PRIMARY_ATTEMPT ? undefined : lead,
@@ -2000,9 +2005,12 @@ async function executeTurn(
                   type: 'task_update',
                 });
               },
-              onToolActivity: () => {
+              onToolActivity: (toolName) => {
                 attemptToolActivity = true;
-                outputSeen = true;
+                // A skip says nothing: its Thinking card is still deleted.
+                if (toolName !== 'skip') {
+                  outputSeen = true;
+                }
                 lastOutputWasText = false;
                 armWatchdog(ATTEMPT_TIMEOUT_MS);
               },
@@ -2441,9 +2449,12 @@ async function executeTurn(
         // questions, ~2 min a time, and each one then cost a fallback rung
         // (issue #73). The model is fine, its effort was too high for the cap,
         // so run it once more at low effort before giving up on it.
+        // Not for a person's own key: kyto's GLM takes over from it at once,
+        // which beats a second two-minute run on the key that just failed.
         if (
           !(handled || attemptToolActivity || lowEffortRetried) &&
-          attemptFinishReason === 'length'
+          attemptFinishReason === 'length' &&
+          !routing.own.some((own) => own.provider === currentAttempt.provider)
         ) {
           lowEffortRetried = true;
           lowEffortAttempt = currentAttempt;
@@ -2749,7 +2760,14 @@ async function executeTurn(
         // went idle, the watchdog aborted it, and because text had streamed
         // earlier in the turn this guard threw instead of handing over — with
         // fifteen healthy models still left in the queue.
+        // A person's own key failing, in ANY shape, hands over to kyto's
+        // models instead of ending the turn: every past BYOK fix covered one
+        // more shape and the next new one ended turns again.
+        const ownAttemptFailed = routing.own.some(
+          (own) => own.provider === currentAttempt.provider
+        );
         const canContinue =
+          ownAttemptFailed ||
           error instanceof StreamInterruptedError ||
           error instanceof DegenerateOutputError ||
           error instanceof AttemptTimeoutError ||
@@ -2783,18 +2801,6 @@ async function executeTurn(
           throw error;
         }
         if (!retryAttempt) {
-          // The user's own attempts were the only path allowed and they're
-          // spent: say so plainly instead of a generic failure, since only they
-          // can fix it (and they explicitly did NOT opt into the shared budget).
-          // Only meaningful in own-first mode; in shared-first the shared chain
-          // has already run.
-          if (
-            routing.ownFirst &&
-            routing.own.length > 0 &&
-            !routing.serviceFallback
-          ) {
-            throw new ByokExhaustedError(errorMessage(error), { cause: error });
-          }
           if (router.budgetExhausted) {
             throw new BudgetExhaustedError(router.spendLimitMessage, {
               cause: error,
@@ -2814,6 +2820,20 @@ async function executeTurn(
           },
           '[agent] attempt failed, falling back'
         );
+        if (
+          ownAttemptFailed &&
+          !ownKeyNoticeSent &&
+          !routing.own.some((own) => own.provider === retryAttempt.provider)
+        ) {
+          ownKeyNoticeSent = true;
+          const status = errorStatus(error);
+          await turnThread
+            .postEphemeral(
+              turnMessage.author,
+              `_your own model key failed on this one${status ? ` (${status})` : ''}, so i'm answering on my models. app home → models shows what the provider said_`
+            )
+            .catch(() => undefined);
+        }
         attempt = retryAttempt;
       } finally {
         clearTimeout(attemptTimer);
@@ -3153,11 +3173,6 @@ async function executeTurn(
         // list moves under it.
         onNewMessage: () => moveTodosDown(threadId),
         onPosted: (ts) => planMessages.push(ts),
-        // Slack's "Something went wrong" headline is for a failure of the
-        // model provider alone (owner's call, #20): not our own stop, restart
-        // or bug.
-        showFailure: (error) =>
-          !controller.signal.aborted && isProviderFailure(error),
         recipientTeamId: slack.teamId ?? '',
         recipientUserId: turnMessage.author.userId,
         taskDisplayMode: 'plan',

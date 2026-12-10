@@ -17,6 +17,18 @@ const CANNOT_POST_HERE = new Set([
   'channel_not_found',
 ]);
 
+/**
+ * The thread's root message was deleted (by its author, usually mid-turn): no
+ * reply can go into it any more. Treated as a refused stream whose text goes to
+ * the asker by DM, so a finished answer is never thrown away (#267).
+ */
+const THREAD_GONE = new Set(['invalid_thread_ts', 'thread_not_found']);
+
+export function threadGoneCode(error: unknown): string | undefined {
+  const code = slackErrorSchema.safeParse(error).data?.data?.error;
+  return code && THREAD_GONE.has(code) ? code : undefined;
+}
+
 export function cannotPostCode(error: unknown): string | undefined {
   const code = slackErrorSchema.safeParse(error).data?.data?.error;
   return code && CANNOT_POST_HERE.has(code) ? code : undefined;
@@ -39,6 +51,9 @@ export function cannotPostNote({
 }): string {
   const where = via === 'dm' && channel ? `in <#${channel}>` : 'here';
   const which = via === 'dm' ? 'that' : 'this';
+  if (THREAD_GONE.has(code)) {
+    return `_the thread you asked in ${where} was deleted, so here’s what i wrote:_`;
+  }
   const why =
     code === 'restricted_action'
       ? `${which} channel only lets certain people post, so the app couldn’t reply ${where}`

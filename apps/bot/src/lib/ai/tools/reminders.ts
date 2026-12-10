@@ -16,6 +16,7 @@ import { tool } from 'ai';
 import { z } from 'zod';
 import { env } from '@/env';
 import type { Message } from '@/harness/types';
+import { isUserAllowed } from '@/lib/allowed-users';
 import { slack } from '@/lib/chat';
 import { reminderChannelRefusal } from '@/lib/reminders/channel';
 import {
@@ -28,10 +29,7 @@ import {
   changesWhatReminderRuns,
   MAX_INTERVAL_SECONDS,
 } from '@/lib/reminders/rules';
-import {
-  mayReadChannel,
-  PRIVATE_CHANNEL_REFUSAL,
-} from '@/lib/slack/channel-access';
+import { mayReadChannel } from '@/lib/slack/channel-access';
 import { toRawSlackChannelId } from '@/lib/slack/ids';
 import { errorMessage } from '@/lib/utils/error';
 import { editorsSchema, parseEditors } from './editors';
@@ -85,13 +83,19 @@ function describeTrigger(trigger: ReminderTrigger | null): string {
   if (!trigger) {
     return 'on an event';
   }
+  const where =
+    'channel' in trigger
+      ? [trigger.channel, ...(trigger.channels ?? [])]
+          .map((id) => `<#${id}>`)
+          .join(', ')
+      : '';
   if (trigger.source === 'slack_message') {
     const from = trigger.fromUser ? ` from <@${trigger.fromUser}>` : '';
     const matching = trigger.pattern
       ? ` matching ${trigger.regex ? `/${trigger.pattern}/i` : `"${trigger.pattern}"`}`
       : '';
     const thread = trigger.threadTs ? ' in one thread' : '';
-    return `on each new message${from}${thread} in <#${trigger.channel}>${matching}`;
+    return `on each new message${from}${thread} in ${where}${matching}`;
   }
   if (trigger.source === 'slack_reaction') {
     const emoji = trigger.emoji ? `:${trigger.emoji}:` : 'any reaction';
@@ -100,13 +104,13 @@ function describeTrigger(trigger: ReminderTrigger | null): string {
     const thread = trigger.threadTs ? ' in one thread' : '';
     if (trigger.minReactions) {
       const what = trigger.emoji ? `${emoji} reactions` : 'reactions';
-      return `once per message reaching ${trigger.minReactions} ${what}${on}${thread} in <#${trigger.channel}>`;
+      return `once per message reaching ${trigger.minReactions} ${what}${on}${thread} in ${where}`;
     }
-    return `on ${emoji}${from}${on}${thread} in <#${trigger.channel}>`;
+    return `on ${emoji}${from}${on}${thread} in ${where}`;
   }
   if (trigger.source === 'slack_replies') {
     const which = trigger.threadTs ? 'when one thread' : 'once per thread';
-    return `${which} reaching ${trigger.minReplies} replies in <#${trigger.channel}>`;
+    return `${which} reaching ${trigger.minReplies} replies in ${where}`;
   }
   if (trigger.source === 'github') {
     return `on GitHub webhook events${trigger.events?.length ? ` (${trigger.events.join(', ')})` : ''}`;
@@ -186,15 +190,18 @@ function resolveReplyThread({
 const SLACK_ID = /^[A-Z0-9]{6,}$/;
 const SLACK_TS = /^\d{9,}\.\d+$/;
 const MAX_THRESHOLD = 10_000;
+const MAX_WATCHED_CHANNELS = 25;
 
 export function scheduleEventReminderTool({ message }: { message: Message }) {
   return tool({
     description: `Set up a reminder that fires when something HAPPENS rather than at a time. It does the same four kinds of thing a recurring reminder does ('message', 'script', 'bash', 'agent'; see scheduleRecurringReminder), once per event, and by default DMs the person who asked (or posts in a channel they and kyto are both in).
 
 Triggers (\`on\`):
-- 'slack_message': a new message in \`watchChannel\`, optionally only \`fromUser\` and only matching \`pattern\` (case-insensitive text, or a regex with \`regex: true\`). kyto must be in that channel, and the asker must be able to read it.
-- 'slack_reaction': a reaction added in \`watchChannel\`, optionally only \`emoji\` (name, no colons), \`fromUser\`, on one message (\`messageTs\`) or in one thread (\`threadTs\`). With \`minReactions\` it fires ONCE per message, when that message's reactions reach the number (of \`emoji\` when set, else of every emoji) — "when a message gets 12 reactions".
-- 'slack_replies': fires ONCE per thread in \`watchChannel\` when its replies reach \`minReplies\`; \`threadTs\` watches just that one thread.
+- 'slack_message': a new message in any of \`watchChannels\`, optionally only \`fromUser\` and only matching \`pattern\` (case-insensitive text, or a regex with \`regex: true\`). kyto must be in that channel, and the asker must be able to read it.
+- 'slack_reaction': a reaction added in \`watchChannels\`, optionally only \`emoji\` (name, no colons), \`fromUser\`, on one message (\`messageTs\`) or in one thread (\`threadTs\`). With \`minReactions\` it fires ONCE per message, when that message's reactions reach the number (of \`emoji\` when set, else of every emoji) — "when a message gets 12 reactions".
+- 'slack_replies': fires ONCE per thread in \`watchChannels\` when its replies reach \`minReplies\`; \`threadTs\` watches just that one thread.
+- ONE reminder watches every channel listed: "tell me whenever X posts anywhere" is one reminder with all the channels, never one per channel. A channel kyto isn't in or the asker can't read is left out and named in the result.
+- A person's messages and reactions only ever fire a reminder once THEY have opted in to kyto; the result warns when \`fromUser\` hasn't, so tell the asker it won't fire until they do.
 - 'slack_message' also takes \`threadTs\` to watch only one thread (its root message counts).
 - 'webhook': you get back a secret URL; anything that POSTs to it fires the reminder. Give the URL ONLY to the person who asked, in this thread: anyone holding it can fire it.
 - 'github': you get back a URL and a secret for the repo's Settings → Webhooks (content type application/json); only GitHub-signed calls fire it. \`githubEvents\` narrows it ("push", "pull_request.opened", "issues", "release.published").
@@ -242,11 +249,13 @@ An 'agent' reminder receives the event (the message text, the reaction, the webh
         .min(1)
         .optional()
         .describe('Optional: stop after firing this many times.'),
-      watchChannel: z
-        .string()
+      watchChannels: z
+        .array(z.string().min(1))
+        .min(1)
+        .max(MAX_WATCHED_CHANNELS)
         .optional()
         .describe(
-          'Slack triggers: the channel to watch (id like C0123ABCD, or <#C…>).'
+          'Slack triggers: the channels to watch, all in this one reminder (ids like C0123ABCD, or <#C…>).'
         ),
       fromUser: z
         .string()
@@ -360,7 +369,21 @@ An 'agent' reminder receives the event (the message text, the reaction, the webh
           built.trigger.source === 'slack_replies' ||
           (built.trigger.source === 'slack_reaction' &&
             built.trigger.minReactions);
-        const summary = `Set up a ${kind} reminder ${describeTrigger(built.trigger)}: each fire ${KIND_EFFECT[kind]}, ${describeTarget({ channelId: targetChannel, replyThreadTs })}. ${counted ? 'Fires once per message or thread.' : `Fires at most once every ${EVENT_COOLDOWN_SECONDS_BY_KIND[kind] / 60} min.`}`;
+        const notOptedIn =
+          'fromUser' in built.trigger &&
+          built.trigger.fromUser?.match(/^[UW]/) &&
+          !(await isUserAllowed(built.trigger.fromUser));
+        const caveats = [
+          ...(built.skipped?.length
+            ? [`Not watched: ${built.skipped.join('; ')}.`]
+            : []),
+          ...(notOptedIn && 'fromUser' in built.trigger
+            ? [
+                `<@${built.trigger.fromUser}> hasn't opted in to kyto, so their messages are skipped and this will NOT fire until they do. Tell the asker.`,
+              ]
+            : []),
+        ].join(' ');
+        const summary = `Set up a ${kind} reminder ${describeTrigger(built.trigger)}: each fire ${KIND_EFFECT[kind]}, ${describeTarget({ channelId: targetChannel, replyThreadTs })}. ${counted ? 'Fires once per message or thread.' : `Fires at most once every ${EVENT_COOLDOWN_SECONDS_BY_KIND[kind] / 60} min.`}${caveats ? ` ${caveats}` : ''}`;
         if (!needsSecret) {
           return { id: reminder.id, success: true, summary };
         }
@@ -412,10 +435,12 @@ async function buildTrigger({
     pattern?: string;
     regex?: boolean;
     threadTs?: string;
-    watchChannel?: string;
+    watchChannels?: string[];
   };
   message: Message;
-}): Promise<{ trigger: ReminderTrigger } | { error: string }> {
+}): Promise<
+  { skipped?: string[]; trigger: ReminderTrigger } | { error: string }
+> {
   if (input.on === 'webhook') {
     return { trigger: { source: 'webhook' } };
   }
@@ -429,8 +454,8 @@ async function buildTrigger({
       },
     };
   }
-  if (!input.watchChannel) {
-    return { error: 'A Slack trigger needs watchChannel.' };
+  if (!input.watchChannels?.length) {
+    return { error: 'A Slack trigger needs watchChannels.' };
   }
   if (input.threadTs && !SLACK_TS.test(input.threadTs)) {
     return { error: 'threadTs must be a message ts like 1760000000.123456.' };
@@ -442,27 +467,40 @@ async function buildTrigger({
   if (input.minReactions && input.fromUser) {
     return { error: 'minReactions counts everyone; drop fromUser.' };
   }
-  const channel = toRawSlackChannelId(input.watchChannel);
   const fromUser = input.fromUser?.replace(/^<@|>$/g, '');
   if (fromUser && !SLACK_ID.test(fromUser)) {
     return { error: 'fromUser must be a Slack user or bot id.' };
   }
-  const readable = await mayReadChannel({
-    askerUserId: message.author.userId,
-    channelId: channel,
-    currentChannelId: slack.decodeThreadId(message.threadId).channel,
-  });
-  if (!readable) {
-    return { error: PRIVATE_CHANNEL_REFUSAL };
+  // Each channel is checked on its own; one that fails is left out and named,
+  // not a reason to refuse the rest.
+  const watched: string[] = [];
+  const skipped: string[] = [];
+  for (const raw of new Set(input.watchChannels.map(toRawSlackChannelId))) {
+    const readable = await mayReadChannel({
+      askerUserId: message.author.userId,
+      channelId: raw,
+      currentChannelId: slack.decodeThreadId(message.threadId).channel,
+    });
+    if (!readable) {
+      skipped.push(`<#${raw}>: you can't read it`);
+      continue;
+    }
+    const info = await slack.webClient.conversations
+      .info({ channel: raw })
+      .catch(() => undefined);
+    if (!info?.channel?.is_member) {
+      skipped.push(`<#${raw}>: kyto isn't in it (invite kyto, then add it)`);
+      continue;
+    }
+    watched.push(raw);
   }
-  const info = await slack.webClient.conversations
-    .info({ channel })
-    .catch(() => undefined);
-  if (!info?.channel?.is_member) {
+  const [channel, ...rest] = watched;
+  if (!channel) {
     return {
-      error: `kyto isn't in <#${channel}>, so Slack sends it nothing from there. Invite kyto to the channel first, then set this up again.`,
+      error: `None of those channels can be watched. ${skipped.join('; ')}.`,
     };
   }
+  const channels = rest.length > 0 ? { channels: rest } : {};
   if (input.on === 'slack_message') {
     if (input.regex && input.pattern) {
       try {
@@ -474,8 +512,10 @@ async function buildTrigger({
       }
     }
     return {
+      skipped,
       trigger: {
         channel,
+        ...channels,
         source: 'slack_message',
         ...(fromUser ? { fromUser } : {}),
         ...(input.pattern ? { pattern: input.pattern } : {}),
@@ -486,8 +526,10 @@ async function buildTrigger({
   }
   if (input.on === 'slack_replies') {
     return {
+      skipped,
       trigger: {
         channel,
+        ...channels,
         minReplies: input.minReplies ?? 1,
         source: 'slack_replies',
         ...(input.threadTs ? { threadTs: input.threadTs } : {}),
@@ -495,8 +537,10 @@ async function buildTrigger({
     };
   }
   return {
+    skipped,
     trigger: {
       channel,
+      ...channels,
       source: 'slack_reaction',
       ...(input.emoji ? { emoji: input.emoji.replaceAll(':', '') } : {}),
       ...(fromUser ? { fromUser } : {}),
@@ -930,7 +974,11 @@ export function listRemindersTool({ message }: { message: Message }) {
           editors: (row.editorUserIds ?? []).map((id) => `<@${id}>`),
           id: row.id,
           kind: row.kind,
-          nextRunAt: row.nextRunAt.toISOString(),
+          // An event reminder's nextRunAt is a 9999 placeholder: say when it
+          // last fired instead, so "has my watcher ever fired?" has an answer.
+          ...(row.recurrence === 'event'
+            ? { lastFiredAt: row.lastFiredAt?.toISOString() ?? 'never' }
+            : { nextRunAt: row.nextRunAt.toISOString() }),
           recurrence: row.recurrence,
           runs: row.maxRuns
             ? `${row.runCount}/${row.maxRuns}`

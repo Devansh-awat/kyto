@@ -162,7 +162,15 @@ export async function fireReminder({
   );
   const trailer =
     event && reminder.kind !== 'agent' ? `\n\n_${event.summary}_` : '';
-  const body = `${reminder.channelId ? `<@${reminder.userId}> ` : ''}${markdown}${trailer}`;
+  // A message/script/bash fire is FOR its creator, so it names them. An agent
+  // job's post is its own report to the channel: pinging the creator on every
+  // run (daily, in a shared thread) is noise, and a job that wants a ping can
+  // write the mention itself.
+  const mention =
+    reminder.channelId && reminder.kind !== 'agent'
+      ? `<@${reminder.userId}> `
+      : '';
+  const body = `${mention}${markdown}${trailer}`;
   // The row was already advanced (claimed) before this fire, so a post that
   // fails here is never retried by the scheduler: a one-shot reminder would be
   // gone for good. Retry a transient Slack failure in place.

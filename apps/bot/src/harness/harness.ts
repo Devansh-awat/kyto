@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { isSlackFileHost } from './file-host';
 import { mrkdwnToMarkdown } from './markdown';
 import { createStreamFilter, filterOutboundDeep } from './outbound';
-import { cannotPostCode, cannotPostNote } from './post-refusal';
+import { cannotPostCode, cannotPostNote, threadGoneCode } from './post-refusal';
 import { ThreadCache } from './thread-cache';
 import type { Author, Message, MessageAttachment, StreamChunk } from './types';
 import { hasUnderline, splitUnderlines } from './underline';
@@ -1138,10 +1138,6 @@ export class SlackHarness {
       // nothing, and a caller that takes its messages back (a silent turn's
       // plan, #34) needs them anyway.
       onPosted?: (ts: string) => void;
-      // The stream ended on an error: whether it is one worth showing as
-      // Slack's "Something went wrong" (the model provider's, owner's call).
-      // Any other cut closes its open cards as done; absent = never shown.
-      showFailure?: (error: unknown) => boolean;
       // Per-message identity override (needs chat:write.customize). Used so a
       // subagent's own streamed message posts as "kyto subagent" + its icon.
       username?: string;
@@ -1240,7 +1236,8 @@ export class SlackHarness {
         // reply vanished while the turn logged complete. Kyto's account is a
         // member wherever it heard the ping; failing that, the asker gets it in
         // a DM. Either way a note says why.
-        const code = cannotPostCode(error);
+        const gone = threadGoneCode(error);
+        const code = gone ?? cannotPostCode(error);
         if (!code) {
           throw error;
         }
@@ -1249,18 +1246,20 @@ export class SlackHarness {
           '[harness] the app may not post here; sending the reply another way'
         );
         const account = this.userAccountClient;
-        const viaAccount = account
-          ? await postAs(
-              account,
-              `${text}\n\n${cannotPostNote({ code, via: 'account' })}`
-            ).catch((accountError: unknown) => {
-              this.logger.warn(
-                { channel, err: accountError },
-                '[harness] the account could not post there either'
-              );
-              return;
-            })
-          : undefined;
+        // A deleted thread is gone for the account too: straight to the DM.
+        const viaAccount =
+          account && !gone
+            ? await postAs(
+                account,
+                `${text}\n\n${cannotPostNote({ code, via: 'account' })}`
+              ).catch((accountError: unknown) => {
+                this.logger.warn(
+                  { channel, err: accountError },
+                  '[harness] the account could not post there either'
+                );
+                return;
+              })
+            : undefined;
         if (!viaAccount) {
           const dm = await this.webClient.conversations.open({
             users: options.recipientUserId,
@@ -1352,13 +1351,6 @@ export class SlackHarness {
         await rotate();
       }
       currentCardChars += size;
-      if (chunk.type === 'task_update') {
-        if (chunk.status === 'in_progress') {
-          openCards.set(chunk.id, chunk.title);
-        } else {
-          openCards.delete(chunk.id);
-        }
-      }
       const send = async (sent: StreamChunk = chunk) => {
         await streamer.append({
           chunks: [filterOutboundDeep(sent)] as never,
@@ -1366,6 +1358,17 @@ export class SlackHarness {
         // A chunk flushes the text buffered ahead of it.
         unflushedText = '';
         markContent();
+        // Only once Slack took it. Marked closed BEFORE the send, a card whose
+        // closing chunk a full message refused was forgotten by every settle
+        // list, so the old message stopped with it in progress: "Something
+        // went wrong" on a turn that answered fine (#242).
+        if (chunk.type === 'task_update') {
+          if (chunk.status === 'in_progress') {
+            openCards.set(chunk.id, chunk.title);
+          } else {
+            openCards.delete(chunk.id);
+          }
+        }
       };
       // One card too big for even an empty message (a long heredoc as its
       // title, a build log as its output) used to latch the whole turn
@@ -1404,8 +1407,18 @@ export class SlackHarness {
             { err: error },
             '[harness] streamed message full; continuing in a new message'
           );
+          // A refused CLOSING chunk belongs to a card of the old message
+          // (still in openCards, so the stop closes it as done); its id doesn't
+          // exist in the next one, so it is not sent again there.
+          const closesOldCard =
+            chunk.type === 'task_update' &&
+            chunk.status !== 'in_progress' &&
+            openCards.has(chunk.id);
           await stopStreamer({ final: false, settle: options.onRotate?.() });
           await restartStreamer();
+          if (closesOldCard) {
+            return;
+          }
           try {
             await send();
           } catch (retryError) {
@@ -1450,27 +1463,29 @@ export class SlackHarness {
         );
       }
     };
+    // A message ALWAYS stops with every card it holds closed as done, whatever
+    // ended it, a model provider's failure included (owner's call 2026-12-10,
+    // #242: Slack's "Something went wrong" headline is never to be shown; what
+    // failed is said in the reply instead).
     const stopStreamer = async ({
-      failed = false,
       final,
       settle: given = [],
     }: {
-      /** The turn itself failed: its cards keep the statuses it gave them. */
-      failed?: boolean;
       final: boolean;
       /** Chunks that finish the message's open cards. */
       settle?: StreamChunk[];
     }): Promise<void> => {
-      const settle = failed
-        ? given
-        : [
-            ...given.map((chunk) =>
-              chunk.type === 'task_update' && chunk.status !== 'complete'
-                ? { ...chunk, status: 'complete' as const }
-                : chunk
-            ),
-            ...closingChunks(given),
-          ];
+      const settle = [
+        ...given.map((chunk) =>
+          chunk.type === 'task_update' && chunk.status !== 'complete'
+            ? { ...chunk, status: 'complete' as const }
+            : chunk
+        ),
+        ...closingChunks(given),
+      ];
+      // Cards went out in this stream if any are being closed: a text-only
+      // latch later in the turn must not leave them open.
+      const closesCards = settle.some((chunk) => chunk.type === 'task_update');
       openCards.clear();
       if (!currentHasContent) {
         return;
@@ -1479,7 +1494,7 @@ export class SlackHarness {
       try {
         await streamer.stop({
           ...(blocks ? { blocks: blocks as never } : {}),
-          ...(settle.length > 0 && structuredSupported
+          ...(settle.length > 0 && (structuredSupported || closesCards)
             ? {
                 chunks: settle.map((chunk) =>
                   filterOutboundDeep(chunk)
@@ -1491,9 +1506,10 @@ export class SlackHarness {
       } catch (error) {
         this.logger.warn({ err: error }, '[harness] stream stop failed');
         // The stream never started because the app may not post here at all
-        // (#172): its text only ever reached the buffer, so the stop is the
-        // first Slack call to say no. Send that text the refused way.
-        if (!streamer.ts && cannotPostCode(error)) {
+        // (#172), or the thread's root was deleted (#267): its text only ever
+        // reached the buffer, so the stop is the first Slack call to say no.
+        // Send that text the refused way.
+        if (!streamer.ts && (cannotPostCode(error) || threadGoneCode(error))) {
           refused = true;
           structuredSupported = false;
           refusedText += unflushedText;
@@ -1510,7 +1526,7 @@ export class SlackHarness {
         if (streamer.ts) {
           const ts = streamer.ts;
           const settled =
-            settle.length > 0 && structuredSupported
+            settle.length > 0 && (structuredSupported || closesCards)
               ? await this.webClient
                   .apiCall('chat.stopStream', {
                     channel,
@@ -1555,6 +1571,18 @@ export class SlackHarness {
               .apiCall('chat.stopStream', { channel, ts })
               .catch(() => undefined);
           }
+        }
+        // The LAST message has no next one to carry the text a failed stop
+        // held: it went out as a plain message, or it was lost while the turn
+        // logged complete (#152).
+        if (final && unflushedText.trim()) {
+          this.logger.warn(
+            { chars: unflushedText.length },
+            '[harness] reply text the stop did not deliver; posting it plainly'
+          );
+          refusedText += unflushedText;
+          unflushedText = '';
+          await postRefusedText();
         }
       }
       // After stop: a short message is buffered until then, so before it the
@@ -1616,8 +1644,23 @@ export class SlackHarness {
           unflushedText = '';
           currentTextChars = refusedText.length;
           if (streamer.ts) {
+            // Closing its cards, or they stay in progress (#242).
+            const closing = closingChunks([]).map((chunk) =>
+              filterOutboundDeep(chunk)
+            );
+            openCards.clear();
             await this.webClient
-              .apiCall('chat.stopStream', { channel, ts: streamer.ts })
+              .apiCall('chat.stopStream', {
+                channel,
+                ts: streamer.ts,
+                ...(closing.length > 0 ? { chunks: closing } : {}),
+              })
+              .catch(() =>
+                this.webClient.apiCall('chat.stopStream', {
+                  channel,
+                  ts: streamer.ts,
+                })
+              )
               .catch(() => undefined);
             posted.push(streamer.ts);
           }
@@ -1680,7 +1723,6 @@ export class SlackHarness {
     // of the appends (its card budget and onRotate must see them in order).
     let pending: Promise<IteratorResult<string | StreamChunk>> | undefined;
     let cutShort = false;
-    let providerFailed = false;
     try {
       while (true) {
         pending ??= iterator.next();
@@ -1736,26 +1778,32 @@ export class SlackHarness {
       if (!pending) {
         await iterator.return?.().catch(() => undefined);
       }
-      // A turn cut mid-card leaves the card `in_progress`, drawn as "Something
-      // went wrong": only the model provider's failure may keep that (#20); for
-      // a restart, a stop or anything of ours the stop closes the card as done.
+      // A turn cut mid-card would leave the card `in_progress`, drawn as
+      // "Something went wrong": the stop closes it as done, whatever the cut.
       cutShort = true;
-      providerFailed = options.showFailure?.(error) ?? false;
       throw error;
     } finally {
       // A block that never closed gives back the reply it held (#223).
       const unclosed = cutShort ? '' : filterReply.flush();
       if (unclosed.trim()) {
-        await appendText(unclosed).catch(() => undefined);
+        await appendText(unclosed).catch((error: unknown) => {
+          this.logger.warn(
+            { err: error },
+            '[harness] reply tail not streamed; posting it plainly'
+          );
+          refusedText += unclosed;
+        });
       }
       if (refused) {
         await postRefusedText();
       } else {
         await stopStreamer({
-          failed: providerFailed,
           final: true,
           settle: cutShort ? options.onRotate?.() : undefined,
         });
+        if (refusedText.trim()) {
+          await postRefusedText();
+        }
       }
     }
     return postedTs;

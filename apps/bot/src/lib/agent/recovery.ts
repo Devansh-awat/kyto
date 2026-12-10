@@ -204,14 +204,18 @@ export async function* continueTruncatedReply({
 /** The tail the model must resume from, kept short — it only needs the seam. */
 const TRUNCATION_TAIL_CHARS = 2000;
 
+// #261: the old wording put the instruction AFTER a long tail and asked
+// politely; the model wrote a fresh "Here's a summary:" over the seam. The rule
+// now comes first, the seam is marked, and the opening words are pinned.
 function renderTruncation(streamedText: string): string {
   const tail = streamedText.trim().slice(-TRUNCATION_TAIL_CHARS);
   return [
-    'IMPORTANT: your output hit the length limit. The user has ALREADY been shown the text below, which stops mid-thought:',
+    'You are CONTINUING a reply that hit the length limit. You are NOT writing a new one.',
+    'The person has already been shown everything up to <<CUT>> below. Your first word continues at <<CUT>>, exactly as if the reply had never stopped: finish the broken sentence, list item, table row or code block first.',
+    'Do NOT: start a new summary, heading, intro or list; repeat or rephrase anything above <<CUT>>; restate the task; apologise or mention the cut; re-read data you already have.',
+    'If what was cut is a status line about work you were about to do ("rebuilding the canvas now…"), that work has NOT happened: do it now with your tools (anything in the results above is done; do not repeat it), then finish the reply in one short closing part.',
+    'Keep the continuation short: whatever is left, in well under ~1500 characters where you can.',
     '',
-    tail,
-    '',
-    'If it was a status line about work you were about to do, that work has NOT happened yet: do it now (tools are available, and anything already in the results above is done, so do not repeat it) in smaller pieces, then finish the reply.',
-    'If it was your final reply, write ONLY the continuation, starting exactly where it stops: do not repeat any of it, restate the task, re-introduce yourself, apologise or mention being cut off. If it broke off mid-sentence, finish that sentence.',
+    `${tail}<<CUT>>`,
   ].join('\n');
 }

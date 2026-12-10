@@ -49,6 +49,23 @@ describe('createSegmenter', () => {
     expect(segmenter.next(card)).toBe('emit');
   });
 
+  test("text after only thinking stays in the thinking card's message (#34)", () => {
+    const segmenter = createSegmenter();
+    expect(
+      segmenter.next({
+        id: 'model-0-0',
+        title: 'Thinking',
+        type: 'task_update',
+      })
+    ).toBe('emit');
+    expect(
+      segmenter.next({ id: 'r1', title: 'Thinking', type: 'task_update' })
+    ).toBe('emit');
+    expect(segmenter.next('here is the answer')).toBe('append');
+    expect(segmenter.next(card)).toBe('emit');
+    expect(segmenter.next('and more')).toBe('split');
+  });
+
   test('a new message starts clean', () => {
     const segmenter = createSegmenter();
     segmenter.next(card);

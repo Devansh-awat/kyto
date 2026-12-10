@@ -30,9 +30,11 @@ export function interruptTurn({
   activeTurn.controller.abort(new TurnAbort('interrupt'));
 }
 
-// How long a folded-in message may wait for a tool result to ride on. A turn
-// that is streaming its answer, or sitting in one long tool, gets interrupted
-// after this as before.
+// How long a folded-in message may wait for a tool result to ride on while NO
+// tool is running (the model is streaming its answer); after that it
+// interrupts. While a tool runs it waits for that tool's result instead, however
+// long: a "Continue" 30 s into a 10-minute bash call used to abort the turn and
+// throw 12 minutes of work away (#287).
 const STEER_DELIVERY_MS = 30_000;
 
 /**
@@ -66,13 +68,19 @@ export function steerTurn({
     return false;
   }
   activeTurn.steering.push(input);
-  setTimeout(() => {
+  const deliverOrInterrupt = () => {
     const index = activeTurn.steering.indexOf(input);
-    if (index !== -1 && !activeTurn.controller.signal.aborted) {
-      activeTurn.steering.splice(index, 1);
-      interruptTurn({ activeTurn, input });
+    if (index === -1 || activeTurn.controller.signal.aborted) {
+      return;
     }
-  }, STEER_DELIVERY_MS).unref();
+    if (activeTurn.toolsInFlight > 0) {
+      setTimeout(deliverOrInterrupt, STEER_DELIVERY_MS).unref();
+      return;
+    }
+    activeTurn.steering.splice(index, 1);
+    interruptTurn({ activeTurn, input });
+  };
+  setTimeout(deliverOrInterrupt, STEER_DELIVERY_MS).unref();
   return true;
 }
 

@@ -1,7 +1,10 @@
+import nodePath from 'node:path';
+import type { SandboxContext } from '@repo/ai';
 import { tool } from 'ai';
 import { z } from 'zod';
 import { nameField } from '@/lib/agent/mentions';
 import { lookupFlaronUser } from '@/lib/flaron';
+import logger from '@/lib/logger';
 import { resolveUserProfile } from '@/lib/slack/names';
 
 // Hack Club Auth's public, keyless verification check: used only when Flaron
@@ -65,10 +68,66 @@ async function lookupHackatime(userId: string) {
   };
 }
 
-export function getUserTool() {
+const AVATAR_TIMEOUT_MS = 10_000;
+const AVATAR_EXTENSIONS: Record<string, string> = {
+  'image/gif': 'gif',
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+};
+
+/**
+ * Their profile picture, saved into the sandbox so it can be viewed, edited or
+ * re-uploaded without another lookup (owner's ask 2026-12-10). The URL is
+ * Slack's public avatar CDN, so no token goes with it. A failure only costs
+ * the file: the profile lookup itself still answers.
+ */
+async function saveAvatar({
+  getSandboxContext,
+  url,
+  userId,
+}: {
+  getSandboxContext: () => SandboxContext | undefined;
+  url: string;
+  userId: string;
+}): Promise<string | undefined> {
+  const sandbox = getSandboxContext();
+  if (!sandbox) {
+    return;
+  }
+  try {
+    const response = await fetch(url, {
+      signal: AbortSignal.timeout(AVATAR_TIMEOUT_MS),
+    });
+    if (!response.ok) {
+      return;
+    }
+    const type = response.headers.get('content-type')?.split(';')[0] ?? '';
+    const extension = AVATAR_EXTENSIONS[type] ?? 'png';
+    const path = nodePath.join(
+      sandbox.sessionWorkDir,
+      'avatars',
+      `${userId.replace(/[^A-Za-z0-9]/g, '')}.${extension}`
+    );
+    await sandbox.session.writeBinaryFile({
+      content: new Uint8Array(await response.arrayBuffer()),
+      path,
+    });
+    return path;
+  } catch (error) {
+    logger.warn({ error, userId }, '[getUser] could not save the avatar');
+    return;
+  }
+}
+
+export function getUserTool({
+  getSandboxContext,
+}: {
+  getSandboxContext: () => SandboxContext | undefined;
+}) {
   return tool({
     description:
-      "Look up a Slack user's profile by their user id (like U0123ABCD): display name, real name, pronouns, title, status, and custom profile fields (Website, GitHub, etc.), plus what the Flaron directory knows: Hack Club Auth identity verification (`verified_eligible`, `verified_but_over_18`, `pending`, `needs_submission`, `rejected`, `not_found`), timezone, admin/guest/deactivated flags, NDA status and Flaron's fraud tier (its own label, reported verbatim; don't read more into it). Plus their Hackatime account, looked up by their Slack id (username, all-time coded time, top languages and projects, streak, Hackatime's trust level, reported verbatim): for “what’s X’s Hackatime” this is the answer, never a search by name. No `hackatime` in the result means that Slack id has no Hackatime account. Use their pronouns when referring to them.",
+      "Look up a Slack user's profile by their user id (like U0123ABCD): display name, real name, pronouns, title, status, and custom profile fields (Website, GitHub, etc.), plus what the Flaron directory knows: Hack Club Auth identity verification (`verified_eligible`, `verified_but_over_18`, `pending`, `needs_submission`, `rejected`, `not_found`), timezone, admin/guest/deactivated flags, NDA status and Flaron's fraud tier (its own label, reported verbatim; don't read more into it). Plus their Hackatime account, looked up by their Slack id (username, all-time coded time, top languages and projects, streak, Hackatime's trust level, reported verbatim): for “what’s X’s Hackatime” this is the answer, never a search by name. No `hackatime` in the result means that Slack id has no Hackatime account. Use their pronouns when referring to them. Their profile picture is saved into the sandbox (`avatarPath`, also `avatarUrl`): open it with viewImage, or edit/re-upload that file, instead of fetching it again.",
     inputSchema: z.object({
       userId: z.string().min(1),
     }),
@@ -101,7 +160,16 @@ export function getUserTool() {
         };
       }
       const fields = profile.fields ?? [];
+      const avatarPath = profile.avatarUrl
+        ? await saveAvatar({
+            getSandboxContext,
+            url: profile.avatarUrl,
+            userId,
+          })
+        : undefined;
       return {
+        avatarPath,
+        avatarUrl: profile.avatarUrl,
         found: true,
         fields,
         fullName: profile.realName,

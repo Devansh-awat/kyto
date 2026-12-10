@@ -24,4 +24,6 @@ export interface ActiveTurn {
   pendingMessages: TurnInput[];
   /** The author's own follow-ups, waiting for the next tool result (steering.ts). */
   steering: TurnInput[];
+  /** Tool calls running right now: a follow-up waits for their results. */
+  toolsInFlight: number;
 }

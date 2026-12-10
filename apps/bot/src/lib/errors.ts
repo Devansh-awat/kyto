@@ -1,5 +1,5 @@
 import { isPromptConstructionError } from '@/lib/agent/routing';
-import { errorMessage, errorStatus } from '@/lib/utils/error';
+import { errorMessage } from '@/lib/utils/error';
 import type { AgentErrorStage } from '@/types/agent';
 
 // Thrown when a turn fails after HackClub returned the daily-spend-limit 429 AND
@@ -51,19 +51,6 @@ export class DegenerateOutputError extends Error {
       options
     );
     this.name = 'DegenerateOutputError';
-  }
-}
-
-/**
- * The acting user brought their own model key(s), every one of them failed, and
- * they did NOT opt into spending the shared service budget as a backstop. Only
- * they can fix it, so the message points at their App Home tab rather than
- * reading as a kyto outage.
- */
-export class ByokExhaustedError extends Error {
-  constructor(detail?: string, options?: { cause?: unknown }) {
-    super(detail ?? 'Your model key failed.', options);
-    this.name = 'ByokExhaustedError';
   }
 }
 
@@ -124,13 +111,6 @@ export function agentErrorMessage({
   // it wins over the stage-based messages. Name the daily cap when the 429 text
   // carried it. Deliberately does NOT explain the proxy's pessimistic limit
   // accounting — just that the daily budget is spent.
-  // The user's own key is the root cause and only they can fix it, so this wins
-  // over the stage-based messages too. Deliberately does not quote the
-  // provider's raw rejection into a possibly-public channel — the detail lives
-  // in their App Home tab, where only they can see it.
-  if (error instanceof ByokExhaustedError) {
-    return "_your own model failed on this one, and i didn't use my shared models because you chose not to. if you'd rather i did, switch to shared models in my app home (the model keys section has a shared-model fallback toggle). the model keys section also shows what the provider said_";
-  }
   if (error instanceof SharedCapError) {
     return error.message;
   }
@@ -161,16 +141,4 @@ export function agentErrorMessage({
     return "_every model i tried timed out. try again in a bit, or send a shorter follow-up and i'll continue from here_";
   }
   return "_i couldn't answer this, every model i tried failed. send it again in a bit_";
-}
-
-/**
- * Whether a stream ended on the model provider's failure, the only thing that
- * may leave cards drawn as "Something went wrong" (owner's rule, #20). kyto's
- * own daily cap is excluded even though its cause is a provider 429: a
- * BudgetExhaustedError is answered by agentErrorMessage's budget line instead.
- */
-export function isProviderFailure(error: unknown): boolean {
-  return (
-    !(error instanceof BudgetExhaustedError) && errorStatus(error) !== undefined
-  );
 }

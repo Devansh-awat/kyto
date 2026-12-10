@@ -41,6 +41,8 @@ export type ReminderTrigger =
   | {
       source: 'slack_message';
       channel: string;
+      /** More channels the same reminder watches (#268); `channel` is the first. */
+      channels?: string[];
       /** Only messages from this user (or bot user). */
       fromUser?: string;
       /** Case-insensitive substring, or a regex when `regex` is set. */
@@ -52,6 +54,8 @@ export type ReminderTrigger =
   | {
       source: 'slack_reaction';
       channel: string;
+      /** More channels the same reminder watches (#268); `channel` is the first. */
+      channels?: string[];
       /** Emoji name without colons. */
       emoji?: string;
       fromUser?: string;
@@ -69,6 +73,8 @@ export type ReminderTrigger =
       /** Fire once per thread when its replies reach `minReplies`. */
       source: 'slack_replies';
       channel: string;
+      /** More channels the same reminder watches (#268); `channel` is the first. */
+      channels?: string[];
       minReplies: number;
       /** Only this one thread. */
       threadTs?: string;

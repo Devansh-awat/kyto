@@ -13,7 +13,8 @@ const profileFieldsSchema = z.record(
 export async function resolveUserProfile(
   userId: string
 ): Promise<UserProfile | undefined> {
-  const key = `slack:user-profile:${userId}`;
+  // v2: profiles cached before the avatar was kept have none.
+  const key = `slack:user-profile:v2:${userId}`;
   const [user, cached] = await Promise.all([
     bot.getUser(userId),
     bot.getState().get<UserProfile>(key),
@@ -31,6 +32,12 @@ export async function resolveUserProfile(
       }
       const fields = profileFieldsSchema.parse(raw?.fields ?? {});
       profile = {
+        avatarUrl:
+          raw?.image_original ||
+          raw?.image_1024 ||
+          raw?.image_512 ||
+          raw?.image_192 ||
+          undefined,
         displayName: raw?.display_name || undefined,
         fields: Object.values(fields).flatMap((field) =>
           field.value && field.label

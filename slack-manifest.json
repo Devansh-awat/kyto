@@ -27,7 +27,7 @@
       "agent_description": "Your AI assistant for Slack. Searches the web, writes and runs code, generates images, browses websites, manages reminders and scheduled tasks, and more.",
       "suggested_prompts": []
     },
-    "unfurl_domains": ["kyto.dino.icu"],
+    "unfurl_domains": ["kyto.devanshx.com", "kyto.dino.icu"],
     "shortcuts": [
       {
         "name": "Delete kyto's replies",
@@ -105,7 +105,10 @@
       ]
     },
     "pkce_enabled": false,
-    "redirect_urls": ["https://kyto.dino.icu/_slackauth/callback"]
+    "redirect_urls": [
+      "https://kyto.devanshx.com/_slackauth/callback",
+      "https://kyto.dino.icu/_slackauth/callback"
+    ]
   },
   "settings": {
     "event_subscriptions": {

@@ -8,6 +8,7 @@ describe('stopAllTurns', () => {
       controller: new AbortController(),
       pendingMessages: [],
       steering: [],
+      toolsInFlight: 0,
     };
     setTurn({ threadId: 'slack:C1:1', turn });
     turn.controller.signal.addEventListener('abort', () => {
@@ -24,6 +25,7 @@ describe('stopAllTurns', () => {
       controller: new AbortController(),
       pendingMessages: [],
       steering: [],
+      toolsInFlight: 0,
     };
     setTurn({ threadId: 'slack:C2:1', turn });
     const started = Date.now();

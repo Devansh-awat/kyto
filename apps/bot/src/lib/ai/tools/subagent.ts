@@ -18,7 +18,6 @@ import { requestHints } from '@/lib/ai/hints';
 import { renderStream } from '@/lib/ai/stream';
 import { stripToolComplaints } from '@/lib/ai/stream/tool-complaints';
 import { slack } from '@/lib/chat';
-import { isProviderFailure } from '@/lib/errors';
 import logger, { threadLogContext } from '@/lib/logger';
 import { errorMessage } from '@/lib/utils/error';
 
@@ -70,8 +69,8 @@ const WAKE_MESSAGE_PREFIX = 'subagent-report-';
 // The wake must not abort the parent: runTurn's "a turn is already active" path
 // interrupts the running one, which for a subagent finishing mid-turn would
 // kill the very work that spawned it. Wait for the thread to go quiet instead.
-const WAKE_POLL_MS = 4000;
-const WAKE_MAX_WAIT_MS = 15 * 60 * 1000;
+// Short: back-to-back turns (an interrupt's follow-up) leave only a brief gap.
+const WAKE_POLL_MS = 1000;
 
 // The result a subagent run resolves to (also what a foreground call returns).
 type SubagentResult =
@@ -542,8 +541,6 @@ export function runSubagentTool({
               },
               recipientTeamId: slack.teamId ?? '',
               recipientUserId: message.author.userId,
-              showFailure: (error) =>
-                !abortSignal?.aborted && isProviderFailure(error),
               taskDisplayMode: 'plan',
               username: cardLabel,
             });
@@ -723,10 +720,10 @@ export function runSubagentTool({
 
 /**
  * Hand a finished background subagent's report back to the thread as a new turn,
- * once the thread is quiet. Best effort throughout — a wake that fails must never
- * surface as an error mid-thread. Note the report IS lost to the user if this
- * fails, now that the subagent posts nothing itself: the journal line below is
- * the only trace, which is the right trade against derailing a live thread.
+ * once the thread is quiet. It waits for as long as the thread stays busy: a
+ * 15-minute cap here used to drop finished reports on the floor whenever a
+ * thread was in turns back to back (#273), and a report is always delivered.
+ * A wake that fails must never surface as an error mid-thread.
  */
 async function wakeThread({
   asUserAccount,
@@ -743,18 +740,10 @@ async function wakeThread({
     const { getTurn, USER_ACCOUNT_TURN_SUFFIX } = await import(
       '@/lib/agent/turns'
     );
-    const deadline = Date.now() + WAKE_MAX_WAIT_MS;
     const slot = asUserAccount
       ? `${thread.id}${USER_ACCOUNT_TURN_SUFFIX}`
       : thread.id;
     while (getTurn({ threadId: slot })) {
-      if (Date.now() > deadline) {
-        logger.warn(
-          { id: job.id, threadId: thread.id },
-          '[subagent] gave up waiting for the thread to go quiet'
-        );
-        return;
-      }
       await new Promise((resolve) => setTimeout(resolve, WAKE_POLL_MS));
     }
     // The thread went quiet — but if the model already collected this report via

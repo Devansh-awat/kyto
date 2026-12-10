@@ -44,6 +44,7 @@ export function createAttemptRouter({
   cached,
   fallback,
   hackclubProvider,
+  ownFallback,
   ownModelsOnly,
   primary,
   lead,
@@ -59,12 +60,19 @@ export function createAttemptRouter({
   routing: {
     own: ModelAttempt[];
     ownFirst: boolean;
-    serviceFallback: boolean;
   };
+  /**
+   * Where a person's own key lands when it fails: GLM on kyto's Hack Club key,
+   * tried before the rest of kyto's chain. Any failure of an own key, of any
+   * shape, continues the turn here (owner's call 2026-12-10, after #73, #95,
+   * #135, #197 and #259 each ended a turn on a new failure shape).
+   */
+  ownFallback?: ModelAttempt;
   /** Tried before the primary: a sticky upgrade or the thread's `--model`. */
   lead: ModelAttempt | undefined;
 }) {
   const ownQueue = [...routing.own];
+  let triedOwnFallback = false;
   const failedKeys = new Set<string>(cached.rungs);
   let triedPrimary = false;
   let fallbackQueue: ModelAttempt[] | undefined;
@@ -135,10 +143,15 @@ export function createAttemptRouter({
         if (own) {
           return own;
         }
-        // Own attempts exhausted and the person didn't opt into the shared
-        // chain: the turn stops (ByokExhaustedError upstream).
-        if (routing.own.length > 0 && !routing.serviceFallback) {
-          return;
+        // Own attempts exhausted: kyto's GLM first, then kyto's chain.
+        if (
+          routing.own.length > 0 &&
+          ownFallback &&
+          !triedOwnFallback &&
+          !skipShared(ownFallback)
+        ) {
+          triedOwnFallback = true;
+          return ownFallback;
         }
         return nextShared();
       }

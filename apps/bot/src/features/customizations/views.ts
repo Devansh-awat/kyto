@@ -73,7 +73,9 @@ function describeReminderSchedule(reminder: Reminder): string {
   if (reminder.recurrence === 'event') {
     const trigger = reminder.trigger;
     const where =
-      trigger && 'channel' in trigger ? ` in <#${trigger.channel}>` : '';
+      trigger && 'channel' in trigger
+        ? ` in ${[trigger.channel, ...(trigger.channels ?? [])].map((id) => `<#${id}>`).join(', ')}`
+        : '';
     return `${EVENT_SOURCE_LABELS[trigger?.source ?? ''] ?? 'on an event'}${where}`;
   }
   if (reminder.recurrence === 'cron') {
@@ -217,17 +219,6 @@ function modelKeyBlocks(credentials: UserModelCredential[]): SlackBlock[] {
             type: 'button',
             value: credential.provider,
           },
-          {
-            action_id: 'home_toggle_model_key_fallback',
-            text: plainText(
-              credential.serviceFallback
-                ? 'Shared fallback: on'
-                : 'Shared fallback: off'
-            ),
-            type: 'button',
-            // The target state, so a stale home view can't flip it the wrong way.
-            value: `${credential.provider}:${credential.serviceFallback ? 'off' : 'on'}`,
-          },
         ],
         type: 'actions',
       }
@@ -251,7 +242,7 @@ function modelKeyBlocks(credentials: UserModelCredential[]): SlackBlock[] {
   blocks.push({
     elements: [
       mrkdwn(
-        "_Shared fallback off means a failing key stops the turn — kyto won't quietly spend the shared budget for you._"
+        '_If your key fails, kyto finishes the turn on its own models and tells you why._'
       ),
     ],
     type: 'context',

@@ -229,7 +229,7 @@ export async function onSlackMessage(rawEvent: unknown): Promise<void> {
     const trigger = reminder.trigger;
     return (
       trigger?.source === 'slack_message' &&
-      trigger.channel === channel &&
+      watchesChannel({ channel, trigger }) &&
       (!trigger.threadTs || trigger.threadTs === (threadTs ?? ts)) &&
       (!trigger.fromUser ||
         trigger.fromUser === user ||
@@ -303,7 +303,7 @@ async function onThreadReply({
     const trigger = reminder.trigger;
     return (
       trigger?.source === 'slack_replies' &&
-      trigger.channel === channel &&
+      watchesChannel({ channel, trigger }) &&
       (!trigger.threadTs || trigger.threadTs === threadTs)
     );
   });
@@ -412,7 +412,7 @@ export async function onSlackReaction(rawEvent: unknown): Promise<void> {
     const trigger = reminder.trigger;
     return (
       trigger?.source === 'slack_reaction' &&
-      trigger.channel === channel &&
+      watchesChannel({ channel, trigger }) &&
       (!trigger.emoji || sameEmoji(reaction, trigger.emoji)) &&
       (!trigger.fromUser || trigger.fromUser === user) &&
       (!trigger.messageTs || trigger.messageTs === ts)
@@ -589,4 +589,17 @@ export async function handleReminderWebhook(
     summary: `triggered by GitHub: ${what} on ${repo}`,
   }).catch(() => undefined);
   return plain('Accepted', 202);
+}
+
+/** One watcher may cover several channels (#268): `channel` plus `channels`. */
+function watchesChannel({
+  channel,
+  trigger,
+}: {
+  channel: string;
+  trigger: { channel: string; channels?: string[] };
+}): boolean {
+  return (
+    trigger.channel === channel || (trigger.channels ?? []).includes(channel)
+  );
 }

@@ -32,14 +32,6 @@ export interface UserRouting {
    */
   ownFirst: boolean;
   /**
-   * May kyto spend the SHARED service budget after the user's own attempts fail?
-   * Opt-in and OFF by default: a broken personal key/login must not silently bill
-   * the shared HackClub budget. Always true when the user has no own
-   * attempts at all (an ordinary service turn), and irrelevant when ownFirst is
-   * false (the shared chain already runs first in that mode).
-   */
-  serviceFallback: boolean;
-  /**
    * 'coding' = kyto's shared models, switching to the person's own attempts
    * only when the turn is caught doing coding-agent work (owner's ask,
    * 2026-09-29). The own list is populated for it, but routing leads with the
@@ -51,7 +43,6 @@ export interface UserRouting {
 const SERVICE_ONLY: UserRouting = {
   own: [],
   ownFirst: true,
-  serviceFallback: true,
   switchOnCoding: false,
 };
 
@@ -93,14 +84,12 @@ export async function resolveUserRouting({
     }
   );
 
+  // Any own attempt that fails hands the turn to kyto's models (GLM on kyto's
+  // Hack Club key first, `ownFallback` in attempt-router): there is no
+  // "stop instead" setting any more (owner's call 2026-12-10).
   const own: ModelAttempt[] = [];
-  let serviceFallback = false;
   if (chatgpt) {
     own.push(chatgpt.attempt);
-    // A linked ChatGPT account uses ONE control (ChatGPT-first vs shared-first),
-    // and either way the other tier is the fallback — so the shared chain is
-    // always reachable when an account is linked.
-    serviceFallback = true;
   }
   for (const credential of credentials) {
     if (!isByokProviderId(credential.provider)) {
@@ -155,8 +144,6 @@ export async function resolveUserRouting({
       }
     }
     own.push(attempt);
-    // Any key that opts in unlocks the service chain for the turn.
-    serviceFallback ||= credential.serviceFallback;
   }
 
   if (own.length === 0) {
@@ -172,7 +159,6 @@ export async function resolveUserRouting({
     return {
       own: [...own.map((attempt) => ({ ...attempt, model })), ...own],
       ownFirst: true,
-      serviceFallback,
       switchOnCoding: false,
     };
   }
@@ -190,7 +176,6 @@ export async function resolveUserRouting({
     return {
       own,
       ownFirst: false,
-      serviceFallback: true,
       switchOnCoding: true,
     };
   }
@@ -200,12 +185,11 @@ export async function resolveUserRouting({
     {
       ownFirst,
       providers: own.map((attempt) => attempt.provider),
-      serviceFallback,
       userId,
     },
     '[byok] routing turn on the user’s own attempts'
   );
-  return { own, ownFirst, serviceFallback, switchOnCoding: false };
+  return { own, ownFirst, switchOnCoding: false };
 }
 
 // Statuses a provider returns when the KEY itself is the problem, as opposed to

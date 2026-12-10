@@ -373,11 +373,15 @@ async function runAgent(
       if (nudged !== undefined) {
         return nudged;
       }
+      // A job that worked and still said nothing chose silence: jobs are told
+      // "nothing new → post nothing", and a cheap model often obeys by ending
+      // without `skip`. A placeholder here pinged the owner in #kyto with
+      // "(ran the scheduled job: it did its actions but wrote no report)".
       logger.warn(
         { reminderId: reminder.id },
-        '[reminders] agent job did work but produced no report, even after a nudge'
+        '[reminders] agent job did work but produced no report, even after a nudge; posting nothing'
       );
-      return '_(ran the scheduled job: it did its actions but wrote no report)_';
+      return null;
     }
     throw new EmptyRunError(
       streamError?.slice(0, ERROR_PREVIEW_CHARS) ?? 'empty response'

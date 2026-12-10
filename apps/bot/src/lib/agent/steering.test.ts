@@ -18,7 +18,12 @@ function input(userId: string, text: string, id: string): TurnInput {
 }
 
 function turn(pendingMessages: TurnInput[]): ActiveTurn {
-  return { controller: new AbortController(), pendingMessages, steering: [] };
+  return {
+    controller: new AbortController(),
+    pendingMessages,
+    steering: [],
+    toolsInFlight: 0,
+  };
 }
 
 function running(author: string): ActiveTurn {

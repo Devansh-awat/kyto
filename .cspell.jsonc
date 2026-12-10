@@ -2,7 +2,11 @@
   "$schema": "https://raw.githubusercontent.com/streetsidesoftware/cspell/main/cspell.schema.json",
   "import": ["@repo/cspell-config"],
   "words": [
+    "devanshx",
     "eaglercraft",
+    "eadless",
+    "hrom",
+    "unresumable",
     "fgrep",
     "hackatime",
     "lanczos",

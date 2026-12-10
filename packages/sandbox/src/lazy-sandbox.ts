@@ -50,7 +50,12 @@ export function isMissingSandboxError(error: unknown): boolean {
   return (
     message.includes('not found') ||
     message.includes('404') ||
-    message.includes('does not exist')
+    message.includes('does not exist') ||
+    // A 409 "cannot be resumed with its memory": E2B paused it while its guest
+    // agent was unresponsive, so the memory snapshot is unusable and EVERY
+    // resume of that id fails the same way. Kept as a live id, the thread's
+    // sandbox stayed dead turn after turn (#277). It is as gone as a 404.
+    message.includes('cannot be resumed')
   );
 }
 
@@ -224,6 +229,12 @@ export class LazySandbox {
         '[sandbox] remembered sandbox is gone; creating a fresh one'
       );
       await store.clear(sessionId).catch(() => undefined);
+      // An unresumable one still exists (and bills storage) until killed.
+      try {
+        await Sandbox.kill(sandboxId, { apiKey: this.apiKey });
+      } catch {
+        // Already gone, or E2B refused: a fresh sandbox is made either way.
+      }
       return null;
     }
   }

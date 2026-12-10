@@ -30,7 +30,6 @@ import {
   resumeReminder,
   setChannelGroupChannels,
   setChatgptChatgptFirst,
-  setCredentialServiceFallback,
   setCredentialValidation,
   setIdentityProfile,
   setMcpServerOauth,
@@ -1013,27 +1012,6 @@ bot.onAction('home_remove_model_key', async (event) => {
     });
 });
 
-bot.onAction('home_toggle_model_key_fallback', async (event) => {
-  // value is `<provider>:<target state>`, so a stale home view can't flip it the
-  // wrong way.
-  const [provider, target] = (event.value ?? '').split(':');
-  if (!(provider && (target === 'on' || target === 'off'))) {
-    return;
-  }
-  await setCredentialServiceFallback({
-    allowed: target === 'on',
-    provider,
-    userId: event.user.userId,
-  })
-    .then(() => publishHome({ userId: event.user.userId }))
-    .catch((error: unknown) => {
-      logger.warn(
-        { ...toLogError(error), provider, userId: event.user.userId },
-        'Failed to toggle model key service fallback'
-      );
-    });
-});
-
 bot.onModalSubmit(
   'home_save_model_key',
   async (event: ModalSubmitEvent): Promise<ModalSubmitResult> => {
@@ -1160,8 +1138,6 @@ bot.onModalSubmit(
         model,
         provider,
         reasoningEffort,
-        // Preserve the user's existing fallback choice across a rotation.
-        serviceFallback: existing?.serviceFallback ?? false,
         userId: event.user.userId,
       });
       await setCredentialValidation({

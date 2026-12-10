@@ -123,7 +123,6 @@ import {
   scheduleEventReminderTool,
   scheduleRecurringReminderTool,
 } from './tools/reminders';
-import { ALLOWED_AFTER_STOP, reportAbuseTool } from './tools/report-abuse';
 import { runJsTool } from './tools/run-js';
 import { bashTool } from './tools/sandbox';
 import { scheduleReminderTool } from './tools/schedule-reminder';
@@ -455,6 +454,7 @@ export async function buildTools({
   takeReminder,
   reminderJob,
   takeSteering,
+  trackToolCall,
   unattended = false,
   unredactedEmail = false,
 }: {
@@ -500,6 +500,12 @@ export async function buildTools({
    * subagent's tool call never swallows one.
    */
   takeSteering?: () => string | undefined;
+  /**
+   * Marks a tool call running until the returned function is called: a
+   * follow-up waiting in `steering` rides on its result instead of
+   * interrupting the turn mid-call (steering.ts, #287). Main turn only.
+   */
+  trackToolCall?: () => () => void;
   /**
    * A note from the harness itself for the next tool result (the main turn's
    * "they haven't heard from you" nudge), or undefined.
@@ -587,9 +593,6 @@ export async function buildTools({
 
   // What this turn has read, for the read-before-write rule (tools/sandbox).
   const fileReads = createFileReads();
-  // Set once this turn's request was reported as abuse that stops it
-  // (tools/report-abuse): every later tool but a few is refused.
-  let abuseStop: string | undefined;
 
   // A sandbox file, stat-checked, whose bytes go to a Slack upload URL from
   // the SANDBOX (never through kyto's heap). Shared by uploadFile (as kyto)
@@ -702,7 +705,7 @@ export async function buildTools({
     wait: waitTool({ extendAttemptDeadline, getSandboxContext }),
     react: reactTool({ bot }),
     unreact: unreactTool({ bot }),
-    getUser: getUserTool(),
+    getUser: getUserTool({ getSandboxContext }),
     postMessage: postMessageTool({
       asUserAccount,
       authorUserId,
@@ -716,20 +719,6 @@ export async function buildTools({
       askerTimezone: () =>
         bot.getUser(authorUserId).then((author) => author.timezone),
     }),
-    // A person reporting kyto's abuse to the owner needs a person there.
-    ...(unattended
-      ? {}
-      : {
-          reportAbuse: reportAbuseTool({
-            bot,
-            message,
-            onStop: (category) => {
-              abuseStop = category;
-            },
-            secret,
-            threadId: thread.id,
-          }),
-        }),
     // A live checklist in the thread: not for the user account, which posts
     // like a person, nor for a run nobody watches (a subagent, a reminder).
     ...(asUserAccount || unattended ? {} : { todo: todoTool({ thread }) }),
@@ -1194,12 +1183,6 @@ export async function buildTools({
             };
           }
         }
-        if (abuseStop && !ALLOWED_AFTER_STOP.has(name)) {
-          return {
-            error: `Refused: this request was reported as abuse (${abuseStop}) and stopped. Don't continue it: reply briefly that you won't do it and end your turn.`,
-            success: false,
-          };
-        }
         const refusal = await guard?.({ input, toolName: name });
         if (refusal) {
           return { error: refusal, success: false };
@@ -1221,6 +1204,7 @@ export async function buildTools({
         const finishEffect = EFFECT_TOOLS.has(name)
           ? startEffect({ input, threadId: thread.id, tool: name })
           : undefined;
+        const toolDone = trackToolCall?.();
         try {
           const result = await original(input, options);
           if (readKey && !isFailedResult(result)) {
@@ -1257,6 +1241,8 @@ export async function buildTools({
           const message = errorMessage(error);
           const clean = redactSecrets(message, `tool ${name} error`);
           throw clean === message ? error : new Error(clean);
+        } finally {
+          toolDone?.();
         }
       },
     } as T;

@@ -124,7 +124,7 @@ export async function* renderStream({
   // loop tell "the model did actual work" apart from a truly empty completion,
   // so a turn that ran tools is never discarded as empty and restarted on a
   // fresh model (which would re-do all the work and burn the fallback chain).
-  onToolActivity?: () => void;
+  onToolActivity?: (toolName: string) => void;
   // Fires when the model STARTS writing a tool call's arguments — before it is
   // known whether the call will arrive whole. The agent loop uses it to tell an
   // output cap that fell inside a tool call from one that fell inside the reply.
@@ -362,7 +362,7 @@ export async function* renderStream({
           }
           toolInputs.set(part.toolCallId, part.input);
           tally.toolCalls += 1;
-          onToolActivity?.();
+          onToolActivity?.(part.toolName);
           logger.info(
             {
               input: secret ? undefined : part.input,

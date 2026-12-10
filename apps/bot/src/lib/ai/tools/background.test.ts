@@ -35,7 +35,7 @@ function fakeSandbox() {
       readBinaryFile: () => Promise.resolve(null),
       run: ({ command }) => {
         commands.push(command);
-        if (command.startsWith('nohup setsid sh')) {
+        if (command.startsWith('nohup setsid bash')) {
           return Promise.resolve({ exitCode: 0, stderr: '', stdout: '4242\n' });
         }
         const paths = [...command.matchAll(/"([^"]+\.(?:exit|out|err))"/g)].map(

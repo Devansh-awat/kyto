@@ -339,27 +339,35 @@ export function backgroundProcessTools({
       outPath: `${base}.out`,
       pid: '',
     };
-    // Run the command under an inner sh, capturing stdout/stderr/exit-code into
+    // Run the command under bash, capturing stdout/stderr/exit-code into
     // files, all detached via nohup so it outlives this run() call. The exit
     // file is written only AFTER the command completes, so its presence is how a
-    // poll knows the job finished. Single-quoting keeps the outer shell from
-    // expanding anything in the user command ($?, $! stay for the inner sh).
-    // The script goes in a FILE, not the argv: `pkill -f <pattern>` in the
-    // command used to match this wrapper's own command line, kill it before it
-    // wrote the exit file, and leave the call "unfinished" until its timeout.
-    // A subshell `( )`, not a group `{ }`: an `exit N` (or a `set -e`
-    // failure) in the command left a group's shell without ever writing the
-    // exit file, so the job read as still running until its timeout.
+    // poll knows the job finished.
+    // BASH, not sh: the sandbox's sh is dash, so `set -o pipefail`, `[[ ]]` and
+    // `${v: -6}` all failed in a tool the model (and its description) calls
+    // `bash` (#289).
+    // The command goes in its OWN FILE, run by a second bash, not the argv and
+    // not inlined into the wrapper: `pkill -f <pattern>` in the command used to
+    // match the wrapper's command line and kill it before it wrote the exit
+    // file; and inlined, one syntax error stopped the wrapper from ever
+    // parsing, so no exit file was written either. A separate bash exits 2 on
+    // a syntax error and the wrapper still records it. An `exit N` or `set -e`
+    // ends only that bash, same as the old subshell.
     const scriptPath = `${base}.sh`;
-    const wrapped = `(\n${command}\n) >"${proc.outPath}" 2>"${proc.errPath}" </dev/null; echo $? >"${proc.exitPath}"`;
+    const commandPath = `${base}.cmd.sh`;
+    const wrapped = `bash ${shSingleQuote(commandPath)} >"${proc.outPath}" 2>"${proc.errPath}" </dev/null; echo $? >"${proc.exitPath}"`;
+    await context.session.writeBinaryFile({
+      content: new TextEncoder().encode(command),
+      path: commandPath,
+    });
     await context.session.writeBinaryFile({
       content: new TextEncoder().encode(wrapped),
       path: scriptPath,
     });
     // `setsid`: its own process group, whose id is this pid, so a kill takes
     // the command's children too. A plain `&` shares the shell's group, and
-    // the group kill silently missed: only `sh` died, the command ran on.
-    const launch = `nohup setsid sh ${shSingleQuote(scriptPath)} >/dev/null 2>&1 </dev/null & echo $!`;
+    // the group kill silently missed: only the wrapper died, the command ran on.
+    const launch = `nohup setsid bash ${shSingleQuote(scriptPath)} >/dev/null 2>&1 </dev/null & echo $!`;
     const result = await context.session.run({
       command: launch,
       workingDirectory: workingDirectory ?? context.sessionWorkDir,

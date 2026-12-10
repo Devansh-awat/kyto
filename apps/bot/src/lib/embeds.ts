@@ -10,7 +10,7 @@
 // Two costs, both paid deliberately:
 //
 //   - Slack requires `links.embed:write` AND the domain registered as an app
-//     unfurl domain. Only `kyto.dino.icu` is registered, so kyto cannot be
+//     unfurl domain. Only kyto's own host is registered, so kyto cannot be
 //     talked into embedding an arbitrary site.
 //   - An embed page must be FRAMEABLE, so the sites server's blanket
 //     `X-Frame-Options: SAMEORIGIN` cannot apply to it. It is dropped for this

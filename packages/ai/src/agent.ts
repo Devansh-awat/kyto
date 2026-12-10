@@ -1423,8 +1423,11 @@ export function tuneBody(
     // #kyto, reproduced 1 in 2 on fp4 at ~30k tokens, 0 in 3 elsewhere). Only
     // 8-bit-or-better hosts may serve kyto; `unknown` keeps Together,
     // Fireworks & co, which don't label theirs.
+    // A person's own Hack Club key is the same proxy: same filter (it once
+    // ran GLM on fp4 hosts with no throughput sort).
     if (
-      attempt.provider === HACKCLUB_PROVIDER &&
+      (attempt.provider === HACKCLUB_PROVIDER ||
+        attempt.provider === 'byok-hackclub') &&
       payload.provider === undefined
     ) {
       if (attempt.model === GLM_FLASH_MODEL) {
