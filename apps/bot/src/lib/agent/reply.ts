@@ -13,6 +13,11 @@ import { slack } from '@/lib/chat';
 import { resolveIdentity } from '@/lib/identity';
 import logger from '@/lib/logger';
 import { linkChannelNames } from '@/lib/slack/channel-links';
+import {
+  channelTags,
+  joinRefusalFor,
+  memberRefusalFor,
+} from '@/lib/slack/rule-tags';
 
 // Reply text reaches Slack two ways. The app's turns STREAM it into the turn's
 // own messages (see streamSegmented): `release` hands over whole lines as they
@@ -159,9 +164,20 @@ export function createReply({
     thread: Thread;
   }): Promise<void> {
     const channel = threadId.split(':')[1] ?? '';
+    // RFC 2i: a channel tagged `no-agents-as-members` gets nothing from kyto,
+    // not even through the user account; one whose tags can't be read is
+    // not joined (an agent may not join to find out).
+    const tags = await channelTags(channel, { refresh: true });
+    if (memberRefusalFor(tags)) {
+      logger.warn(
+        { channel, threadId },
+        '[agent] reply dropped: the channel forbids agents as members'
+      );
+      return;
+    }
     // Joining can't lift a posting restriction (#172), only a missing
     // membership.
-    if (code !== 'restricted_action') {
+    if (code !== 'restricted_action' && !joinRefusalFor(tags)) {
       try {
         await slack.webClient.conversations.join({ channel });
         await thread.post({ allowBroadcast, ...identity, markdown: chunk });

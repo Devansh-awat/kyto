@@ -20,6 +20,7 @@ import { threadRevisions } from '@/lib/message-revisions';
 import { renderNotebooks } from '@/lib/notebooks';
 import { mayReadChannel } from '@/lib/slack/channel-access';
 import { renderLinkedCanvases } from '@/lib/slack/linked-canvases';
+import { channelTags, contextAllowed, READS_TAG } from '@/lib/slack/rule-tags';
 import {
   isHiddenFromBot,
   rawSlackText,
@@ -349,15 +350,18 @@ export async function buildPrompt(
         ),
       ]
         .slice(0, MAX_CHECKED_CHANNELS)
-        .map(async (channelId) =>
-          (await mayReadChannel({
+        .map(async (channelId) => {
+          if ((await channelTags(channelId)).rules.has(READS_TAG)) {
+            return `<#${channelId}> isn't readable: its topic or description has \`!--no-agent-reads--!\` (RFC 2i), so no agent reads its messages.`;
+          }
+          return (await mayReadChannel({
             askerUserId: message.author.userId,
             channelId,
             currentChannelId,
           }))
             ? `<#${channelId}> is readable: it's public or the asker is in it, so read it rather than guessing.`
-            : `<#${channelId}> isn't readable for this asker: it isn't public and they aren't in it (or kyto couldn't check).`
-        )
+            : `<#${channelId}> isn't readable for this asker: it isn't public and they aren't in it (or kyto couldn't check).`;
+        })
     ),
   ]);
 
@@ -401,8 +405,17 @@ export async function buildPrompt(
       const parsed = parseFlags(withoutLeadingMentions(rawText(entry)));
       return parsed?.ok === true && parsed.flags.rest === '';
     };
+    // RFC 2i: a channel tagged both `no-agent-reads` and
+    // `no-agent-thread-subscriptions` lets kyto read only the messages that
+    // mention it directly (and its own), even in the thread it was asked in.
+    const tags = await channelTags(slack.decodeThreadId(thread.id).channel);
+    const kytoIds = [slack.botUserId, slack.userAccountId].filter(
+      (id): id is string => Boolean(id)
+    );
     const visible = (entry: Message) =>
       entry.id !== message.id &&
+      (entry.author.isMe === true ||
+        contextAllowed({ kytoIds, tags, text: rawText(entry) })) &&
       !onlyFlags(entry) &&
       isFocusAllowed(focusState, entry.author.userId, {
         isMe: entry.author.isMe === true,

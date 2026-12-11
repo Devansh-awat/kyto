@@ -2,7 +2,8 @@ import { tool } from 'ai';
 import { z } from 'zod';
 import { slack } from '@/lib/chat';
 import { toChatSlackChannelId } from '@/lib/slack/ids';
-import { assertReadableChannel } from './utils';
+import { isHiddenFromBot } from '@/lib/utils/message';
+import { assertReadableChannel, assertTagsAllowRead } from './utils';
 
 export function listThreadsTool({
   askerUserId,
@@ -22,6 +23,7 @@ export function listThreadsTool({
     execute: async ({ channelId, cursor, limit }) => {
       const chatChannelId = toChatSlackChannelId(channelId);
 
+      await assertTagsAllowRead({ channelId: chatChannelId, currentThreadId });
       await assertReadableChannel(chatChannelId, {
         askerUserId,
         currentThreadId,
@@ -32,35 +34,38 @@ export function listThreadsTool({
       return {
         channelId: chatChannelId,
         nextCursor: result.nextCursor,
-        threads: result.threads.map((thread) => {
-          const message = thread.rootMessage;
-          return {
-            id: thread.id,
-            lastReplyAt: thread.lastReplyAt?.toISOString(),
-            replyCount: thread.replyCount,
-            rootMessage: {
-              id: message.id,
-              threadId: message.threadId,
-              text: message.text,
-              author: {
-                userId: message.author.userId,
-                userName: message.author.userName,
-                fullName: message.author.fullName,
-                isBot: message.author.isBot,
-                isMe: message.author.isMe,
+        // A thread whose root is a `##`/`;;`/`aside ##` aside isn't listed.
+        threads: result.threads
+          .filter((thread) => !isHiddenFromBot(thread.rootMessage))
+          .map((thread) => {
+            const message = thread.rootMessage;
+            return {
+              id: thread.id,
+              lastReplyAt: thread.lastReplyAt?.toISOString(),
+              replyCount: thread.replyCount,
+              rootMessage: {
+                id: message.id,
+                threadId: message.threadId,
+                text: message.text,
+                author: {
+                  userId: message.author.userId,
+                  userName: message.author.userName,
+                  fullName: message.author.fullName,
+                  isBot: message.author.isBot,
+                  isMe: message.author.isMe,
+                },
+                dateSent: message.metadata.dateSent?.toISOString(),
+                edited: message.metadata.edited,
+                isMention: message.isMention,
+                attachments: (message.attachments ?? []).map((attachment) => ({
+                  type: attachment.type,
+                  name: attachment.name,
+                  mimeType: attachment.mimeType,
+                  url: attachment.url,
+                })),
               },
-              dateSent: message.metadata.dateSent?.toISOString(),
-              edited: message.metadata.edited,
-              isMention: message.isMention,
-              attachments: (message.attachments ?? []).map((attachment) => ({
-                type: attachment.type,
-                name: attachment.name,
-                mimeType: attachment.mimeType,
-                url: attachment.url,
-              })),
-            },
-          };
-        }),
+            };
+          }),
       };
     },
   });

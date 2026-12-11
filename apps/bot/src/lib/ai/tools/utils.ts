@@ -5,6 +5,7 @@ import {
 } from '@/lib/slack/channel-access';
 import { toRawSlackChannelId } from '@/lib/slack/ids';
 import { resolveChannel } from '@/lib/slack/names';
+import { readRefusal } from '@/lib/slack/rule-tags';
 import { errorMessage } from '@/lib/utils/error';
 
 // Slack ids carry their conversation kind in the first letter: D = a 1:1 DM,
@@ -18,6 +19,35 @@ const GROUP_CHANNEL_ID = /^(G[A-Z0-9]+|mpdm-)/i;
 
 const UNREACHABLE_CONVERSATION =
   "That is a DM or private conversation kyto's bot is not in, so this tool can't read it. readConversationHistory can: it reads such a conversation with the asking person's OWN connected Slack account, if they are in it (it links them to connect one otherwise). Failing that, searchSlack (`in:<@USERID>` or `in:<#CHANNEL>`) searches as the asker; only then ask them to paste the text.";
+
+/**
+ * RFC 2i `no-agent-reads`: refuse reading message content from a channel
+ * whose topic or description forbids it — before any other way in (the
+ * asker's own token included) is tried. Metadata reads don't call this.
+ */
+export async function assertTagsAllowRead({
+  channelId,
+  currentThreadId,
+  threadTs,
+}: {
+  channelId: string;
+  currentThreadId?: string;
+  /** The thread being read; omitted for a whole-channel read. */
+  threadTs?: string;
+}): Promise<void> {
+  const current = currentThreadId
+    ? slack.decodeThreadId(currentThreadId)
+    : undefined;
+  const refusal = await readRefusal({
+    channelId,
+    currentChannelId: current?.channel,
+    currentThreadTs: current?.threadTs,
+    threadTs,
+  });
+  if (refusal) {
+    throw new Error(`Can't read that: ${refusal}`);
+  }
+}
 
 export async function assertReadableChannel(
   chatChannelId: string,

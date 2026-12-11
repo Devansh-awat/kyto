@@ -5,6 +5,7 @@ import type { ThreadHandle as Thread } from '@/harness/thread';
 import { slack } from '@/lib/chat';
 import logger from '@/lib/logger';
 import { toChatSlackChannelId, toRawSlackChannelId } from '@/lib/slack/ids';
+import { joinRefusal } from '@/lib/slack/rule-tags';
 import { errorMessage } from '@/lib/utils/error';
 
 const canvasResponseSchema = z.looseObject({
@@ -37,6 +38,11 @@ const okSchema = z.looseObject({
 // is silent on purpose — joining to read or attach a canvas should not post a
 // "kyto is available" style message into the channel.
 async function joinPublicChannelOnce(channelId: string): Promise<void> {
+  // RFC 2i: not into a channel whose tags forbid it (the retry then fails
+  // with Slack's own not_in_channel).
+  if (await joinRefusal(channelId)) {
+    return;
+  }
   await slack.webClient
     .apiCall('conversations.join', { channel: channelId })
     .catch(() => undefined);

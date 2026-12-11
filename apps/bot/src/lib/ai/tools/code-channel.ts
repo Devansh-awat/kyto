@@ -18,6 +18,7 @@ import {
   describeBlockKitProblems,
 } from '@/lib/slack/block-kit';
 import { callAgents, refusalText } from '@/lib/slack/code-channel-api';
+import { joinRefusal } from '@/lib/slack/rule-tags';
 import { errorMessage } from '@/lib/utils/error';
 
 // Code channels (lib/code-channels). `create` makes a real Slack code channel
@@ -414,6 +415,10 @@ export function codeChannelTools({
           error: 'Invite me to that private channel first.',
           success: false,
         };
+      }
+      const refusal = await joinRefusal(target);
+      if (refusal) {
+        return { error: refusal, success: false };
       }
       await slack.webClient.apiCall('conversations.join', { channel: target });
     }

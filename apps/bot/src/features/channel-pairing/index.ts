@@ -8,6 +8,12 @@ import { z } from 'zod';
 import { env } from '@/env';
 import { bot, slack } from '@/lib/chat';
 import logger from '@/lib/logger';
+import {
+  leaveTaggedChannel,
+  memberRefusalFor,
+  rememberChannelTags,
+  tagsFromChannel,
+} from '@/lib/slack/rule-tags';
 import { toLogError } from '@/lib/utils/error';
 
 // When either kyto — the app or its Slack user account — lands in a channel,
@@ -123,6 +129,14 @@ async function pairChannel({
   const channel = info?.channel;
   // A DM, a group DM or an archived channel is nothing to pair.
   if (!channel || channel.is_im || channel.is_mpim || channel.is_archived) {
+    return;
+  }
+  // RFC 2i: kyto (either identity) never stays in, or invites itself into, a
+  // channel tagged `no-agents-as-members`.
+  const tags = tagsFromChannel({ ...channel, id: channelId });
+  rememberChannelTags(tags);
+  if (memberRefusalFor(tags)) {
+    await leaveTaggedChannel(channelId);
     return;
   }
   const other: Identity = joined === 'app' ? 'user' : 'app';

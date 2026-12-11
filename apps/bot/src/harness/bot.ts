@@ -89,6 +89,12 @@ const gatewayMessageSchema = z.looseObject({
 });
 // Message subtypes that still carry a real user message.
 const ALLOWED_SUBTYPES = new Set(['file_share', 'thread_broadcast']);
+const TOPIC_SUBTYPES = new Set([
+  'channel_purpose',
+  'channel_topic',
+  'group_purpose',
+  'group_topic',
+]);
 // Dropped DM subtypes too routine to log.
 const DM_SUBTYPES_EXPECTED = new Set([
   'message_changed',
@@ -145,6 +151,9 @@ export class KytoBot {
   private readonly memberJoinedHandlers: ((
     event: MemberJoinedEvent
   ) => Promise<void>)[] = [];
+  private readonly topicChangeHandlers: ((event: {
+    channelId: string;
+  }) => Promise<void>)[] = [];
   private readonly channelChangeHandlers: ((
     event: ChannelChangeEvent
   ) => Promise<void>)[] = [];
@@ -247,6 +256,13 @@ export class KytoBot {
 
   onChannelChange(handler: (event: ChannelChangeEvent) => Promise<void>): void {
     this.channelChangeHandlers.push(handler);
+  }
+
+  /** A channel's topic or description (purpose) changed. */
+  onTopicChange(
+    handler: (event: { channelId: string }) => Promise<void>
+  ): void {
+    this.topicChangeHandlers.push(handler);
   }
 
   // ── Accessors ───────────────────────────────────────────────────────────
@@ -355,6 +371,12 @@ export class KytoBot {
         if (!parsed.success || parsed.data.channel.startsWith('D')) {
           return;
         }
+        if (parsed.data.subtype && TOPIC_SUBTYPES.has(parsed.data.subtype)) {
+          runAll(this.topicChangeHandlers, {
+            channelId: parsed.data.channel,
+          }).catch(() => undefined);
+          return;
+        }
         this.dispatchMessage(parsed.data).catch((error: unknown) => {
           this.slackLogger.error(
             { err: error },
@@ -429,6 +451,16 @@ export class KytoBot {
             token: event.action_token,
             ts: event.ts,
           });
+        }
+        // Slack's notice that a topic or description changed: the channel's
+        // RFC 2i tags may have too. Never a turn (dispatchMessage drops it).
+        if (
+          typeof event.subtype === 'string' &&
+          TOPIC_SUBTYPES.has(event.subtype) &&
+          typeof event.channel === 'string'
+        ) {
+          await runAll(this.topicChangeHandlers, { channelId: event.channel });
+          return;
         }
         await this.dispatchMessage(event as RawSlackMessage);
         return;

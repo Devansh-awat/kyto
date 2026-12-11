@@ -14,9 +14,11 @@ import {
 } from '@/lib/agent/model-choice';
 import { removeAllowedUser } from '@/lib/allowed-users';
 import { runBanCommand } from '@/lib/bans';
+import { slack } from '@/lib/chat';
 import { createDebugSnapshot, debugSnapshotUrl } from '@/lib/debug-snapshot';
 import { type ParsedFlags, parseFlags } from '@/lib/flags';
 import logger from '@/lib/logger';
+import { channelTags, rfcReport } from '@/lib/slack/rule-tags';
 import {
   describeEffortStats,
   describeOwnSpend,
@@ -54,6 +56,7 @@ interface BotCommand {
     | 'effort'
     | 'focusmode'
     | 'optout'
+    | 'rfc'
     | 'spend'
     | 'stop'
     | 'timings'
@@ -121,6 +124,16 @@ export async function handleCommand({
   }
   if (command.type === 'debug') {
     await runDebug({ message, thread });
+    return true;
+  }
+  if (command.type === 'rfc') {
+    // Anyone: what kyto parsed from THIS channel's topic and description
+    // (RFC 2i), so a channel can tell a working restriction from a broken
+    // parser. Re-read, not cached, so a just-edited topic shows.
+    const tags = await channelTags(slack.decodeThreadId(thread.id).channel, {
+      refresh: true,
+    });
+    await tell({ message, text: rfcReport(tags), thread, what: 'rfc report' });
     return true;
   }
   if (command.type === 'effort') {
@@ -540,6 +553,8 @@ function cmd(message: Message): BotCommand | null {
       return { args, type: 'bans' };
     case 'optout':
       return { args, type: 'optout' };
+    case 'rfc':
+      return { args, type: 'rfc' };
     case 'timings':
       return { args, type: 'timings' };
     case 'debug':

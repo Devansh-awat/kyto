@@ -28,6 +28,7 @@ import {
   applyChannelChange,
   ensureChannelIndex,
 } from '@/lib/slack/channel-links';
+import { startRuleTags } from '@/lib/slack/rule-tags';
 import { startSpendLedger } from '@/lib/spend';
 import { flushThreadLogs, startThreadLogs } from '@/lib/thread-logs';
 import { startTimingsReaper } from '@/lib/turn-timings';
@@ -124,6 +125,7 @@ try {
   startKevinton();
   startMemoryCuration();
   startChannelPairing();
+  startRuleTags();
   startThreadLogs();
   startMemoryLog(slack.threadCache);
   // Compacted thread history is re-derivable from Slack: reaped after 30 days.

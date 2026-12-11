@@ -3,7 +3,8 @@ import { tool } from 'ai';
 import { z } from 'zod';
 import type { KytoBot as Chat } from '@/harness/bot';
 import { slack } from '@/lib/chat';
-import { assertReadableChannel } from './utils';
+import { isHiddenFromBot } from '@/lib/utils/message';
+import { assertReadableChannel, assertTagsAllowRead } from './utils';
 
 export function summarizeThreadTool({
   askerUserId,
@@ -27,6 +28,11 @@ export function summarizeThreadTool({
     execute: async (input) => {
       const targetThreadId = input.threadId ?? threadId;
       const channelId = slack.channelIdFromThreadId(targetThreadId);
+      await assertTagsAllowRead({
+        channelId,
+        currentThreadId: threadId,
+        threadTs: slack.decodeThreadId(targetThreadId).threadTs,
+      });
       await assertReadableChannel(channelId, {
         askerUserId,
         currentThreadId: threadId,
@@ -42,6 +48,7 @@ export function summarizeThreadTool({
       }
 
       const transcript = result.messages
+        .filter((message) => !isHiddenFromBot(message))
         .map((message) => {
           const author = message.author.fullName || message.author.userName;
           return `${author}: ${message.text}`;

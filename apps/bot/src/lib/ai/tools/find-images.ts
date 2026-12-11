@@ -8,6 +8,7 @@ import {
   PRIVATE_CHANNEL_REFUSAL,
 } from '@/lib/slack/channel-access';
 import { toRawSlackChannelId } from '@/lib/slack/ids';
+import { readRefusal } from '@/lib/slack/rule-tags';
 import { errorMessage } from '@/lib/utils/error';
 
 // "find the image X posted in #c 1-4 months ago" took ~30 calls and
@@ -100,6 +101,10 @@ export function findImagesTool({
         !(await mayReadChannel({ askerUserId, channelId, currentChannelId }))
       ) {
         return { error: PRIVATE_CHANNEL_REFUSAL, success: false };
+      }
+      const tagRefusal = await readRefusal({ channelId, currentChannelId });
+      if (tagRefusal) {
+        return { error: tagRefusal, success: false };
       }
       const now = Math.floor(Date.now() / 1000);
       const wanted = limit ?? DEFAULT_LIMIT;

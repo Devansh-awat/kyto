@@ -105,6 +105,32 @@ export function stopTurn({
   return stopped;
 }
 
+/**
+ * Stop every turn in a channel (kyto just left it under RFC 2i
+ * `no-agents-as-members`, and may not act there any more).
+ */
+export function stopChannelTurns({
+  channelId,
+  source,
+}: {
+  channelId: string;
+  source: string;
+}): void {
+  const prefix = `slack:${channelId}`;
+  const threadIds = new Set<string>();
+  for (const slot of turns.keys()) {
+    const threadId = slot.endsWith(USER_ACCOUNT_TURN_SUFFIX)
+      ? slot.slice(0, -USER_ACCOUNT_TURN_SUFFIX.length)
+      : slot;
+    if (threadId === prefix || threadId.startsWith(`${prefix}:`)) {
+      threadIds.add(threadId);
+    }
+  }
+  for (const threadId of threadIds) {
+    stopTurn({ source, threadId });
+  }
+}
+
 const SETTLE_POLL_MS = 100;
 
 /**

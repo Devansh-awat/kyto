@@ -5,6 +5,7 @@ import type { ThreadHandle as Thread } from '@/harness/thread';
 import { slack } from '@/lib/chat';
 import logger from '@/lib/logger';
 import { creditChange } from '@/lib/slack/change-notice';
+import { joinRefusal } from '@/lib/slack/rule-tags';
 import { errorMessage } from '@/lib/utils/error';
 
 const okSchema = z.looseObject({
@@ -118,7 +119,11 @@ async function callPins({
   if (first.ok || first.error !== 'not_in_channel' || method !== 'pins.add') {
     return first;
   }
-  // Bot isn't in the target channel — join (public channels only) and retry.
+  // Bot isn't in the target channel — join (public channels only) and retry,
+  // unless the channel's RFC 2i tags forbid joining.
+  if (await joinRefusal(channelId)) {
+    return first;
+  }
   await slack.webClient
     .apiCall('conversations.join', { channel: channelId })
     .catch(() => undefined);

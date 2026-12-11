@@ -7,6 +7,7 @@ import {
   PRIVATE_CHANNEL_REFUSAL,
 } from '@/lib/slack/channel-access';
 import { searchChannelDirectory } from '@/lib/slack/channel-links';
+import { readRefusal } from '@/lib/slack/rule-tags';
 
 // A host-side, READ-ONLY Slack proxy the sandbox can call so a script can batch
 // Slack reads (e.g. "who is in the most channels") without N LLM round-trips —
@@ -41,6 +42,14 @@ const READ_ONLY_METHODS = new Set<string>([
   'users.profile.get',
 ]);
 
+// Methods that return message content, gated by the channel's RFC 2i tags.
+const CONTENT_METHODS = new Set<string>([
+  'conversations.history',
+  'conversations.replies',
+  'pins.list',
+  'reactions.get',
+]);
+
 // Not a Slack method: `slack channels` is answered from kyto's own directory
 // of public channels (lib/slack/channel-links), with no Slack call (#132).
 const DIRECTORY_METHOD = 'kyto.channels';
@@ -70,6 +79,9 @@ interface ProxyToken {
   /** The turn's own channel: always readable. */
   channelId?: string;
   expiry: number;
+  /** The turn's own thread: the one an RFC 2i `no-agent-reads` channel
+   * still lets kyto read when invoked there. */
+  threadTs?: string;
   /** Whom reads are made for — the private-channel rule is checked against them. */
   userId?: string;
 }
@@ -81,9 +93,11 @@ const tokens = new Map<string, ProxyToken>();
 /** Mint a per-turn proxy secret valid for the turn (bounded by a TTL). */
 export function registerProxyToken({
   channelId,
+  threadTs,
   userId,
 }: {
   channelId?: string;
+  threadTs?: string;
   userId?: string;
 }): string {
   const secret = randomBytes(24).toString('base64url');
@@ -91,6 +105,7 @@ export function registerProxyToken({
     calls: 0,
     channelId,
     expiry: Date.now() + PROXY_TOKEN_TTL_MS,
+    threadTs,
     userId,
   });
   return secret;
@@ -304,6 +319,22 @@ export async function handleSlackProxy(
     }))
   ) {
     return json({ error: PRIVATE_CHANNEL_REFUSAL, ok: false }, 403);
+  }
+  // RFC 2i `no-agent-reads`: no message content from a tagged channel (its
+  // info, members and listing entries are metadata and stay readable).
+  if (typeof target === 'string' && CONTENT_METHODS.has(method)) {
+    const refusal = await readRefusal({
+      channelId: target,
+      currentChannelId: token.channelId,
+      currentThreadTs: token.threadTs,
+      threadTs:
+        method === 'conversations.replies' && typeof args.ts === 'string'
+          ? args.ts
+          : undefined,
+    });
+    if (refusal) {
+      return json({ error: refusal, ok: false }, 403);
+    }
   }
   try {
     const result = z

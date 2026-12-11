@@ -12,6 +12,7 @@ import { slack } from '@/lib/chat';
 import logger from '@/lib/logger';
 import { redactSecrets } from '@/lib/redact';
 import { errorMessage } from '@/lib/utils/error';
+import { isIgnoredText } from '@/lib/utils/message';
 
 // What a message said before an edit, and what a deleted one said (owner's ask,
 // 2026-10-11): without it "do X", an edit to "do Y", then "you did it wrong"
@@ -86,7 +87,7 @@ export function keepable({
   text: string;
 }): boolean {
   const body = text.replace(LEADING_MENTIONS, '').trimStart();
-  if (body.startsWith('##') || /^!secret\b/i.test(body)) {
+  if (isIgnoredText(text) || /^!secret\b/i.test(body)) {
     return false;
   }
   const raw = text.trimStart();

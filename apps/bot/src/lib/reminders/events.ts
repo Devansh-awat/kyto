@@ -16,7 +16,9 @@ import { slack } from '@/lib/chat';
 import logger from '@/lib/logger';
 import { fireReminder } from '@/lib/reminders/scheduler';
 import { mayReadChannel } from '@/lib/slack/channel-access';
+import { channelTags, READS_TAG } from '@/lib/slack/rule-tags';
 import { errorMessage } from '@/lib/utils/error';
+import { isIgnoredText } from '@/lib/utils/message';
 
 // Reminders that fire on something happening (owner's ask, 2026-10-11): a
 // Slack message or reaction in a channel, or a POST to a secret webhook URL —
@@ -146,7 +148,11 @@ async function fire({
   });
 }
 
-/** Its creator must still be able to read the channel it watches. */
+/**
+ * Its creator must still be able to read the channel it watches, and the
+ * channel must not forbid agents reading it (RFC 2i `no-agent-reads`): a
+ * message trigger hands the message to a model run elsewhere.
+ */
 async function creatorMayWatch({
   channel,
   reminder,
@@ -154,6 +160,9 @@ async function creatorMayWatch({
   channel: string;
   reminder: Reminder;
 }): Promise<boolean> {
+  if ((await channelTags(channel)).rules.has(READS_TAG)) {
+    return false;
+  }
   return await mayReadChannel({
     askerUserId: reminder.userId,
     channelId: channel,
@@ -221,7 +230,7 @@ export async function onSlackMessage(rawEvent: unknown): Promise<void> {
     await onThreadReply({ channel, threadTs });
   }
   const body = text.replace(/^\s*(?:<@[A-Z0-9]+>\s*)*/, '');
-  if (body.startsWith('##') || /^!secret\b/i.test(body)) {
+  if (isIgnoredText(text) || /^!secret\b/i.test(body)) {
     return;
   }
   const author = user ?? botId ?? 'unknown';
@@ -269,7 +278,7 @@ async function consentedText(message: {
   user?: string;
 }): Promise<string | undefined> {
   const text = message.text ?? '';
-  if (!text || text.trimStart().startsWith('##')) {
+  if (!text || isIgnoredText(text)) {
     return;
   }
   if (message.user && !message.bot_id && !(await isUserAllowed(message.user))) {

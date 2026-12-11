@@ -26,6 +26,13 @@ import {
   toRawSlackUserId,
 } from '@/lib/slack/ids';
 import { resolveChannel } from '@/lib/slack/names';
+import {
+  type ChannelMetadata,
+  joinRefusalFor,
+  memberRefusal,
+  rememberChannelTags,
+  tagsFromChannel,
+} from '@/lib/slack/rule-tags';
 
 interface PostTarget {
   id: string;
@@ -35,7 +42,7 @@ interface PostTarget {
 interface ChannelMembershipClient {
   conversations: {
     info(options: { channel: string }): Promise<{
-      channel?: { is_member?: boolean };
+      channel?: ChannelMetadata & { is_member?: boolean };
     }>;
     join(options: { channel: string }): Promise<unknown>;
   };
@@ -52,6 +59,13 @@ export async function ensureAppMembershipForPost({
   const info = await client.conversations.info({ channel });
   if (info.channel?.is_member !== false) {
     return;
+  }
+  // RFC 2i: the info just read carries the topic and description.
+  const tags = tagsFromChannel({ ...info.channel, id: channel });
+  rememberChannelTags(tags);
+  const refusal = joinRefusalFor(tags);
+  if (refusal) {
+    throw new Error(refusal);
   }
   await client.conversations.join({ channel });
 }
@@ -86,6 +100,15 @@ export async function executePostMessage(
     identity?: ResolvedIdentity;
   }
 ): Promise<{ messageId: string; threadId: string }> {
+  // RFC 2i: no post, from either identity, into a channel tagged
+  // `no-agents-as-members` (a DM has no tags).
+  if (target.type !== 'user') {
+    // A thread id (`slack:C…:ts`) or a channel id; either reduces to C….
+    const refusal = await memberRefusal(target.id);
+    if (refusal) {
+      throw new Error(refusal);
+    }
+  }
   const base: PostContent = {
     ...(blocks ? { blocks, fallbackText: body } : { markdown: body }),
     allowBroadcast,

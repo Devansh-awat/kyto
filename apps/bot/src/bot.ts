@@ -30,10 +30,18 @@ import {
 } from '@/lib/onboarding';
 import { handleSecret, secretQuestion } from '@/lib/secret';
 import { kytoIsAgentOf } from '@/lib/slack/code-channel-api';
+import {
+  type ChannelTags,
+  channelTags,
+  leaveTaggedChannel,
+  memberRefusalFor,
+  subscriptionRefusalFor,
+} from '@/lib/slack/rule-tags';
 import { toLogError } from '@/lib/utils/error';
 import {
   isAddressedOnly,
   isHiddenFromBot,
+  pingsGroup,
   rawSlackText,
 } from '@/lib/utils/message';
 import '@/features/approvals';
@@ -367,6 +375,10 @@ async function answerMention({
   if (shouldIgnore(message)) {
     return;
   }
+  const tags = await actingTags(message);
+  if (!tags) {
+    return;
+  }
   const fromBot = message.author.isBot === true;
   if (
     fromBot &&
@@ -395,13 +407,23 @@ async function answerMention({
       await offerOptInAs({ asUserAccount, message, thread });
       return;
     }
-    // Mentioned anywhere in a thread — its top or halfway down — stay for the
-    // replies, as whichever kyto was pinged: the last one pinged takes the
-    // thread over, so it never gets an answer from both. Not for a bot —
-    // joining would have kyto answering a thread nobody human asked it into.
-    // Not for `!secret` either: subscribing makes the thread's later replies
-    // kyto's to answer, and a private question shouldn't leave that trail.
-    if (!fromBot && secretQuestion(message) === null) {
+    // Pinged on the thread's ROOT, stay for the replies (RFC i); pinged in a
+    // reply, answer that message alone — following the thread then takes the
+    // joinThread tool. A thread kyto already follows is taken over by
+    // whichever kyto was pinged last, so it never gets an answer from both.
+    // Never where the channel forbids thread subscriptions (RFC 2i). Not for
+    // a bot — joining would have kyto answering a thread nobody human asked
+    // it into. Not for `!secret` either: subscribing makes the thread's later
+    // replies kyto's to answer, and a private question shouldn't leave that
+    // trail.
+    const atRoot =
+      message.id === slack.decodeThreadId(message.threadId).threadTs;
+    if (
+      !fromBot &&
+      secretQuestion(message) === null &&
+      subscriptionRefusalFor(tags) === undefined &&
+      (atRoot || (await thread.state)?.respondOnThreadMessages === true)
+    ) {
       await thread.setState({
         respondAs: asUserAccount ? 'user' : 'app',
         respondOnThreadMessages: true,
@@ -497,6 +519,13 @@ async function answerThreadMessage({
     (await activeBan(message.author.userId)) !== null ||
     !(fromBot || (await isUserAllowed(message.author.userId)))
   ) {
+    return;
+  }
+  // RFC 2i: under `no-agent-thread-subscriptions` kyto follows no thread, so
+  // only a message that pings it is answered — even in a thread it followed
+  // before the tag landed.
+  const tags = await actingTags(message);
+  if (!(tags && (message.isMention || !subscriptionRefusalFor(tags)))) {
     return;
   }
   if (
@@ -643,6 +672,23 @@ async function refuseBanned(
   return true;
 }
 
+/**
+ * RFC 2i, before any command or model call: a channel tagged
+ * `no-agents-as-members` is left (once, saying why) and nothing else happens
+ * there; otherwise its tags, for the caller's subscription decision. Tags that
+ * can't be read don't silence kyto in a channel it is already in — only a
+ * JOIN needs their absence proven.
+ */
+async function actingTags(message: Message): Promise<ChannelTags | undefined> {
+  const { channel } = slack.decodeThreadId(message.threadId);
+  const tags = await channelTags(channel);
+  if (memberRefusalFor(tags)) {
+    await leaveTaggedChannel(channel);
+    return;
+  }
+  return tags;
+}
+
 function shouldIgnore(message: Message): boolean {
   if (message.author.userId === 'USLACKBOT' || message.author.isMe === true) {
     return true;
@@ -656,6 +702,11 @@ function shouldIgnore(message: Message): boolean {
   // uniformly, DMs included (owner's call, 2026-08-07: whichever is simpler) —
   // one rule to explain, and in a DM it is still the sender saying "not you".
   if (isAddressedOnly(message) && !message.isMention) {
+    return true;
+  }
+  // A usergroup / @here / @channel ping that doesn't name kyto is people
+  // addressing a team, not kyto (RFC i) — even in a thread kyto follows.
+  if (pingsGroup(message) && !message.isMention) {
     return true;
   }
 

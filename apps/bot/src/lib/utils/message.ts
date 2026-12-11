@@ -23,27 +23,46 @@ export function withoutLeadingMentions(text: string): string {
   return text.replace(leadingMentions, '');
 }
 
-// A message is hidden from Kyto entirely (not just non-triggering) when it
-// STARTS with `##` (after leading mentions). Such messages must neither wake the
-// bot NOR appear in the thread context it replays — they're a private
-// side-channel for humans to talk without Kyto seeing anything.
+// A message is hidden from kyto entirely (not just non-triggering) when it
+// STARTS with `##` (RFC i), `;;` or `aside ##` in any case (RFC 2i, because
+// Slack now renders a leading `##` as a heading). Such messages must neither
+// wake the bot NOR appear in any context it reads — they're a side-channel for
+// humans to talk without kyto seeing anything.
 //
 // Only the FIRST content line counts: a `##` further down (e.g. a normal message
 // that happens to contain a markdown `## heading`) does NOT hide the message,
-// which used to silently drop ordinary messages. To use the side-channel, begin
-// the message with `##`.
+// which used to silently drop ordinary messages. Leading whitespace and leading
+// mentions are skipped, so `@kyto ;; aside` stays an aside rather than a ping.
 //
 // `##lol` arrives as `#<#G0123ABCDE9>` when `#lol` names a channel — Slack links
 // it — and such a message once woke kyto mid-turn and was answered.
 //
 // Slack's formatting markers (`~strike~`, `*bold*`, `_italic_`) may wrap the
 // `##`: `~## aside~` sits in front of the `##`, and kyto answered one.
-const HIDDEN_PREFIX = /^[~*_]*#(?:#|<#[A-Z0-9]+(?:\|[^>]*)?>)/;
+//
+// `####` gets no case of its own (RFC 2i forbids one): it starts with `##`.
+const HIDDEN_PREFIX = /^(?:[~*_]*#(?:#|<#[A-Z0-9]+(?:\|[^>]*)?>)|;;|aside ##)/i;
+
+/** Raw Slack text no agent answers, acts on, or reads as context. */
+export function isIgnoredText(text: string): boolean {
+  const raw = text.trimStart();
+  return (
+    HIDDEN_PREFIX.test(raw) ||
+    HIDDEN_PREFIX.test(withoutLeadingMentions(raw).trimStart())
+  );
+}
 
 export function isHiddenFromBot(message: Message): boolean {
-  return HIDDEN_PREFIX.test(
-    withoutLeadingMentions(rawText(message)).trimStart()
-  );
+  return isIgnoredText(rawText(message));
+}
+
+// A ping to a group rather than to kyto: a usergroup, `@here`, `@channel` or
+// `@everyone` (RFC i). Someone addressing a team in a thread kyto follows is
+// not talking to kyto.
+const GROUP_PING = /<!(?:subteam\^|here\b|channel\b|everyone\b)/;
+
+export function pingsGroup(message: Message): boolean {
+  return GROUP_PING.test(rawText(message));
 }
 
 // Slack escapes `<`, `>` and `&` in the message text it delivers, so a person

@@ -13,6 +13,12 @@ describe('keepable', () => {
     expect(keepable({ kytoIds, text: '<@U0OTHER> ## just us' })).toBe(false);
   });
 
+  test('never keeps a ;; or aside ## message (RFC 2i)', () => {
+    expect(keepable({ kytoIds, text: ';; just us' })).toBe(false);
+    expect(keepable({ kytoIds, text: '  Aside ## just us' })).toBe(false);
+    expect(keepable({ kytoIds, text: '<@U0KYTO> ;; hi' })).toBe(false);
+  });
+
   test('never keeps a !secret question', () => {
     expect(keepable({ kytoIds, text: '!secret what is my score' })).toBe(false);
     expect(keepable({ kytoIds, text: '<@U0KYTO> !secret hi' })).toBe(false);

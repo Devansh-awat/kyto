@@ -5,6 +5,7 @@ import { slack } from '@/lib/chat';
 import logger from '@/lib/logger';
 import { creditChange } from '@/lib/slack/change-notice';
 import { isMember } from '@/lib/slack/channel-access';
+import { joinRefusal } from '@/lib/slack/rule-tags';
 import { errorMessage } from '@/lib/utils/error';
 
 const createChannelSchema = z.looseObject({
@@ -290,6 +291,10 @@ export function joinChannelTool({ authorUserId }: { authorUserId: string }) {
             joined: false,
           };
         }
+        const refusal = await joinRefusal(channel);
+        if (refusal) {
+          return { error: refusal, joined: false };
+        }
         const joined = okSchema.parse(
           await slack.webClient.apiCall('conversations.join', { channel })
         );
@@ -439,6 +444,10 @@ export function inviteToChannelTool({
           };
         }
         if (!found.is_member) {
+          const refusal = await joinRefusal(channel);
+          if (refusal) {
+            return { error: refusal, success: false };
+          }
           const joined = okSchema.parse(
             await slack.webClient.apiCall('conversations.join', { channel })
           );

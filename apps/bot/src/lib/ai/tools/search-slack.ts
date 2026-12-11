@@ -5,8 +5,10 @@ import { recallActionToken } from '@/harness/action-tokens';
 import type { Message } from '@/harness/types';
 import { slack } from '@/lib/chat';
 import logger from '@/lib/logger';
+import { channelTags, READS_TAG } from '@/lib/slack/rule-tags';
 import { askerSlackToken, slackAuthorizeUrl } from '@/lib/slack-oauth';
 import { toLogError } from '@/lib/utils/error';
+import { isIgnoredText } from '@/lib/utils/message';
 import { rememberRepeatReads } from './repeat-reads';
 import { dmSourceNote, markStoredSelfMention } from './utils';
 
@@ -24,6 +26,11 @@ const actionTokenSchema = z.looseObject({
 // away (owner's call 2026-10-08).
 const HIT_TEXT_CHARS = 800;
 const CONTEXT_TEXT_CHARS = 300;
+
+const hitFieldsSchema = z.looseObject({
+  channelId: z.string().optional(),
+  content: z.string().optional(),
+});
 
 function capText(text: string, max: number): string {
   return text.length > max
@@ -312,7 +319,7 @@ export function searchSlackTool({ message }: { message: Message }) {
       return ` This search could not see private channels kyto's account isn't in, nor the person's DMs, so "no results" does not mean it isn't there.${connect ? ` If it could be in one of those, they can connect their own Slack account so kyto searches as them: ${connect}` : ''}`;
     };
     const found = async ({
-      messages,
+      messages: hits,
       nextCursor,
       totalMatches,
       via,
@@ -322,6 +329,23 @@ export function searchSlackTool({ message }: { message: Message }) {
       totalMatches?: number;
       via: string;
     }) => {
+      // Never a hit from a channel tagged `no-agent-reads` (RFC 2i), nor a
+      // `##`/`;;`/`aside ##` aside (RFC i, 2i). Slack's own `totalMatches`
+      // can still count them; it is a count, not content.
+      const messages: unknown[] = [];
+      for (const hit of hits) {
+        const fields = hitFieldsSchema.safeParse(hit).data;
+        if (fields?.content && isIgnoredText(fields.content)) {
+          continue;
+        }
+        if (
+          fields?.channelId &&
+          (await channelTags(fields.channelId)).rules.has(READS_TAG)
+        ) {
+          continue;
+        }
+        messages.push(hit);
+      }
       logger.debug(
         { count: messages.length, query, totalMatches, via },
         '[searchSlack] complete'

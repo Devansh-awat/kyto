@@ -9,9 +9,11 @@ import {
   toRawSlackChannelId,
 } from '@/lib/slack/ids';
 import { askerSlackToken, slackAuthorizeUrl } from '@/lib/slack-oauth';
+import { isHiddenFromBot, isIgnoredText } from '@/lib/utils/message';
 import { rememberRepeatReads } from './repeat-reads';
 import {
   assertReadableChannel,
+  assertTagsAllowRead,
   dmSourceNote,
   markStoredSelfMention,
 } from './utils';
@@ -150,6 +152,11 @@ export function readConversationHistoryTool({
     });
     const dmSource = dmNote ? { dmSource: dmNote } : {};
 
+    await assertTagsAllowRead({
+      channelId: chatChannelId,
+      currentThreadId,
+      threadTs: resolvedThreadTs,
+    });
     const refusal = await assertReadableChannel(chatChannelId, {
       askerUserId,
       currentThreadId,
@@ -230,33 +237,36 @@ export function readConversationHistoryTool({
 
     return {
       channelId: chatChannelId,
-      messages: result.messages.map((message) => ({
-        id: message.id,
-        threadId: message.threadId,
-        // The thread being answered is already in the prompt as live
-        // conversation; only another conversation's pings are stale.
-        text:
-          message.threadId === currentThreadId
-            ? message.text
-            : markStoredSelfMention(message.text),
-        author: {
-          userId: message.author.userId,
-          userName: message.author.userName,
-          fullName: message.author.fullName,
-          isBot: message.author.isBot,
-          isMe: message.author.isMe,
-        },
-        dateSent: message.metadata.dateSent?.toISOString(),
-        edited: message.metadata.edited,
-        isMention: message.isMention,
-        reactions: reactionsSchema.parse(message.raw.reactions ?? []),
-        attachments: (message.attachments ?? []).map((attachment) => ({
-          type: attachment.type,
-          name: attachment.name,
-          mimeType: attachment.mimeType,
-          url: attachment.url,
+      // `##`, `;;` and `aside ##` messages are never context (RFC i, 2i).
+      messages: result.messages
+        .filter((message) => !isHiddenFromBot(message))
+        .map((message) => ({
+          id: message.id,
+          threadId: message.threadId,
+          // The thread being answered is already in the prompt as live
+          // conversation; only another conversation's pings are stale.
+          text:
+            message.threadId === currentThreadId
+              ? message.text
+              : markStoredSelfMention(message.text),
+          author: {
+            userId: message.author.userId,
+            userName: message.author.userName,
+            fullName: message.author.fullName,
+            isBot: message.author.isBot,
+            isMe: message.author.isMe,
+          },
+          dateSent: message.metadata.dateSent?.toISOString(),
+          edited: message.metadata.edited,
+          isMention: message.isMention,
+          reactions: reactionsSchema.parse(message.raw.reactions ?? []),
+          attachments: (message.attachments ?? []).map((attachment) => ({
+            type: attachment.type,
+            name: attachment.name,
+            mimeType: attachment.mimeType,
+            url: attachment.url,
+          })),
         })),
-      })),
       nextCursor: result.nextCursor,
       // Only messages after `after` are known to be in this read.
       ...(oldest || all
@@ -493,10 +503,10 @@ async function readWindow({
       url: attachment.url,
     })),
   });
-  const messages = roots.flatMap((root) => [
-    shape(root),
-    ...(replies.get(root.id) ?? []).map(shape),
-  ]);
+  const messages = roots
+    .flatMap((root) => [root, ...(replies.get(root.id) ?? [])])
+    .filter((message) => !isHiddenFromBot(message))
+    .map(shape);
   const threadsRead = replies.size;
   const covered = {
     from: roots[0]?.metadata.dateSent?.toISOString(),
@@ -606,27 +616,29 @@ function askerResult({
   );
   return {
     channelId: channel,
-    messages: messages.map((message) => ({
-      author: {
-        isBot: Boolean(message.bot_id),
-        userId: message.user,
-        userName: message.username,
-      },
-      dateSent: new Date(Number(message.ts) * MS_PER_SECOND).toISOString(),
-      edited: Boolean(message.edited),
-      files: (message.files ?? []).map(({ mimetype, name }) => ({
-        mimeType: mimetype,
-        name,
+    messages: messages
+      .filter((message) => !isIgnoredText(message.text ?? ''))
+      .map((message) => ({
+        author: {
+          isBot: Boolean(message.bot_id),
+          userId: message.user,
+          userName: message.username,
+        },
+        dateSent: new Date(Number(message.ts) * MS_PER_SECOND).toISOString(),
+        edited: Boolean(message.edited),
+        files: (message.files ?? []).map(({ mimetype, name }) => ({
+          mimeType: mimetype,
+          name,
+        })),
+        id: message.ts,
+        replyCount: message.reply_count,
+        text: markStoredSelfMention(
+          [message.text ?? '', askerCardText(message.attachments)]
+            .filter(Boolean)
+            .join('\n\n')
+        ),
+        threadTs: message.thread_ts,
       })),
-      id: message.ts,
-      replyCount: message.reply_count,
-      text: markStoredSelfMention(
-        [message.text ?? '', askerCardText(message.attachments)]
-          .filter(Boolean)
-          .join('\n\n')
-      ),
-      threadTs: message.thread_ts,
-    })),
     nextCursor,
     readAs: 'the asker (their own Slack account)',
     threadTs: threadTs ?? null,
