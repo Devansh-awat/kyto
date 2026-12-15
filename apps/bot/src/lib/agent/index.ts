@@ -1584,11 +1584,18 @@ async function executeTurn(
       const modelTaskId = `model-${attempts.length}-${truncationRetries}${currentAttempt === lowEffortAttempt ? '-low' : ''}`;
       const attemptLabel = nextAttemptLabel;
       nextAttemptLabel = undefined;
+      // The same model on another key (Hack Club's run failed, the gateway
+      // picks it up) is not a fallback to the person: same model, same answer
+      // quality, so the card says nothing about it (owner's call 2026-12-15).
+      const previousAttempt = attempts.at(-1)?.attempt;
+      const isRetry =
+        previousAttempt !== undefined &&
+        previousAttempt.model !== currentAttempt.model;
       const modelTaskTitle = labelledThinking({
-        isRetry: attempts.length > 0,
+        isRetry,
         label: attemptLabel,
         // Only looked up once something failed: the first attempt never waits.
-        outage: attempts.length > 0 ? await hackclubOutage() : undefined,
+        outage: isRetry ? await hackclubOutage() : undefined,
       });
       // Filled by streamAttempt's fetch with the resolved slug. The guard
       // completes the model task EXACTLY once (post-stream success or catch).
@@ -2686,8 +2693,16 @@ async function executeTurn(
           if (status === 429) {
             why = 'rate limited';
           }
+          // A Hack Club run whose next stop is the same model on the gateway
+          // hands over silently (see isRetry above). If the walk goes to a
+          // different model instead, that card is titled "Thinking · fallback".
+          const sameModelNext =
+            currentAttempt.provider === HACKCLUB_PROVIDER &&
+            gatewayAttempt !== undefined &&
+            gatewayAttempt.model === currentAttempt.model &&
+            !router.hasFailed(gatewayAttempt);
           const done = completeModelTask(
-            controller.signal.aborted
+            controller.signal.aborted || sameModelNext
               ? undefined
               : `${modelDetails} · ${why}, falling back`
           );

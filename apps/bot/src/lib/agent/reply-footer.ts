@@ -49,9 +49,12 @@ export async function replyFooter({
   showFooter: boolean;
 }): Promise<ReturnType<typeof buildReplyFooter>> {
   const key = attemptKey(answeredBy);
+  // Compared by MODEL, not key: the primary's own model on the Vercel gateway
+  // (Hack Club spent, down, or a coding turn) is the same answer, not a weaker
+  // one, and calling it a fallback was wrong (owner's call 2026-12-15).
   const steppedDown =
     !(isOwnAttempt || isChosen) &&
-    key !== attemptKey(PRIMARY_ATTEMPT) &&
+    answeredBy.model !== PRIMARY_ATTEMPT.model &&
     !UPGRADE_ATTEMPTS.some((candidate) => attemptKey(candidate) === key);
   if (!steppedDown) {
     return buildReplyFooter({
