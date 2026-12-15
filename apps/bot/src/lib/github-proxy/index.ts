@@ -236,7 +236,9 @@ const NODE_QUERY = `query($ids:[ID!]!){nodes(ids:$ids){__typename
 ... on IssueComment{repository{nameWithOwner}}
 ... on PullRequestReview{repository{nameWithOwner}}
 ... on PullRequestReviewComment{repository{nameWithOwner}}
-... on Commit{repository{nameWithOwner}}}}`;
+... on Commit{repository{nameWithOwner}}
+... on User{login}
+... on Organization{login}}}`;
 
 const nodesResponseSchema = z.object({
   data: z
@@ -246,6 +248,7 @@ const nodesResponseSchema = z.object({
           z
             .object({
               __typename: z.string().optional(),
+              login: z.string().optional(),
               nameWithOwner: z.string().optional(),
               repository: z
                 .object({ nameWithOwner: z.string().optional() })
@@ -303,6 +306,7 @@ async function askNodes(
     for (const [index, id] of ids.entries()) {
       const node = nodes[index];
       found.set(id, {
+        login: node?.login,
         repo: (
           node?.nameWithOwner ?? node?.repository?.nameWithOwner
         )?.toLowerCase(),
@@ -352,7 +356,11 @@ async function classify({
 }): Promise<Target | null> {
   if (pathname === GRAPHQL_PATH) {
     return {
-      ...(await graphqlTarget({ body, resolveNodes })),
+      ...(await graphqlTarget({
+        body,
+        resolveNodes,
+        viewerLogin: GITHUB_LOGIN,
+      })),
       upstream: 'https://api.github.com/graphql',
     };
   }

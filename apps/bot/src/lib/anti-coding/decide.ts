@@ -9,7 +9,9 @@
 // open a PR, host a site, run a bot 24/7 — scored 0.92-0.98; every chatbot ask —
 // fix this pasted code, refactor this, write a prime check, a regex — 0.02.
 // "Make me a website" (0.43) and "run this one-liner" (0.59) stay allowed.
-export const CODING_THRESHOLD = 0.9;
+// 0.75 since 2026-12-15 (owner's call): a "continue" on a bot build scored
+// 0.88 and its bot.js rewrite 0.87, so the code was written on Hack Club.
+export const CODING_THRESHOLD = 0.75;
 
 /** Is this coding-agent work? Null (Jev failed) fails OPEN: the system prompt still applies. */
 export function isCodingWork(probability: number | null): boolean {

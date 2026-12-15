@@ -11,6 +11,8 @@ const body = (query: string, variables: Record<string, unknown> = {}) =>
 const KNOWN: Record<string, NodeInfo> = {
   I_kwDOVictim0001: { repo: 'victim/repo', type: 'Issue' },
   R_kgDOKytoRepo01: { repo: 'kyto-agent/x', type: 'Repository' },
+  O_kgDOVictimOrg1: { login: 'VictimOrg', type: 'Organization' },
+  U_kgDOKytoAgent1: { login: 'kyto-agent', type: 'User' },
   U_kgDOSomeUser01: { type: 'User' },
 };
 const graphqlTarget = (raw: string) =>
@@ -18,7 +20,11 @@ const graphqlTarget = (raw: string) =>
     body: raw,
     resolveNodes: (ids) =>
       Promise.resolve(new Map(ids.map((id) => [id, KNOWN[id] ?? {}]))),
+    viewerLogin: 'kyto-agent',
   });
+
+const CREATE =
+  'mutation RepositoryCreate($input: CreateRepositoryInput!) { createRepository(input: $input) { repository { id } } }';
 
 describe('graphqlTarget', () => {
   test('a read is open', async () => {
@@ -167,5 +173,43 @@ describe('looksLikeNodeId', () => {
     ]) {
       expect(looksLikeNodeId(value)).toBe(false);
     }
+  });
+
+  test('gh repo create names the repo it creates', async () => {
+    const own = await graphqlTarget(
+      body(CREATE, {
+        input: { name: 'ThreadParrot', ownerId: 'U_kgDOKytoAgent1' },
+      })
+    );
+    expect(own).toMatchObject({
+      creates: ['kyto-agent/threadparrot'],
+      repos: ['kyto-agent/threadparrot'],
+      understood: true,
+    });
+    const noOwner = await graphqlTarget(
+      body(CREATE, { input: { name: 'parrot' } })
+    );
+    expect(noOwner.creates).toEqual(['kyto-agent/parrot']);
+    const inOrg = await graphqlTarget(
+      body(CREATE, { input: { name: 'x', ownerId: 'O_kgDOVictimOrg1' } })
+    );
+    expect(inOrg.repos).toEqual(['victimorg/x']);
+  });
+
+  test('a repo create the guard cannot place is refused', async () => {
+    const unknownOwner = await graphqlTarget(
+      body(CREATE, { input: { name: 'x', ownerId: 'U_kgDOUnknown001' } })
+    );
+    expect(unknownOwner.understood).toBe(false);
+    const badName = await graphqlTarget(
+      body(CREATE, { input: { name: '../repos/victim' } })
+    );
+    expect(badName.understood).toBe(false);
+    const inline = await graphqlTarget(
+      body(
+        'mutation { createRepository(input: {name: "x"}) { clientMutationId } }'
+      )
+    );
+    expect(inline.understood).toBe(false);
   });
 });

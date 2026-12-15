@@ -50,6 +50,8 @@ const ACTOR_TYPES = new Set([
 ]);
 
 export interface NodeInfo {
+  /** A User's or Organization's login: the owner a new repo is created under. */
+  login?: string;
   repo?: string;
   type?: string;
 }
@@ -104,13 +106,21 @@ const REPO_PART = /^[\w.-]+$/;
 const QUERY_STRING_LITERAL = /"((?:[^"\\]|\\.)*)"/g;
 const QUERY_NAME_WITH_OWNER = /nameWithOwner\s*:\s*"([^"]*)"/gi;
 
+const createRepositoryInput = z.object({
+  name: z.string(),
+  ownerId: z.string().optional(),
+});
+
 export async function graphqlTarget({
   body,
   resolveNodes,
+  viewerLogin,
 }: {
   body: string | undefined;
   /** Which repo (or actor type) each node id belongs to — asks GitHub. */
   resolveNodes: (ids: string[]) => Promise<Map<string, NodeInfo>>;
+  /** kyto's own GitHub login: where a repo created with no `ownerId` lands. */
+  viewerLogin: string;
 }): Promise<GraphqlTarget> {
   const refused = { creates: [], repos: [], understood: false, write: true };
   let query = '';
@@ -169,6 +179,37 @@ export async function graphqlTarget({
   ) {
     return refused;
   }
+  // `gh repo create` sends `createRepository(input: {name, ownerId?})` over
+  // GraphQL, not REST, so without this every new repo was refused as "does not
+  // name a repository". Only the `$input` variable shape gh uses; an inline
+  // input the guard can't read stays refused.
+  const creates: string[] = [];
+  if (/\bcreateRepository\s*\(/.test(query)) {
+    const input = createRepositoryInput.safeParse(variables.input);
+    if (!(input.success && query.includes('$input'))) {
+      return refused;
+    }
+    let owner = viewerLogin;
+    if (input.data.ownerId) {
+      const info = (await resolveNodes([input.data.ownerId])).get(
+        input.data.ownerId
+      );
+      if (!info?.login) {
+        return refused;
+      }
+      owner = info.login;
+    }
+    const repo = `${owner}/${input.data.name}`.toLowerCase();
+    const parts = repo.split('/');
+    if (
+      parts.length !== 2 ||
+      !parts.every((part) => REPO_PART.test(part) && !/^\.+$/.test(part))
+    ) {
+      return refused;
+    }
+    creates.push(repo);
+    repos.add(repo);
+  }
   const nodeIds = new Set<string>();
   collectNodeIds(variables, nodeIds);
   for (const match of query.matchAll(QUERY_STRING_LITERAL)) {
@@ -187,7 +228,7 @@ export async function graphqlTarget({
     }
   }
   return {
-    creates: [],
+    creates,
     repos: [...repos],
     understood: repos.size > 0,
     write: true,
