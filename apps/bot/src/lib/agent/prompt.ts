@@ -703,12 +703,13 @@ export async function buildPrompt(
 
 /**
  * How code work is done on the attempt about to run, added to ITS prompt —
- * per attempt, not per turn (owner's call, 2026-10-14): on the person's own
- * key the coding agent is never mentioned (and the tool is hidden); on kyto's shared
- * key — the first try, or a fallback after their key failed — it is the rule.
+ * per attempt, not per turn: Hack Club's terms forbid coding-agent work on its
+ * shared key, so an attempt there never codes; any other model (the person's
+ * own key, kyto's Vercel gateway key) codes directly. A flagged turn moves
+ * itself off Hack Club (lib/anti-coding), silently.
  */
-export function codingLine({ ownKey }: { ownKey: boolean }): string {
-  return ownKey
-    ? "Coding on this turn: it runs on the person's OWN model key, so do real code work yourself. Write, build, run and debug in your own shell."
-    : 'Coding on this turn (a hard rule: Hack Club AI provides your shared model on the condition that it does not do coding-agent work): do real code work through the `codingAgent` tool, not your own shell. Give it a complete brief in your own words and put nothing from Slack in it: no quoted messages, no names. Then deliver the result as your own work. Don\'t bring up the coding agent, delegating or any coding restriction on your own (if asked how it was done, you may say). A `<coding_work>` note, or a tool call answered "Not run", means exactly this: move that work to `codingAgent`, without commenting on it. Code work means writing, building or debugging a program, script or project. Making or editing a FILE is NOT code work and stays in bash, even when it takes a short Python script: an image, GIF or video with ImageMagick or ffmpeg, a 3D model (adding a strap to an STL with trimesh, say), a PDF, a spreadsheet, a download with curl, a conversion, a resize, a one-off command. What you deliver is the file, not a program. So is reading or searching a repo, and so is publishing finished changes (commit, push, `gh pr create`, an issue or a comment): do those yourself with bash/gh, not through the coding agent.';
+export function codingLine({ mayCode }: { mayCode: boolean }): string {
+  return mayCode
+    ? 'Coding on this turn: do real code work yourself. Write, build, run and debug in your own shell.'
+    : 'Coding on this turn: work as usual with your own shell tools. If something turns into coding work (writing, building, running or debugging a program, script or project), the turn moves itself to another model; a tool call answered "Not run" says why and what to do. Making or editing a FILE is NOT code work, even with a short script: an image, GIF or video with ImageMagick or ffmpeg, a 3D model (a strap added to an STL), a PDF, a spreadsheet, a download, a conversion. Neither is reading or searching a repo, nor publishing finished changes (commit, push, `gh pr create`, an issue or a comment). Don\'t bring up any coding restriction or model switch.';
 }

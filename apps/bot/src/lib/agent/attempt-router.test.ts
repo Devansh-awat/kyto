@@ -14,15 +14,17 @@ const glm = attempt('hackclub', 'glm');
 const gemini = attempt('gemini', 'flash');
 const own = attempt('byok', 'mine');
 const strong = attempt('hackclub', 'kimi');
+const gateway = attempt('vercel', 'deepseek');
 
 const router = (
   overrides: Partial<Parameters<typeof createAttemptRouter>[0]> = {}
 ) =>
   createAttemptRouter({
     cached: { providers: [], rungs: [] },
-    fallback: [glm, gemini],
+    codingWork: () => false,
+    fallback: [glm, gateway, gemini],
+    gateway,
     hackclubProvider: 'hackclub',
-    ownModelsOnly: () => false,
     primary,
     routing: { own: [], ownFirst: false },
     lead: undefined,
@@ -40,11 +42,11 @@ describe('createAttemptRouter', () => {
     expect(walk.next()?.model).toBe('glm');
   });
 
-  test('a spend limit writes off every Hack Club rung', () => {
+  test('a spend limit writes off every Hack Club rung, onto the gateway', () => {
     const walk = router();
     walk.next();
     walk.markSpendLimit('daily limit reached');
-    expect(walk.next()?.model).toBe('flash');
+    expect(walk.next()?.provider).toBe('vercel');
     expect(walk.budgetExhausted).toBe(true);
     expect(walk.spendLimitMessage).toBe('daily limit reached');
   });
@@ -53,7 +55,44 @@ describe('createAttemptRouter', () => {
     const walk = router();
     walk.next();
     walk.markHackclubFailure();
+    expect(walk.next()?.provider).toBe('vercel');
+  });
+
+  test('model faults on every Hack Club rung skip the gateway for Gemini', () => {
+    const walk = router();
+    for (const rung of [walk.next(), walk.next()]) {
+      expect(rung?.provider).toBe('hackclub');
+      if (rung) {
+        walk.markFailed(rung);
+      }
+    }
     expect(walk.next()?.provider).toBe('gemini');
+  });
+
+  test('coding work goes to the gateway first, then the rest of the chain', () => {
+    const walk = router({ codingWork: () => true });
+    const first = walk.next();
+    expect(first?.provider).toBe('vercel');
+    if (first) {
+      walk.markFailed(first);
+    }
+    expect(walk.next()?.model).toBe('luna');
+  });
+
+  test('coding work flagged mid-turn moves off Hack Club', () => {
+    let coding = false;
+    const walk = router({ codingWork: () => coding });
+    expect(walk.next()?.model).toBe('luna');
+    coding = true;
+    expect(walk.next()?.provider).toBe('vercel');
+  });
+
+  test('coding work never retries a gateway remembered dead', () => {
+    const walk = router({
+      cached: { providers: [], rungs: [attemptKey(gateway)] },
+      codingWork: () => true,
+    });
+    expect(walk.next()?.model).toBe('luna');
   });
 
   test('a sticky upgrade leads, then the primary', () => {
@@ -82,24 +121,27 @@ describe('createAttemptRouter', () => {
 
   test('shared-first uses own attempts as the last resort', () => {
     const walk = router({
-      cached: { providers: ['hackclub'], rungs: [attemptKey(gemini)] },
+      cached: {
+        providers: ['hackclub'],
+        rungs: [attemptKey(gemini), attemptKey(gateway)],
+      },
       routing: { own: [own], ownFirst: false },
     });
     expect(walk.next()?.model).toBe('mine');
   });
 
-  test('coding work on an own key never reaches the shared chain', () => {
+  test('coding work on an own key takes it first, then the gateway', () => {
     const walk = router({
-      ownModelsOnly: () => true,
+      codingWork: () => true,
       routing: { own: [own], ownFirst: false },
     });
     expect(walk.next()?.model).toBe('mine');
-    expect(walk.next()).toBeUndefined();
+    expect(walk.next()?.provider).toBe('vercel');
   });
 
   test('resetting cached deadness walks from the top again', () => {
     const walk = router({ cached: { providers: ['hackclub'], rungs: [] } });
-    expect(walk.next()?.provider).toBe('gemini');
+    expect(walk.next()?.provider).toBe('vercel');
     walk.resetCachedDeadness();
     expect(walk.next()?.model).toBe('luna');
   });

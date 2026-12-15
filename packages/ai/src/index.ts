@@ -21,6 +21,7 @@ export {
   drawnAttempts,
   GEMINI_PROVIDER,
   GLM_FLASH_MODEL,
+  gatewayAttempt,
   HACKCLUB_PROVIDER,
   LEADERBOARD_FALLBACK,
   MAX_OUTPUT_TOKENS,
@@ -32,6 +33,7 @@ export {
   subagentAttempt,
   subagentAttempts,
   UPGRADE_ATTEMPTS,
+  VERCEL_PROVIDER,
   visionAttempt,
 } from './providers/attempts';
 export {

@@ -47,6 +47,7 @@ import {
   type ModelAttempt,
   modelSupportsVision,
   PRIMARY_MODEL,
+  VERCEL_PROVIDER,
 } from './providers/attempts';
 import {
   BYOK_DEFAULT_EFFORT,
@@ -426,9 +427,13 @@ export function streamAttempt({
   // `store:false` (Codex rejects the request otherwise). Every other provider is
   // an ordinary openai-compatible chat endpoint.
   const isChatgpt = attempt.provider === CHATGPT_PROVIDER;
+  // Both of kyto's paid keys: Hack Club's, and the owner's Vercel gateway,
+  // whose spend counts toward the same per-user daily cap.
   const spendGate =
-    attempt.provider === HACKCLUB_PROVIDER && attempt.byokProvider === undefined
-      ? openSpendGate()
+    (attempt.provider === HACKCLUB_PROVIDER ||
+      attempt.provider === VERCEL_PROVIDER) &&
+    attempt.byokProvider === undefined
+      ? openSpendGate(attempt.provider)
       : undefined;
   const model = isChatgpt
     ? createOpenAI({
@@ -634,6 +639,7 @@ export function streamAttempt({
     // and a user's own BYOK key (real tokens on THEIR account) — reasoning
     // models otherwise burn unbounded thinking tokens on someone's bill.
     ...(attempt.provider === HACKCLUB_PROVIDER ||
+    attempt.provider === VERCEL_PROVIDER ||
     attempt.byokProvider !== undefined
       ? {
           maxOutputTokens: attempt.maxOutputTokens ?? defaultOutputTokens,
@@ -1095,7 +1101,10 @@ function tunedFetch({
   const reasoningEffort = byokDefaultEffort
     ? (attempt.reasoningEffort ?? BYOK_DEFAULT_EFFORT)
     : (effort ?? pickReasoningEffort({ attempt }).effort);
-  if (attempt.provider === HACKCLUB_PROVIDER) {
+  if (
+    attempt.provider === HACKCLUB_PROVIDER ||
+    attempt.provider === VERCEL_PROVIDER
+  ) {
     holder.reasoningEffort = reasoningEffort;
   }
   return async (input, init) => {
@@ -1447,7 +1456,7 @@ export function tuneBody(
         changed = true;
       }
     } else if (
-      byokFormat === 'flat' &&
+      (byokFormat === 'flat' || attempt.provider === VERCEL_PROVIDER) &&
       payload.reasoning_effort === undefined
     ) {
       payload.reasoning_effort = reasoningEffort;
@@ -1459,6 +1468,16 @@ export function tuneBody(
     // glm-5.3-flash: 11/12 repeats read the ~4.6k-token prefix from cache with
     // it, 10/12 without — a nudge, not a fix; the cache_control marks below do
     // the real work. Hack Club only: another provider may 400 on the field.
+    // Hack Club forbids training on Slack: the gateway may route only to
+    // providers that don't train on prompts (Vercel reads this off the
+    // OpenAI-compatible body; verified 2026-12-15).
+    if (
+      attempt.provider === VERCEL_PROVIDER &&
+      payload.providerOptions === undefined
+    ) {
+      payload.providerOptions = { gateway: { disallowPromptTraining: true } };
+      changed = true;
+    }
     if (
       attempt.provider === HACKCLUB_PROVIDER &&
       payload.prompt_cache_key === undefined

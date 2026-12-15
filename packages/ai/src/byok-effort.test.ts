@@ -127,3 +127,27 @@ describe('which BYOK keys take an effort, and in what format', () => {
     expect(sent('gpt-4o').reasoning_effort).toBeUndefined();
   });
 });
+
+describe('the Vercel gateway attempt', () => {
+  test('gets the flat effort and may not route to a provider that trains', () => {
+    const tuned = tuneBody(
+      JSON.stringify({ messages: [], model: 'deepseek/deepseek-v4.1-flash' }),
+      {
+        apiKey: 'test',
+        baseURL: 'https://ai-gateway.vercel.sh/v1',
+        model: 'deepseek/deepseek-v4.1-flash',
+        provider: 'vercel',
+      },
+      undefined,
+      undefined,
+      undefined,
+      { flex: false, historyMessages: 0, reasoningEffort: 'high' }
+    );
+    const body = JSON.parse(tuned ?? '{}');
+    expect(body.reasoning_effort).toBe('high');
+    expect(body.reasoning).toBeUndefined();
+    expect(body.providerOptions).toEqual({
+      gateway: { disallowPromptTraining: true },
+    });
+  });
+});

@@ -1,4 +1,4 @@
-import { and, eq, gte, sql } from 'drizzle-orm';
+import { and, eq, gte, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from '../client';
 import { type ModelSpend, modelSpend } from '../schema';
@@ -15,9 +15,10 @@ export async function recordModelSpend(
 }
 
 /**
- * One user's shared-key (Hack Club) spend since a cutoff, for the per-user
- * daily cap. Only `provider = 'hackclub'` is the shared budget — a user's own
- * `byok:*` key and the free Gemini floor are theirs / free and don't count.
+ * One user's shared-key spend since a cutoff, for the per-user daily cap: Hack
+ * Club's key and the owner's Vercel gateway key (one budget per person, owner's
+ * call 2026-12-15). A user's own `byok:*` key and the free Gemini floor are
+ * theirs / free and don't count.
  */
 export async function sumUserSharedSpendSince(
   userId: string,
@@ -31,9 +32,28 @@ export async function sumUserSharedSpendSince(
     .where(
       and(
         eq(modelSpend.userId, userId),
-        eq(modelSpend.provider, 'hackclub'),
+        inArray(modelSpend.provider, ['hackclub', 'vercel']),
         gte(modelSpend.createdAt, since)
       )
+    );
+  return Number(row?.total ?? 0);
+}
+
+/** Everything one provider's key has spent since a cutoff, everyone's. */
+export async function sumProviderSpendSince({
+  provider,
+  since,
+}: {
+  provider: string;
+  since: Date;
+}): Promise<number> {
+  const [row] = await db
+    .select({
+      total: sql<string>`coalesce(sum(${modelSpend.costUsd}), 0)`,
+    })
+    .from(modelSpend)
+    .where(
+      and(eq(modelSpend.provider, provider), gte(modelSpend.createdAt, since))
     );
   return Number(row?.total ?? 0);
 }

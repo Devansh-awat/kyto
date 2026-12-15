@@ -10,10 +10,15 @@ import {
   recordModelSpend,
   type SpendGroup,
   summarizeModelSpend,
+  sumProviderSpendSince,
   sumUserSharedSpendSince,
 } from '@repo/db/queries';
 import { z } from 'zod';
-import { SharedCapError, timeUntilUtcMidnight } from '@/lib/errors';
+import {
+  GatewayCapError,
+  SharedCapError,
+  timeUntilUtcMidnight,
+} from '@/lib/errors';
 import logger, { threadLogContext } from '@/lib/logger';
 import { errorMessage } from '@/lib/utils/error';
 
@@ -29,12 +34,24 @@ const HACKCLUB_DAILY_USD = 3;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_SPEND_DAYS = 90;
 
-// Shared-budget money spent but not in `model_spend` yet: the finished steps of
-// calls still running, and rows being written.
+/**
+ * What the owner's Vercel gateway key may spend in a UTC day, everyone's calls
+ * together (owner's call 2026-12-15). Past it the gateway refuses: a normal
+ * turn falls on to Gemini, and code work says it is unavailable until midnight
+ * UTC. Vercel's own daily token pass ($150) is the hard ceiling behind it.
+ */
+const GATEWAY_DAILY_CAP_USD = 20;
+
+/** The providers whose spend counts toward a person's daily shared cap. */
+const SHARED_PROVIDERS = new Set(['hackclub', 'vercel']);
+
+// Paid money spent but not in `model_spend` yet: the finished steps of calls
+// still running, and rows being written.
 interface Unbooked {
   day: number;
+  provider: string;
   usd: number;
-  userId: string;
+  userId: string | undefined;
 }
 const unbooked = new Set<Unbooked>();
 
@@ -57,11 +74,50 @@ export async function sharedSpendToday(userId: string): Promise<number> {
   );
   let total = booked;
   for (const entry of unbooked) {
-    if (entry.userId === userId && entry.day === day) {
+    if (
+      entry.userId === userId &&
+      entry.day === day &&
+      SHARED_PROVIDERS.has(entry.provider)
+    ) {
       total += entry.usd;
     }
   }
   return total;
+}
+
+/** What the owner's Vercel gateway key has spent this UTC day, everyone's. */
+async function gatewaySpendToday(): Promise<number> {
+  const day = utcDayStart();
+  // Fails OPEN like the per-user read: Vercel's own pass still bounds it.
+  const booked = await sumProviderSpendSince({
+    provider: 'vercel',
+    since: new Date(day),
+  }).catch((error: unknown) => {
+    logger.warn(
+      { err: errorMessage(error) },
+      '[spend] could not read the gateway spend; counting none'
+    );
+    return 0;
+  });
+  let total = booked;
+  for (const entry of unbooked) {
+    if (entry.provider === 'vercel' && entry.day === day) {
+      total += entry.usd;
+    }
+  }
+  return total;
+}
+
+/** Whether the gateway key may take another request today. */
+export async function gatewayUnderCap(): Promise<boolean> {
+  return (await gatewaySpendToday()) < GATEWAY_DAILY_CAP_USD;
+}
+
+async function assertGatewayCap(): Promise<void> {
+  if (await gatewayUnderCap()) {
+    return;
+  }
+  throw new GatewayCapError(GATEWAY_DAILY_CAP_USD);
 }
 
 type SpendContext = ReturnType<typeof threadLogContext.getStore>;
@@ -88,15 +144,27 @@ export async function assertSharedCap(
 }
 
 // Steps are counted for everyone a call is attributed to, not only the capped:
-// a turn of theirs that starts meanwhile has to see them.
-function openGate(): SpendGate | undefined {
+// a turn of theirs that starts meanwhile has to see them. A gateway call is
+// gated even outside a turn (reminders, background work): its cap is global.
+function openGate(provider: string): SpendGate | undefined {
   const context = threadLogContext.getStore();
-  if (!context?.userId) {
+  const gateway = provider === 'vercel';
+  if (!(context?.userId || gateway)) {
     return;
   }
-  const entry: Unbooked = { day: 0, usd: 0, userId: context.userId };
+  const entry: Unbooked = {
+    day: 0,
+    provider,
+    usd: 0,
+    userId: context?.userId,
+  };
   return {
-    beforeRequest: () => assertSharedCap(context),
+    beforeRequest: async () => {
+      await assertSharedCap(context);
+      if (gateway) {
+        await assertGatewayCap();
+      }
+    },
     onStep: (costUsd) => {
       entry.day = utcDayStart();
       entry.usd += costUsd;
@@ -110,14 +178,14 @@ function openGate(): SpendGate | undefined {
 
 function save(record: SpendRecord): void {
   const context = threadLogContext.getStore();
-  const entry: Unbooked | undefined =
-    context?.userId && record.provider === 'hackclub'
-      ? {
-          day: utcDayStart(),
-          usd: record.costUsd ?? 0,
-          userId: context.userId,
-        }
-      : undefined;
+  const entry: Unbooked | undefined = SHARED_PROVIDERS.has(record.provider)
+    ? {
+        day: utcDayStart(),
+        provider: record.provider,
+        usd: record.costUsd ?? 0,
+        userId: context?.userId,
+      }
+    : undefined;
   if (entry) {
     unbooked.add(entry);
   }

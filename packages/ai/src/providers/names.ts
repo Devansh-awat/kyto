@@ -15,3 +15,7 @@ export const HACKCLUB_PROVIDER = 'hackclub';
 // A friend's self-hosted OpenWebUI (chat.mebbo.cloud), re-exposing free
 // upstream endpoints on ONE key shared with everyone he gave it to.
 export const MEBBO_PROVIDER = 'mebbo';
+// The owner's Vercel AI Gateway key: kyto's models when Hack Club is spent or
+// down, and the model every coding turn runs on (Hack Club's terms forbid
+// coding-agent work on its shared key).
+export const VERCEL_PROVIDER = 'vercel';

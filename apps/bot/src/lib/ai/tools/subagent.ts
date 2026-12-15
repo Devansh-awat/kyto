@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import {
   drawnAttempts,
+  HACKCLUB_PROVIDER,
   type ModelAttempt,
   type SandboxContext,
   streamAttempt,
@@ -181,6 +182,7 @@ export function runSubagentTool({
   /** The parent turn's anti-coding check, so delegating does not dodge it. */
   guardCodeTool?: (call: {
     input: unknown;
+    subagentOnHackclub?: boolean;
     toolName: string;
   }) => Promise<string | null>;
   message: Message;
@@ -320,6 +322,9 @@ export function runSubagentTool({
           // while a fallback model could still write the real thing.
           let cutOffReport = '';
           let lastError: unknown;
+          // The model this run is on: the check judges code work only on Hack
+          // Club, and the parent's attempt says nothing about this one's.
+          let runningProvider: string = HACKCLUB_PROVIDER;
 
           try {
             const hints = await requestHints({ message, thread });
@@ -327,7 +332,13 @@ export function runSubagentTool({
             const built = await buildTools({
               bot,
               getSandboxContext: () => sandboxContext,
-              guardCodeTool,
+              guardCodeTool:
+                guardCodeTool &&
+                ((call) =>
+                  guardCodeTool({
+                    ...call,
+                    subagentOnHackclub: runningProvider === HACKCLUB_PROVIDER,
+                  })),
               message,
               thread,
               // A subagent runs inside the parent's turn and has no watchdog of
@@ -381,6 +392,7 @@ export function runSubagentTool({
                 const modelTaskId = `model-${index}`;
                 const modelTitle = index > 0 ? 'Model · fallback' : 'Model';
                 yield card(modelTaskId, modelTitle, 'in_progress');
+                runningProvider = attempt.provider;
                 try {
                   const compaction = createCompactionReporter({
                     context: { model: attempt.model, subagent: true },

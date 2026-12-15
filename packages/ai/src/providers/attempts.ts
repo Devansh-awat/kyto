@@ -1,5 +1,10 @@
 import { keys } from '../keys';
-import { GEMINI_PROVIDER, HACKCLUB_PROVIDER, MEBBO_PROVIDER } from './names';
+import {
+  GEMINI_PROVIDER,
+  HACKCLUB_PROVIDER,
+  MEBBO_PROVIDER,
+  VERCEL_PROVIDER,
+} from './names';
 
 const env = keys();
 
@@ -12,6 +17,7 @@ export {
   GEMINI_PROVIDER,
   HACKCLUB_PROVIDER,
   MEBBO_PROVIDER,
+  VERCEL_PROVIDER,
 } from './names';
 
 const MEBBO_BASE_URL = env.MEBBO_BASE_URL ?? 'https://chat.mebbo.cloud/api';
@@ -180,6 +186,24 @@ export const visionAttempt: ModelAttempt | undefined = env.GEMINI_API_KEY
     }
   : undefined;
 
+/**
+ * The owner's Vercel AI Gateway key, on the SAME model as the primary (owner's
+ * call 2026-12-15: "deepseek only, for everything"). Two jobs: kyto's models
+ * once Hack Club is spent or down (a fallback tier before Gemini, never
+ * tried while Hack Club answers), and EVERY turn the anti-coding check flags,
+ * because Hack Club's terms forbid coding-agent work on its shared key.
+ * Verified 2026-12-15: tools, `reasoning_effort`, and an OpenRouter-shaped
+ * `usage.cost`, so spend is read the same way as Hack Club's.
+ */
+export const gatewayAttempt: ModelAttempt | undefined = env.AI_GATEWAY_API_KEY
+  ? {
+      apiKey: env.AI_GATEWAY_API_KEY,
+      baseURL: 'https://ai-gateway.vercel.sh/v1',
+      model: PRIMARY_MODEL,
+      provider: VERCEL_PROVIDER,
+    }
+  : undefined;
+
 /** The main query always starts on the configured Hack Club gateway primary. */
 export const PRIMARY_ATTEMPT: ModelAttempt = catalogAttempt(PRIMARY_MODEL);
 
@@ -217,17 +241,24 @@ export const UPGRADE_ATTEMPTS: ModelAttempt[] = [
 // tool calling than the parent that delegated to it.
 export const subagentAttempts: ModelAttempt[] = [
   PRIMARY_ATTEMPT,
+  ...(gatewayAttempt ? [gatewayAttempt] : []),
   ...geminiAttempts,
 ];
 
 /**
- * The primary, then Gemini as the floor: what every model call that isn't a
- * live turn runs on (subagents, Kevinton, reminders, reviews, curation, the
- * thread digest and summaries; streamAttempt draws the effort). It was a
- * random haiku/luna order for the model experiment, which ended 2026-11-26.
+ * The primary, the gateway, then Gemini as the floor: what every model call
+ * that isn't a live turn runs on (subagents, Kevinton, reminders, reviews,
+ * curation, the thread digest and summaries; streamAttempt draws the effort).
+ * These walkers try each in turn on any failure, so the gateway answers when
+ * the primary's Hack Club call failed. It was a random haiku/luna order for
+ * the model experiment, which ended 2026-11-26.
  */
 export function drawnAttempts(): ModelAttempt[] {
-  return [PRIMARY_ATTEMPT, ...geminiAttempts];
+  return [
+    PRIMARY_ATTEMPT,
+    ...(gatewayAttempt ? [gatewayAttempt] : []),
+    ...geminiAttempts,
+  ];
 }
 
 /** The subagent's primary model; undefined = no subagent model configured. */
@@ -290,6 +321,9 @@ export const LEADERBOARD_FALLBACK: ModelAttempt[] = [
   // still cheap in absolute terms. If the daily cap starts running out, this is
   // the first rung to cut.
   catalogAttempt('moonshotai/kimi-k2.6'),
+  // The owner's Vercel key: walked only once Hack Club is spent or down
+  // (selectNextAttempt), so a single model fault never moves a turn onto it.
+  ...(gatewayAttempt ? [gatewayAttempt] : []),
   // The free mebbo tier sits between HackClub and the owner's Gemini key: it
   // costs nothing at all, so it is worth trying before spending Gemini quota,
   // but it is a hobby box and cannot be relied on to hold a turn.

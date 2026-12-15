@@ -31,19 +31,11 @@ export interface UserRouting {
    * choice; BYOK-only users are always own-first, as before.
    */
   ownFirst: boolean;
-  /**
-   * 'coding' = kyto's shared models, switching to the person's own attempts
-   * only when the turn is caught doing coding-agent work (owner's ask,
-   * 2026-09-29). The own list is populated for it, but routing leads with the
-   * shared chain and the anti-coding monitor is what moves the turn over.
-   */
-  switchOnCoding: boolean;
 }
 
 const SERVICE_ONLY: UserRouting = {
   own: [],
   ownFirst: true,
-  switchOnCoding: false,
 };
 
 /**
@@ -159,7 +151,6 @@ export async function resolveUserRouting({
     return {
       own: [...own.map((attempt) => ({ ...attempt, model })), ...own],
       ownFirst: true,
-      switchOnCoding: false,
     };
   }
   const mode: ModelMode =
@@ -173,11 +164,9 @@ export async function resolveUserRouting({
       { providers: own.map((attempt) => attempt.provider), userId },
       '[byok] shared models, switching to the user’s own if the turn is coding'
     );
-    return {
-      own,
-      ownFirst: false,
-      switchOnCoding: true,
-    };
+    // The own list leads only a turn caught doing code work (the attempt
+    // router's `codingWork`), owner's ask 2026-09-29.
+    return { own, ownFirst: false };
   }
   // The ChatGPT account owns the ordering choice; a BYOK-only user is own-first.
   const ownFirst = chatgpt ? chatgpt.chatgptFirst : true;
@@ -189,7 +178,7 @@ export async function resolveUserRouting({
     },
     '[byok] routing turn on the user’s own attempts'
   );
-  return { own, ownFirst, switchOnCoding: false };
+  return { own, ownFirst };
 }
 
 // Statuses a provider returns when the KEY itself is the problem, as opposed to

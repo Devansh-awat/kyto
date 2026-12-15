@@ -47,7 +47,7 @@ describe('createStreamTimer', () => {
     timer.observe({ toolCallId: 'a', toolName: 'bash', type: 'tool-call' });
     timer.observe({
       toolCallId: 'b',
-      toolName: 'codingAgent',
+      toolName: 'browser',
       type: 'tool-call',
     });
     c.set(1500);
@@ -65,7 +65,7 @@ describe('createStreamTimer', () => {
       // Step one's output came in one burst; step two wrote 100 in 2s.
       outputTokensPerSecond: 50,
       tools: [
-        { ms: 9000, name: 'codingAgent' },
+        { ms: 9000, name: 'browser' },
         { ms: 1000, name: 'bash' },
       ],
       ttftMs: 500,

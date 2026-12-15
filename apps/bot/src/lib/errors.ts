@@ -68,6 +68,20 @@ export class SharedCapError extends Error {
   }
 }
 
+/**
+ * The owner's Vercel gateway key reached its global daily cap. Not a
+ * SharedCapError: it ends only the gateway attempt, and the turn falls on to
+ * whatever is left (Gemini).
+ */
+export class GatewayCapError extends Error {
+  constructor(capUsd: number) {
+    super(
+      `kyto's Vercel gateway key reached its $${capUsd} daily cap; it resets at midnight UTC.`
+    );
+    this.name = 'GatewayCapError';
+  }
+}
+
 const SPEND_AMOUNT_PATTERN = /\$\d+(?:\.\d+)?/;
 
 const MINUTES_PER_HOUR = 60;

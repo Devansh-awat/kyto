@@ -37,25 +37,30 @@ const HACKCLUB_OUTAGE_THRESHOLD = 1;
  * the primary, then the primary, then the fallback queue in tier order — skipping failed
  * rungs, and every Hack Club rung once its budget is spent or it looks down.
  * Own attempts (a person's ChatGPT account / keys) go before or after it per
- * `routing.ownFirst`, or alone when the turn was caught doing coding work on
- * their own key.
+ * `routing.ownFirst`. A turn caught doing coding work goes to what may code
+ * first — their own keys, then kyto's Vercel gateway key — because Hack Club's
+ * terms forbid coding-agent work on its shared key; with neither left it
+ * carries on down the chain, where the coding check refuses code tool calls.
  */
 export function createAttemptRouter({
   cached,
+  codingWork,
   fallback,
+  gateway,
   hackclubProvider,
   ownFallback,
-  ownModelsOnly,
   primary,
   lead,
   routing,
 }: {
   /** What earlier turns found dead (lib/agent/fallback-cache). */
   cached: { providers: string[]; rungs: string[] };
-  fallback: ModelAttempt[];
-  hackclubProvider: string;
   /** Read at every step: the coding monitor can flip it mid-turn. */
-  ownModelsOnly: () => boolean;
+  codingWork: () => boolean;
+  fallback: ModelAttempt[];
+  /** kyto's Vercel gateway key, where code work runs; unset = not configured. */
+  gateway?: ModelAttempt;
+  hackclubProvider: string;
   primary: ModelAttempt;
   routing: {
     own: ModelAttempt[];
@@ -73,6 +78,7 @@ export function createAttemptRouter({
 }) {
   const ownQueue = [...routing.own];
   let triedOwnFallback = false;
+  let triedGateway = false;
   const failedKeys = new Set<string>(cached.rungs);
   let triedPrimary = false;
   let fallbackQueue: ModelAttempt[] | undefined;
@@ -133,10 +139,15 @@ export function createAttemptRouter({
     },
     /** The next attempt to run, or undefined when everything is spent. */
     next(): ModelAttempt | undefined {
-      // A custom-key user's turn caught doing coding-agent work: their own
-      // attempts only, so it never lands on Hack Club AI.
-      if (ownModelsOnly()) {
-        return ownQueue.shift();
+      if (codingWork()) {
+        const own = ownQueue.shift();
+        if (own) {
+          return own;
+        }
+        if (gateway && !triedGateway && !failedKeys.has(attemptKey(gateway))) {
+          triedGateway = true;
+          return gateway;
+        }
       }
       if (routing.ownFirst) {
         const own = ownQueue.shift();
@@ -166,6 +177,7 @@ export function createAttemptRouter({
       failedKeys.clear();
       budgetExhausted = false;
       triedPrimary = false;
+      triedGateway = false;
     },
   };
 }

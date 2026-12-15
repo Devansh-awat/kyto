@@ -5,6 +5,7 @@ import {
   describeImages,
   GEMINI_PROVIDER,
   GLM_FLASH_MODEL,
+  gatewayAttempt,
   HACKCLUB_PROVIDER,
   LEADERBOARD_FALLBACK,
   MAX_STEPS,
@@ -125,7 +126,10 @@ import {
 } from '@/lib/ai/tools/upgrade-model';
 import { buildTools, TURN_TOOL_CEILING } from '@/lib/ai/toolset';
 import { runQueuedTurn } from '@/lib/ai/turn-queue';
-import { createCodingMonitor, DELEGATE_NOTE } from '@/lib/anti-coding';
+import {
+  CODING_UNAVAILABLE_NOTE,
+  createCodingMonitor,
+} from '@/lib/anti-coding';
 import { recordByokOutcome, resolveUserRouting } from '@/lib/byok';
 import { bot, slack } from '@/lib/chat';
 import { recordChatgptOutcome } from '@/lib/chatgpt';
@@ -150,7 +154,11 @@ import { openSandboxProxies } from '@/lib/sandbox/proxies';
 import { acquireThreadSandbox, threadSandboxStore } from '@/lib/sandbox/store';
 import { ensureChannelIndex } from '@/lib/slack/channel-links';
 import { setSessionStatus } from '@/lib/slack/code-channel-api';
-import { DAILY_SHARED_CAP_USD, sharedSpendToday } from '@/lib/spend';
+import {
+  DAILY_SHARED_CAP_USD,
+  gatewayUnderCap,
+  sharedSpendToday,
+} from '@/lib/spend';
 import { endTodoTurn, leftoverTodos, moveTodosDown } from '@/lib/todo-list';
 import { saveTurnTiming } from '@/lib/turn-timings';
 import {
@@ -299,15 +307,16 @@ function appendStreamedText(existing: string, text: string): string {
 }
 
 /**
- * The running attempt is on kyto's shared chain and the turn was just caught
- * doing coding work, for someone whose mode is "kyto's models, mine for
- * coding". Ending the attempt hands the turn to their own key, which picks up
- * from the gathered results like any continuation.
+ * The running attempt is on Hack Club and the turn was just caught doing
+ * coding work, which Hack Club's terms forbid on its shared key. Ending the
+ * attempt hands the turn to a model that may code (the person's own key, else
+ * kyto's Vercel gateway key), which picks up from what was sent like any
+ * fallback.
  */
-class SwitchToOwnModelError extends Error {
+class SwitchToCodingModelError extends Error {
   constructor() {
-    super('Coding work: moving the turn onto the person’s own model.');
-    this.name = 'SwitchToOwnModelError';
+    super('Coding work: moving the turn onto a model that may code.');
+    this.name = 'SwitchToCodingModelError';
   }
 }
 
@@ -602,24 +611,25 @@ async function executeTurn(
   }
   // Ends whichever attempt is running (set per attempt below).
   let abortCurrentAttempt: ((reason: Error) => void) | undefined;
+  // Set once the turn's model walk exists; the coding check reads it.
+  let attemptRouter: ReturnType<typeof createAttemptRouter> | undefined;
   // Judges the WORK, not just the message: the thread once the prompt is built,
-  // then every code-capable tool call (lib/anti-coding). A catch is silent: the
-  // model is steered to the coding agent, the person is told nothing.
+  // then every code-capable tool call made on Hack Club (lib/anti-coding). A
+  // catch is silent: the turn moves to a model that may code, and kyto does
+  // the work itself.
+  const canCode = async (): Promise<boolean> =>
+    routing.own.some((own) => !attemptRouter?.hasFailed(own)) ||
+    (gatewayAttempt !== undefined &&
+      !attemptRouter?.hasFailed(gatewayAttempt) &&
+      (await gatewayUnderCap()));
   const codingMonitor = createCodingMonitor({
-    isOnSharedModel: () =>
-      !(activeAttempt && routing.own.includes(activeAttempt)),
+    canCode,
+    isOnHackclub: () => activeAttempt?.provider === HACKCLUB_PROVIDER,
     message,
-    onOwnModelsOnly: () => {
-      if (
-        routing.switchOnCoding &&
-        activeAttempt &&
-        !routing.own.includes(activeAttempt)
-      ) {
-        abortCurrentAttempt?.(new SwitchToOwnModelError());
-      }
+    onCodingWork: () => {
+      abortCurrentAttempt?.(new SwitchToCodingModelError());
     },
     thread,
-    usesOwnModels: routing.own.length > 0,
   });
   const activeTurn: ActiveTurn = {
     controller,
@@ -666,7 +676,6 @@ async function executeTurn(
   const sandboxContext: SandboxContext = {
     session: sandboxSession,
     sessionWorkDir: sandboxSession.workDir,
-    suspendSlack: proxies.suspendSlack,
   };
   let closeTools: (() => Promise<void>) | undefined;
   let activeAttempt: ModelAttempt | undefined;
@@ -1224,7 +1233,7 @@ async function executeTurn(
     pendingTools.catch(() => undefined);
     closeTools = async () => (await pendingTools).close();
     // Two Jev calls at once, started BEFORE the prompt: is this coding work
-    // (then the prompt steers it to the coding agent), and which deferred tools will it
+    // (then the turn starts on a model that may code), and which deferred tools will it
     // need (lib/ai/tool-preload). They judge the thread as of kyto's last answer
     // plus the new message, so they cost no wait behind the Slack read. What
     // they can miss is a coding ask that only shows in messages posted since
@@ -1306,9 +1315,10 @@ async function executeTurn(
         jevContexts.delete(idlest);
       }
     }
-    const isCodingWork = await codingVerdict;
-    if (isCodingWork) {
-      messageText = `${messageText}\n\n<coding_work>${DELEGATE_NOTE}</coding_work>`;
+    // A flagged turn starts on a model that may code (the router reads
+    // `codingWork`); only when none is left does the prompt say so.
+    if ((await codingVerdict) && !(await canCode())) {
+      messageText = `${messageText}\n\n<coding_work>${CODING_UNAVAILABLE_NOTE}</coding_work>`;
     }
     // Seed attached files into the sandbox up front (materializes it only when
     // the message actually carries files — chat-only turns stay sandbox-free).
@@ -1491,14 +1501,16 @@ async function executeTurn(
     const lead = stickyUpgrade ?? chosenAttempt;
     const router = createAttemptRouter({
       cached,
+      codingWork: () => codingMonitor.codingWork,
       fallback: LEADERBOARD_FALLBACK,
+      gateway: gatewayAttempt,
       hackclubProvider: HACKCLUB_PROVIDER,
       ownFallback: catalogAttempt(GLM_FLASH_MODEL),
-      ownModelsOnly: () => codingMonitor.ownModelsOnly,
       primary: PRIMARY_ATTEMPT,
       lead: lead === PRIMARY_ATTEMPT ? undefined : lead,
       routing,
     });
+    attemptRouter = router;
     let attempt = router.next();
     // The cache must never be what leaves a turn with nothing to try: if every
     // rung is remembered dead, forget it all and walk from the top as before.
@@ -1526,13 +1538,13 @@ async function executeTurn(
       afterCompaction = false,
       isFallback,
       model,
-      ownKey,
+      mayCode,
     }: {
       /** Without what a compaction's summary covers (see compactedTail). */
       afterCompaction?: boolean;
       isFallback: boolean;
       model: string;
-      ownKey: boolean;
+      mayCode: boolean;
     }): string => {
       // Asked "what model are you?", kyto answered from its training instead.
       const blocks = [
@@ -1541,7 +1553,7 @@ async function executeTurn(
           ? `${compactedTail}${messageText.slice(tail.length)}`
           : messageText,
         `This reply is being written by the model \`${model}\`; asked which model you are, that's the answer.`,
-        codingLine({ ownKey }),
+        codingLine({ mayCode }),
       ];
       if (visionDescription) {
         blocks.push(
@@ -1680,14 +1692,10 @@ async function executeTurn(
       // A turn resumed from a checkpoint continues like a fallback does.
       const isFallback =
         attempts.length > 0 || Boolean(priorCheckpoint?.results.length);
-      // The coding agent only on kyto's shared key: hidden while the person's own key
-      // runs, back if the turn falls back to the shared chain (owner's call,
-      // 2026-10-14).
-      const onOwnKey = routing.own.includes(currentAttempt);
-      const attemptTools = () =>
-        onOwnKey
-          ? built.activeTools().filter((name) => name !== 'codingAgent')
-          : built.activeTools();
+      // Hack Club's terms forbid coding-agent work on its shared key; every
+      // other model codes directly (lib/anti-coding).
+      const mayCode = currentAttempt.provider !== HACKCLUB_PROVIDER;
+      const attemptTools = built.activeTools;
       // The card's model line; the catch adds why the attempt ended to it.
       let modelDetails = currentAttempt.model;
       // The model calls get a plain signal of their own, wired to the turn's and
@@ -1975,12 +1983,12 @@ async function executeTurn(
             afterCompaction: true,
             isFallback,
             model: currentAttempt.model,
-            ownKey: onOwnKey,
+            mayCode,
           }),
           prompt: attemptPrompt({
             isFallback,
             model: currentAttempt.model,
-            ownKey: onOwnKey,
+            mayCode,
           }),
           onSentContext: (context) => {
             lastSentContext = context;
@@ -2351,7 +2359,7 @@ async function executeTurn(
             signal: sdkAbort.signal,
             history,
             system: systemPrompt({ hints }),
-            task: `${messageText}\n\n${codingLine({ ownKey: onOwnKey })}`,
+            task: `${messageText}\n\n${codingLine({ mayCode })}`,
             toolOrder: built.toolOrder,
             tools: built.tools,
           });
@@ -2411,7 +2419,7 @@ async function executeTurn(
               streamedText,
               history,
               system: systemPrompt({ hints }),
-              task: `${messageText}\n\n${codingLine({ ownKey: onOwnKey })}`,
+              task: `${messageText}\n\n${codingLine({ mayCode })}`,
               toolOrder: built.toolOrder,
               tools: built.tools,
             });
@@ -2807,8 +2815,8 @@ async function executeTurn(
           error instanceof StreamInterruptedError ||
           error instanceof DegenerateOutputError ||
           error instanceof AttemptTimeoutError ||
-          error instanceof SwitchToOwnModelError ||
-          attemptAbort.signal.reason instanceof SwitchToOwnModelError;
+          error instanceof SwitchToCodingModelError ||
+          attemptAbort.signal.reason instanceof SwitchToCodingModelError;
         if (controller.signal.aborted || (producedText && !canContinue)) {
           // A deploy cutting the turn: the next instance resumes it, and
           // without this it started from nothing — two minutes of builds and

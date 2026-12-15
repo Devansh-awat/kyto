@@ -45,14 +45,17 @@ export interface SpendGate {
   settle: () => void;
 }
 
-let gateOpener: (() => SpendGate | undefined) | undefined;
+type GateOpener = (provider: string) => SpendGate | undefined;
 
-export function setSpendGate(next: () => SpendGate | undefined): void {
+let gateOpener: GateOpener | undefined;
+
+export function setSpendGate(next: GateOpener): void {
   gateOpener = next;
 }
 
-export function openSpendGate(): SpendGate | undefined {
-  return gateOpener?.();
+/** `provider`: whose key the call spends (each has its own global limits). */
+export function openSpendGate(provider: string): SpendGate | undefined {
+  return gateOpener?.(provider);
 }
 
 export function reportSpend({

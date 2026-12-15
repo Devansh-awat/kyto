@@ -114,31 +114,7 @@ export function registerProxyToken({
 export function revokeProxyToken(secret: string | undefined): void {
   if (secret) {
     tokens.delete(secret);
-    suspended.delete(secret);
   }
-}
-
-// Tokens switched off for a while (a coding-agent run).
-const suspended = new Map<string, ProxyToken>();
-
-/**
- * Switch a token off until the returned function is called. A token revoked in
- * the meantime (the turn ended) stays revoked.
- */
-export function suspendProxyToken(secret: string): () => void {
-  const token = tokens.get(secret);
-  if (token === undefined) {
-    return () => undefined;
-  }
-  tokens.delete(secret);
-  suspended.set(secret, token);
-  return () => {
-    const kept = suspended.get(secret);
-    if (kept !== undefined) {
-      suspended.delete(secret);
-      tokens.set(secret, kept);
-    }
-  };
 }
 
 function liveToken(secret: string | undefined): ProxyToken | undefined {

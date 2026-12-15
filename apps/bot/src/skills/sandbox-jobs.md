@@ -15,7 +15,7 @@ Don't block the whole turn on a slow command. A `bash` call holds up the turn un
 
 ## Out of memory
 
-The sandbox has 1 GB of RAM and 2 CPUs. Exit code 137 (or "Killed", or the coding agent "killed, most likely out of memory") means the kernel OOM-killed the process: retrying the same thing dies the same way. Free memory first: close the browser (`agent-browser close`) and stop dev servers or leftover background jobs before a build, a solver or a `codingAgent` run, and never run Chromium alongside one. Then retry lighter: one worker, smaller batches, no headless browser where a plain script can do it. If it still dies, add swap (`sudo fallocate -l 1G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile`). CPU-bound work (proof-of-work, hashing) gets slower, not faster, with more parallel tabs or workers than the 2 cores.
+The sandbox has 1 GB of RAM and 2 CPUs. Exit code 137 (or "Killed", or a build "Killed") means the kernel OOM-killed the process: retrying the same thing dies the same way. Free memory first: close the browser (`agent-browser close`) and stop dev servers or leftover background jobs before a build, or a solver, and never run Chromium alongside one. Then retry lighter: one worker, smaller batches, no headless browser where a plain script can do it. If it still dies, add swap (`sudo fallocate -l 1G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile`). CPU-bound work (proof-of-work, hashing) gets slower, not faster, with more parallel tabs or workers than the 2 cores.
 
 ## The `slack` command
 

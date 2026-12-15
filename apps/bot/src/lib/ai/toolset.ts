@@ -58,7 +58,6 @@ import {
 import { nowTool } from './tools/clock';
 import { codeChannelTools } from './tools/code-channel';
 import { codeModeTool } from './tools/code-mode';
-import { codingAgentTool } from './tools/coding-agent';
 import {
   deploySiteTool,
   listSitesTool,
@@ -191,7 +190,7 @@ export interface BuiltTools {
 // Every tool that can build, run or ship code — the ones the anti-coding check
 // judges before they run. Everything else (search, browse, email, Slack) is
 // general agent work and never waits on it. `deploySite` is not: hosting runs
-// no model on the shared key, and a steer to the coding agent (which cannot deploy)
+// no model on the shared key, and a steer to code work (which cannot deploy)
 // would only block it. The five shells are all here:
 // `slackScript` is free-form bash despite its name. Scheduling is here because a
 // `bash`/`agent` reminder is code that runs on a timer.
@@ -708,10 +707,6 @@ export async function buildTools({
       getSandboxContext,
       github: { isOwner, threadId: thread.id, userId: authorUserId },
     }),
-    // Where code work goes instead of kyto's own shells. NOT in CODE_TOOLS: the
-    // anti-coding check watches kyto doing the coding, and this is exactly the
-    // alternative to that (see tools/coding-agent.ts).
-    codingAgent: codingAgentTool({ extendAttemptDeadline, getSandboxContext }),
     readFile: readFileTool({ getSandboxContext, reads: fileReads }),
     writeFile: writeFileTool({ getSandboxContext, reads: fileReads }),
     editFile: editFileTool({ getSandboxContext, reads: fileReads }),

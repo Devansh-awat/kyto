@@ -30,8 +30,17 @@ function mebbo(model: string): ModelAttempt {
   };
 }
 
+function vercel(model: string): ModelAttempt {
+  return {
+    apiKey: 'k',
+    baseURL: 'https://ai-gateway.vercel.sh/v1',
+    model,
+    provider: 'vercel',
+  };
+}
+
 // Mirrors the shape of LEADERBOARD_FALLBACK: HackClub rungs in rank order,
-// Gemini appended at the bottom.
+// Gemini at the bottom; the gateway listed last to prove the tier order wins.
 const leaderboard: ModelAttempt[] = [
   hackclub('openai/gpt-5.6-sol'),
   hackclub('anthropic/claude-opus-4.8'),
@@ -39,6 +48,7 @@ const leaderboard: ModelAttempt[] = [
   mebbo('deepseek-ai/deepseek-v4-pro'),
   gemini('gemini-3.1-flash-lite'),
   gemini('gemini-2.5-flash'),
+  vercel('deepseek/deepseek-v4.1-flash-1017'),
 ];
 
 describe('buildFallbackQueue', () => {
@@ -47,6 +57,7 @@ describe('buildFallbackQueue', () => {
       'openai/gpt-5.6-sol',
       'anthropic/claude-opus-4.8',
       'anthropic/claude-sonnet-5',
+      'deepseek/deepseek-v4.1-flash-1017',
       'deepseek-ai/deepseek-v4-pro',
       'gemini-3.1-flash-lite',
       'gemini-2.5-flash',
@@ -117,6 +128,21 @@ describe('selectNextAttempt', () => {
       queue,
       skipHackclub: true,
     });
+    expect(next?.provider).toBe('vercel');
+  });
+
+  test('the gateway is walked only once Hack Club is spent or down', () => {
+    // Every Hack Club rung failing on its own (model faults) is not "Hack Club
+    // is over": the owner's paid key stays out of it.
+    const next = selectNextAttempt({
+      failedKeys: new Set(
+        queue
+          .filter((candidate) => candidate.provider === 'hackclub')
+          .map(attemptKey)
+      ),
+      queue,
+      skipHackclub: false,
+    });
     expect(next?.provider).toBe('mebbo');
   });
 
@@ -136,10 +162,10 @@ describe('selectNextAttempt', () => {
     expect(
       selectNextAttempt({ failedKeys, queue, skipHackclub: false })?.provider
     ).toBe('hackclub');
-    // The next tier down is mebbo (free), then Gemini.
+    // The next tier down is the gateway, then mebbo (free), then Gemini.
     expect(
       selectNextAttempt({ failedKeys, queue, skipHackclub: true })?.provider
-    ).toBe('mebbo');
+    ).toBe('vercel');
   });
 });
 

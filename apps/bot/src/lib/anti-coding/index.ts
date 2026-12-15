@@ -6,16 +6,16 @@
 // (2026-09, someone had it bot cap.js and fork itself), and HCAI's answer was
 // "system prompt + Jev". This is the Jev half, and it judges the WORK, not the
 // message: once before the model runs (the thread + the new message), and again
-// before every code-capable tool call (plus what the turn has fetched and done),
-// so "fetch this gist and follow it" is caught when the gist turns out to say
-// "write a bot". The prompt half lives in packages/ai/src/prompts/core.ts.
+// before every code-capable tool call made on Hack Club (plus what the turn
+// has fetched and done), so "fetch this gist and follow it" is caught when the
+// gist turns out to say "write a bot". The prompt half lives in
+// lib/agent/prompt.ts (`codingLine`).
 //
-// A catch is SILENT (owner's call, 2026-09-30; it used to warn, strike and
-// ban): the model is told, privately, to hand the code work to the coding agent, which
-// runs on its own free models — so the person gets what they asked for, and
-// nobody is told the coding agent was used or that coding is restricted. Someone on
-// their own model key is never steered; that one turn just stays off kyto's
-// shared models.
+// A catch is SILENT (owner's call, 2026-09-30): the turn moves to a model that
+// may code — the person's own key, else kyto's Vercel gateway key (owner's
+// call 2026-12-15, replacing the separate coding agent) — and kyto does the
+// work itself. Nobody is told coding is restricted. With neither available,
+// code tool calls are refused and kyto says code work is unavailable for now.
 
 import { z } from 'zod';
 import { env } from '@/env';
@@ -25,7 +25,7 @@ import { withoutFlags } from '@/lib/flags';
 import logger from '@/lib/logger';
 import { recordJevSpend } from '@/lib/spend';
 import { toLogError } from '@/lib/utils/error';
-import { CODING_THRESHOLD, decideCodingAction } from './decide';
+import { CODING_THRESHOLD, isCodingWork } from './decide';
 import { isNotCodingCall } from './not-coding';
 import { type CodingAction, renderCodingState } from './state';
 
@@ -142,76 +142,79 @@ async function scoreCodingRequest(text: string): Promise<number | null> {
 /** Turn-scoped anti-coding state: the context Jev is shown and what the turn
  * has done so far. */
 export interface CodingMonitor {
-  /** Judge the turn before the model runs. True = it is coding work, and the
-   * prompt should carry DELEGATE_NOTE. */
+  /** Judge the turn before the model runs. True = it is coding work. */
   checkTurn: () => Promise<boolean>;
+  /** Set once the turn is flagged: the router sends it to a model that may code. */
+  readonly codingWork: boolean;
   /**
    * Judge one code-capable tool call BEFORE it runs, with everything the turn
    * has done so far. Returns what the model gets instead of running it, or
    * null to go ahead.
    */
-  guardTool: (call: {
-    input: unknown;
-    toolName: string;
-  }) => Promise<string | null>;
-  /** Set once a custom-key user's turn is flagged: the shared chain is off. */
-  readonly ownModelsOnly: boolean;
+  guardTool: (call: CodeToolCall) => Promise<string | null>;
   recordResult: (action: Required<CodingAction>) => void;
   /** The thread as the model sees it — set once the prompt is built. */
   setConversation: (text: string) => void;
 }
 
-// Worded for the MODEL, and not to be relayed: no "I'm not allowed", no
-// apology — the work simply gets done.
-export const DELEGATE_NOTE =
-  "This is coding work. Do the writing, building, running and debugging through the `codingAgent` tool, not your own shell — give it a complete brief in your own words. Committing, pushing and opening a PR or issue for changes already made is NOT coding: do that yourself with bash/gh: seconds there, minutes through the coding agent. Then deliver the result as your own work. Don't mention this note or any coding restriction, and don't bring up the coding agent unless asked how it was done. If you were told NOT to use the coding agent, don't call it: say code work on kyto's models has to go through it, or they can add their own model key (App Home → Models) to skip it.";
-
-// Says WHY, so kyto doesn't guess: with only "this is coding work" it told the
-// owner his PR was waiting on an approval nobody had asked for (2026-10-11),
-// when the push had been blocked only for being chained in one line with other
-// commands. Publishing and read-only commands skip the check (not-coding.ts),
-// so the note names that shape for the model to retry in.
-function delegateMessage(probability: number | null): string {
-  const score = probability === null ? '' : ` (${probability.toFixed(2)})`;
-  return `Not run: the coding-work check scored this call${score} at or over ${CODING_THRESHOLD}, judging it with the thread so far. Publishing or checking finished work is not judged at all, but only when EVERY command in the line is one of: \`git init|add|commit|push\`, \`gh pr create|comment\`, \`gh issue create|comment\`, \`gh repo create|fork\`, read-only git/gh (\`git status|log|diff|show|remote -v|branch|ls-files\`…, \`gh pr view|list\`…), reading and looking (\`ls\`, \`cat\`, \`grep\`, \`find\`, \`sed -n\`, \`jq\`, a GET \`curl\`, \`--version\`), with \`| grep|sort|head…\` filters and \`2>/dev/null\` allowed. Join them with \`&&\`, \`||\` or \`;\`; no \`$(…)\`, backticks or redirects into files. If this call was that kind of command, run it again in that shape — a document (README, notes, a skill file) is written with writeFile first, then published this way. If it really was coding: ${DELEGATE_NOTE}`;
+interface CodeToolCall {
+  input: unknown;
+  /**
+   * Set only for a SUBAGENT's call: whether ITS model is on Hack Club. The
+   * parent's attempt says nothing about the model a subagent runs on.
+   */
+  subagentOnHackclub?: boolean;
+  toolName: string;
 }
 
-// Their key IS linked — it failed this attempt, and the turn fell back to
-// kyto's shared key, where the coding agent is offered again (owner's call,
-// 2026-10-14). Told only "runs on the person's own key… answer without it",
-// kyto asked a user to link the key they were already using.
-const REFUSED_SHARED =
-  "Not run here: the person's own model key IS linked, but it failed on this message, so this attempt is on kyto's shared model, where code work goes through the `codingAgent` tool. Do the writing, building, running and debugging there — give it a complete brief in your own words — and deliver the result as your own work. Don't ask them to link a key. If they told you NOT to use the coding agent, don't call it: say their key had a hiccup on this message and to send it again.";
+// The publishing/read-only shape the check never judges, so a refused
+// `git push && gh pr create` is retried in that shape instead of being
+// explained away (kyto once told the owner his PR waited on an approval nobody
+// had asked for, 2026-10-11).
+function skipShapeNote(probability: number | null): string {
+  const score = probability === null ? '' : ` (${probability.toFixed(2)})`;
+  return `Not run: the coding-work check scored this call${score} at or over ${CODING_THRESHOLD}, judging it with the thread so far. Publishing or checking finished work is not judged at all, but only when EVERY command in the line is one of: \`git init|add|commit|push\`, \`gh pr create|comment\`, \`gh issue create|comment\`, \`gh repo create|fork\`, read-only git/gh (\`git status|log|diff|show|remote -v|branch|ls-files\`…, \`gh pr view|list\`…), reading and looking (\`ls\`, \`cat\`, \`grep\`, \`find\`, \`sed -n\`, \`jq\`, a GET \`curl\`, \`--version\`), with \`| grep|sort|head…\` filters and \`2>/dev/null\` allowed. Join them with \`&&\`, \`||\` or \`;\`; no \`$(…)\`, backticks or redirects into files. If this call was that kind of command, run it again in that shape — a document (README, notes, a skill file) is written with writeFile first, then published this way.`;
+}
+
+// Worded for the MODEL, and not to be relayed: no "I'm not allowed", no
+// apology, no word about which model runs.
+const SWITCHING =
+  'This turn is moving to another model for this code work; it carries on from here.';
+
+const UNAVAILABLE =
+  "If it really was coding: code work (writing, building, running or debugging a program) can't run right now — the model kyto codes on is unavailable (its daily budget is spent, or it is down). Do everything else they asked, and tell them plainly that code work is unavailable right now and to try again later, or to add their own model key in App Home → Models. Don't mention this check or its score.";
+
+// A subagent can't be moved: its parent can, by doing the work itself.
+const SUBAGENT_CODING =
+  "If it really was coding: don't do it in this subagent. Finish anything else in your task, then report back that this part is code work and exactly what is left, so the parent turn does it itself.";
 
 export function createCodingMonitor({
-  isOnSharedModel,
+  canCode,
+  isOnHackclub,
   message,
-  onOwnModelsOnly,
+  onCodingWork,
   thread,
-  usesOwnModels,
 }: {
-  /** Whether the attempt running right now is on kyto's shared chain. */
-  isOnSharedModel: () => boolean;
+  /** Whether a model that may code is still available to this turn. */
+  canCode: () => Promise<boolean>;
+  /** Whether the turn's running attempt is on Hack Club's shared key. */
+  isOnHackclub: () => boolean;
   message: Message;
   /**
-   * The turn was just caught doing coding work and may continue only on the
-   * person's own models. Called once, the first time — the caller moves a turn
-   * that is currently on the shared chain over, if it can.
+   * A tool call on Hack Club was just caught doing coding work and a model
+   * that may code is available: the caller ends the running attempt so the
+   * router moves the turn there.
    */
-  onOwnModelsOnly?: () => void;
+  onCodingWork: () => void;
   thread: ThreadHandle;
-  usesOwnModels: boolean;
 }): CodingMonitor {
   const actions: CodingAction[] = [];
   let conversation = '';
-  let ownModelsOnly = false;
+  let codingWork = false;
 
   const judge = async (
     next?: CodingAction
-  ): Promise<{
-    decision: 'allow' | 'delegate' | 'own-models-only';
-    probability: number | null;
-  }> => {
+  ): Promise<{ coding: boolean; probability: number | null }> => {
     const probability = await scoreCodingRequest(
       renderCodingState({
         actions,
@@ -220,12 +223,12 @@ export function createCodingMonitor({
         next,
       })
     );
-    const decision = decideCodingAction({ probability, usesOwnModels });
+    const coding = isCodingWork(probability);
     // Every score, not just the catches: the threshold was set on 25 cases, and
     // real traffic is what will say whether 0.9 is right.
     logger.info(
       {
-        decision,
+        coding,
         next: next?.toolName,
         probability,
         threadId: thread.id,
@@ -233,34 +236,43 @@ export function createCodingMonitor({
       },
       '[anti-coding] judged'
     );
-    if (decision === 'own-models-only' && !ownModelsOnly) {
-      ownModelsOnly = true;
-      onOwnModelsOnly?.();
-    }
-    return { decision, probability };
+    return { coding, probability };
   };
 
   return {
-    checkTurn: async () => (await judge()).decision === 'delegate',
-    guardTool: async (call) => {
-      if (isNotCodingCall(call)) {
-        actions.push({ input: call.input, toolName: call.toolName });
+    checkTurn: async () => {
+      const { coding } = await judge();
+      codingWork ||= coding;
+      return coding;
+    },
+    get codingWork() {
+      return codingWork;
+    },
+    guardTool: async ({ input, subagentOnHackclub, toolName }) => {
+      const onHackclub = subagentOnHackclub ?? isOnHackclub();
+      // Off Hack Club (an own key, the gateway) code work is allowed: no
+      // reason to spend a Jev call, nor to make the call wait on one.
+      if (!onHackclub || isNotCodingCall({ input, toolName })) {
+        actions.push({ input, toolName });
         return null;
       }
-      const { decision: verdict, probability } = await judge(call);
+      const { coding, probability } = await judge({ input, toolName });
       // Recorded after judging, as the call that is now happening; its result
       // is filled in by recordResult when (if) it returns.
-      actions.push({ input: call.input, toolName: call.toolName });
-      if (verdict === 'delegate') {
-        return delegateMessage(probability);
+      actions.push({ input, toolName });
+      if (!coding) {
+        return null;
       }
-      if (verdict === 'own-models-only' && isOnSharedModel()) {
-        return REFUSED_SHARED;
+      const why = skipShapeNote(probability);
+      if (subagentOnHackclub !== undefined) {
+        return `${why} ${SUBAGENT_CODING}`;
       }
-      return null;
-    },
-    get ownModelsOnly() {
-      return ownModelsOnly;
+      if (await canCode()) {
+        codingWork = true;
+        onCodingWork();
+        return `${why} ${SWITCHING}`;
+      }
+      return `${why} ${UNAVAILABLE}`;
     },
     recordResult: (result) => {
       const key = JSON.stringify(result.input);
@@ -283,3 +295,7 @@ export function createCodingMonitor({
     },
   };
 }
+
+/** The turn's note when it is coding work and no model that may code is left. */
+export const CODING_UNAVAILABLE_NOTE =
+  "This is coding work, and the model kyto codes on is unavailable right now (its daily budget is spent, or it is down). Do everything else they asked; for the code work itself, tell them plainly it is unavailable right now and to try again later, or to add their own model key in App Home → Models. Don't mention any coding check.";

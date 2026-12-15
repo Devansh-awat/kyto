@@ -4,7 +4,6 @@ import { parseArgs } from 'node:util';
 import { createLogger } from '@repo/logging';
 import dotenv from 'dotenv';
 import { defaultBuildLogger, Template } from 'e2b';
-import { CODING_AGENT_INSTALL_COMMAND } from '../coding-agent';
 import { sandboxConfig } from '../config';
 import { NOVNC_URL } from '../live-view';
 
@@ -132,11 +131,6 @@ async function main(): Promise<void> {
         // which failed the CA rebuild. 0.6.5 checks a license only for Pro.
         'npm install -g cloakbrowser@0.6.5',
         'bash -lc "HOME=/home/user cloakbrowser install"',
-        // pi, the coding agent kyto delegates to. Pre-installed so a fresh
-        // thread's first delegation isn't a download; the tool's setup
-        // (src/coding-agent.ts) still installs it into an older sandbox, and
-        // writes the Slack-free wrapper and config either way.
-        CODING_AGENT_INSTALL_COMMAND,
         // The live view's web client (src/live-view.ts fetches it too, for a
         // sandbox from an older template).
         `mkdir -p /opt/novnc && curl -sfL ${NOVNC_URL} | tar xz -C /opt/novnc --strip-components=1`,

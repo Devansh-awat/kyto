@@ -9,6 +9,7 @@ import {
   GEMINI_PROVIDER,
   HACKCLUB_PROVIDER,
   MEBBO_PROVIDER,
+  VERCEL_PROVIDER,
 } from '@repo/ai/providers/names';
 
 // The order kyto falls back in. Split out of the agent loop because this is
@@ -25,9 +26,11 @@ export function attemptKey(attempt: ModelAttempt): string {
  *
  *   1. the HackClub rungs, in list order (LEADERBOARD_FALLBACK — cheap K2-class
  *      models, deliberately no longer the arena's expensive top end);
- *   2. the free mebbo tier (a friend's self-hosted OpenWebUI) — costs nothing,
+ *   2. the owner's Vercel gateway key — ONLY once Hack Club is spent or down
+ *      (owner's call 2026-12-15: "if and only if hcai is over");
+ *   3. the free mebbo tier (a friend's self-hosted OpenWebUI) — costs nothing,
  *      so it is worth a try before spending quota, but it is a hobby box;
- *   3. the owner's Gemini key, the cheap last resort.
+ *   4. the owner's Gemini key, the cheap last resort.
  *
  * Within each tier, the list's own order decides.
  *
@@ -46,6 +49,7 @@ export function buildFallbackQueue(
     leaderboard.filter((candidate) => candidate.provider === provider);
   return [
     ...tier(HACKCLUB_PROVIDER),
+    ...tier(VERCEL_PROVIDER),
     ...tier(MEBBO_PROVIDER),
     ...tier(GEMINI_PROVIDER),
   ];
@@ -160,13 +164,17 @@ export function selectNextAttempt({
 }: {
   failedKeys: ReadonlySet<string>;
   queue: ModelAttempt[];
+  /** Hack Club is spent or down: skip its rungs, and open the gateway's. */
   skipHackclub: boolean;
 }): ModelAttempt | undefined {
   return queue.find(
     (candidate) =>
       !(
         failedKeys.has(attemptKey(candidate)) ||
-        (skipHackclub && candidate.provider === HACKCLUB_PROVIDER)
+        (skipHackclub && candidate.provider === HACKCLUB_PROVIDER) ||
+        // While Hack Club answers, a model fault on every one of its rungs
+        // still goes to the free floor, never the owner's paid key.
+        !(skipHackclub || candidate.provider !== VERCEL_PROVIDER)
       )
   );
 }

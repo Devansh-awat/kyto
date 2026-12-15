@@ -24,7 +24,7 @@ export const bannedUsers = pgTable('banned_users', {
 export type BannedUser = typeof bannedUsers.$inferSelect;
 
 // The anti-coding gate's warning ledger: when kyto last caught this person
-// doing coding-agent work on the shared models, and how many catches in a row.
+// doing code work on the shared models, and how many catches in a row.
 // One row per person — a strike count, not a history.
 export const codingWarnings = pgTable('coding_warnings', {
   userId: text('user_id').primaryKey(),

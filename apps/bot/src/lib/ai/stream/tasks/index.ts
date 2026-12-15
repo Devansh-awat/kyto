@@ -14,7 +14,7 @@ import {
 import { defaultTool } from './default';
 import { generateImage } from './generate-image';
 import { getFile } from './get-file';
-import { errorOutput, resultErrorOutput, value } from './helpers';
+import { resultErrorOutput } from './helpers';
 import { leaveThread } from './leave-thread';
 import { mermaid } from './mermaid';
 import { command, file, search } from './pi';
@@ -41,21 +41,6 @@ const renderers: Record<string, TaskRendererEntry> = {
   listThreads,
   ls: { title: 'Listing files' },
   mermaid,
-  // Neutral: the plan shows that code work happened, not the coding agent's raw
-  // report (long, and it names itself).
-  // A failure says what failed (kyto's own error text, never the agent's
-  // raw output): "Something went wrong" told nobody anything.
-  codingAgent: {
-    error: ({ output }) => ({ output: errorOutput(output) }),
-    request: () => ({}),
-    response: ({ output }) => ({
-      output:
-        value(output, 'success') === false
-          ? `Didn't finish (exit ${String(value(output, 'exitCode') ?? '?')}).`
-          : 'Done.',
-    }),
-    title: 'Working on the code',
-  },
   postMessage: message,
   readConversationHistory: { ...fetchMessages, title: 'Reading history' },
   react: reaction,
