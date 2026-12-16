@@ -144,6 +144,11 @@ Alongside that, Kyto relies on:
 - **Consent**: the `OPT_IN_CHANNEL` gate. Nobody's messages reach Kyto until
   they have joined that channel and pressed "i accept", which is the "clear
   consent via a written, verifiable record" the policy asks for.
+  It gates who can *invoke* Kyto. Other people's messages Kyto reads while
+  working (a thread's history, an event reminder's trigger) are not gated:
+  the owner's reading (2026-12-16) is that storage capped at ~30 days is the
+  temporary storage Hack Club confirmed is fine, and the model providers
+  don't retain inputs.
 - **Not public**: nothing derived from messages is served on the open web. The
   dashboard is the only surface that displays memory bodies and it is behind
   `DASHBOARD_PASSWORD`.

@@ -16,7 +16,6 @@ import { tool } from 'ai';
 import { z } from 'zod';
 import { env } from '@/env';
 import type { Message } from '@/harness/types';
-import { isUserAllowed } from '@/lib/allowed-users';
 import { slack } from '@/lib/chat';
 import { reminderChannelRefusal } from '@/lib/reminders/channel';
 import {
@@ -201,7 +200,6 @@ Triggers (\`on\`):
 - 'slack_reaction': a reaction added in \`watchChannels\`, optionally only \`emoji\` (name, no colons), \`fromUser\`, on one message (\`messageTs\`) or in one thread (\`threadTs\`). With \`minReactions\` it fires ONCE per message, when that message's reactions reach the number (of \`emoji\` when set, else of every emoji) — "when a message gets 12 reactions".
 - 'slack_replies': fires ONCE per thread in \`watchChannels\` when its replies reach \`minReplies\`; \`threadTs\` watches just that one thread.
 - ONE reminder watches every channel listed: "tell me whenever X posts anywhere" is one reminder with all the channels, never one per channel. A channel kyto isn't in or the asker can't read is left out and named in the result.
-- A person's messages and reactions only ever fire a reminder once THEY have opted in to kyto; the result warns when \`fromUser\` hasn't, so tell the asker it won't fire until they do.
 - 'slack_message' also takes \`threadTs\` to watch only one thread (its root message counts).
 - 'webhook': you get back a secret URL; anything that POSTs to it fires the reminder. Give the URL ONLY to the person who asked, in this thread: anyone holding it can fire it.
 - 'github': you get back a URL and a secret for the repo's Settings → Webhooks (content type application/json); only GitHub-signed calls fire it. \`githubEvents\` narrows it ("push", "pull_request.opened", "issues", "release.published").
@@ -369,18 +367,9 @@ An 'agent' reminder receives the event (the message text, the reaction, the webh
           built.trigger.source === 'slack_replies' ||
           (built.trigger.source === 'slack_reaction' &&
             built.trigger.minReactions);
-        const notOptedIn =
-          'fromUser' in built.trigger &&
-          built.trigger.fromUser?.match(/^[UW]/) &&
-          !(await isUserAllowed(built.trigger.fromUser));
         const caveats = [
           ...(built.skipped?.length
             ? [`Not watched: ${built.skipped.join('; ')}.`]
-            : []),
-          ...(notOptedIn && 'fromUser' in built.trigger
-            ? [
-                `<@${built.trigger.fromUser}> hasn't opted in to kyto, so their messages are skipped and this will NOT fire until they do. Tell the asker.`,
-              ]
             : []),
         ].join(' ');
         const summary = `Set up a ${kind} reminder ${describeTrigger(built.trigger)}: each fire ${KIND_EFFECT[kind]}, ${describeTarget({ channelId: targetChannel, replyThreadTs })}. ${counted ? 'Fires once per message or thread.' : `Fires at most once every ${EVENT_COOLDOWN_SECONDS_BY_KIND[kind] / 60} min.`}${caveats ? ` ${caveats}` : ''}`;

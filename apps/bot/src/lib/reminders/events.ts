@@ -11,7 +11,6 @@ import {
 import { z } from 'zod';
 import { env } from '@/env';
 import type { KytoBot as Chat } from '@/harness/bot';
-import { isUserAllowed } from '@/lib/allowed-users';
 import { slack } from '@/lib/chat';
 import logger from '@/lib/logger';
 import { fireReminder } from '@/lib/reminders/scheduler';
@@ -249,11 +248,6 @@ export async function onSlackMessage(rawEvent: unknown): Promise<void> {
   if (matching.length === 0) {
     return;
   }
-  // A person's words go into a model run only with their consent (the opt-in);
-  // a bot's post is fair game.
-  if (user && !botId && !(await isUserAllowed(user))) {
-    return;
-  }
   const link = await permalink(channel, ts);
   for (const reminder of matching) {
     if (!(await creatorMayWatch({ channel, reminder }))) {
@@ -267,21 +261,10 @@ export async function onSlackMessage(rawEvent: unknown): Promise<void> {
   }
 }
 
-/**
- * A message's text for a fire's payload: a person's words go into a model run
- * only with their consent (the opt-in), a bot's post is fair game, and a
- * `##` message is invisible to kyto.
- */
-async function consentedText(message: {
-  bot_id?: string;
-  text?: string;
-  user?: string;
-}): Promise<string | undefined> {
+/** A message's text for a fire's payload; a `##` message is invisible to kyto. */
+function visibleText(message: { text?: string }): string | undefined {
   const text = message.text ?? '';
   if (!text || isIgnoredText(text)) {
-    return;
-  }
-  if (message.user && !message.bot_id && !(await isUserAllowed(message.user))) {
     return;
   }
   return text;
@@ -338,7 +321,7 @@ async function onThreadReply({
     return;
   }
   const link = await permalink(channel, threadTs);
-  const text = await consentedText(root);
+  const text = visibleText(root);
   for (const reminder of reached) {
     if (!(await creatorMayWatch({ channel, reminder }))) {
       continue;
@@ -477,7 +460,7 @@ export async function onSlackReaction(rawEvent: unknown): Promise<void> {
       continue;
     }
     const what = trigger.emoji ? `:${trigger.emoji}: reactions` : 'reactions';
-    const text = message ? await consentedText(message) : undefined;
+    const text = message ? visibleText(message) : undefined;
     await fire({
       onceKey: ts,
       payload: `${link} in <#${channel}> reached ${count} ${what} (latest :${reaction}: from <@${user}>)${text ? `; the message:\n${text}` : ''}`,
