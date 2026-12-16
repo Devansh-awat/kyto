@@ -48,6 +48,11 @@ export type ReminderTrigger =
       /** Case-insensitive substring, or a regex when `regex` is set. */
       pattern?: string;
       regex?: boolean;
+      /**
+       * Post each fire as a reply in the thread of what fired it (the message,
+       * the reacted message, the thread), not in `channelId`.
+       */
+      replyToEvent?: boolean;
       /** Only messages in this one thread (its root ts; the root counts). */
       threadTs?: string;
     }
@@ -66,6 +71,11 @@ export type ReminderTrigger =
        * when set, else of every emoji), instead of on each reaction.
        */
       minReactions?: number;
+      /**
+       * Post each fire as a reply in the thread of what fired it (the message,
+       * the reacted message, the thread), not in `channelId`.
+       */
+      replyToEvent?: boolean;
       /** Only reactions on messages in this one thread. */
       threadTs?: string;
     }
@@ -76,6 +86,11 @@ export type ReminderTrigger =
       /** More channels the same reminder watches (#268); `channel` is the first. */
       channels?: string[];
       minReplies: number;
+      /**
+       * Post each fire as a reply in the thread of what fired it (the message,
+       * the reacted message, the thread), not in `channelId`.
+       */
+      replyToEvent?: boolean;
       /** Only this one thread. */
       threadTs?: string;
     }

@@ -144,10 +144,15 @@ const KIND_EFFECT: Record<Reminder['kind'], string> = {
 function describeTarget({
   channelId,
   replyThreadTs,
+  trigger,
 }: {
   channelId: string | null;
   replyThreadTs: string | null;
+  trigger?: Reminder['trigger'];
 }): string {
+  if (trigger && 'replyToEvent' in trigger && trigger.replyToEvent) {
+    return 'as a reply in the thread of whatever fired it (no @mention)';
+  }
   if (!channelId) {
     return 'in a DM to the person who asked';
   }
@@ -240,6 +245,12 @@ An 'agent' reminder receives the event (the message text, the reaction, the webh
           'Post into this channel (id or #name) instead of DMing. Only a channel the asker and kyto are both in, where ordinary members may post.'
         ),
       replyInThread: replyInThreadSchema,
+      replyToEvent: z
+        .boolean()
+        .optional()
+        .describe(
+          "Slack triggers: post each fire as a REPLY in the thread of what fired it (the message, the reacted message, the thread), with no @mention of the creator. Use it for 'reply to every message with X' / 'answer each one'. With kind 'message' every message gets its own reply (no cooldown). Replaces channelId/replyInThread; not for kind 'agent'."
+        ),
       editors: editorsSchema,
       maxRuns: z
         .number()
@@ -319,9 +330,49 @@ An 'agent' reminder receives the event (the message text, the reaction, the webh
       if (!parsedEditors.ok) {
         return { error: parsedEditors.error, success: false };
       }
+      if (input.replyToEvent) {
+        if (input.on === 'webhook' || input.on === 'github') {
+          return {
+            error:
+              'replyToEvent needs a Slack trigger: there is no thread to reply in.',
+            success: false,
+          };
+        }
+        if (input.replyInThread || input.channelId) {
+          return {
+            error:
+              'replyToEvent already decides where each fire goes; drop channelId and replyInThread.',
+            success: false,
+          };
+        }
+        // An agent job places its own report (lib/reminders/agent.ts), and a
+        // run per watched message would be a model call per message.
+        if (kind === 'agent') {
+          return {
+            error:
+              "replyToEvent isn't available for kind 'agent'. Use kind 'message' for a fixed reply.",
+            success: false,
+          };
+        }
+      }
       const built = await buildTrigger({ input, message });
       if ('error' in built) {
         return { error: built.error, success: false };
+      }
+      // Each watched channel is where a reply may land, so each must pass the
+      // same rule as a channel target, checked against the creator.
+      const watched =
+        input.replyToEvent && 'channel' in built.trigger
+          ? [built.trigger.channel, ...(built.trigger.channels ?? [])]
+          : [];
+      for (const channel of watched) {
+        const refusal = await reminderChannelRefusal({
+          channelId: channel,
+          userId: message.author.userId,
+        });
+        if (refusal) {
+          return { error: `<#${channel}>: ${refusal}`, success: false };
+        }
       }
       const named = input.channelId
         ? toRawSlackChannelId(input.channelId)
@@ -332,7 +383,7 @@ An 'agent' reminder receives the event (the message text, the reaction, the webh
       if (thread && 'error' in thread) {
         return { error: thread.error, success: false };
       }
-      const targetChannel = thread?.channelId ?? named;
+      const targetChannel = thread?.channelId ?? named ?? watched[0] ?? null;
       const replyThreadTs = thread?.replyThreadTs ?? null;
       const channelRefusal =
         targetChannel &&
@@ -372,7 +423,7 @@ An 'agent' reminder receives the event (the message text, the reaction, the webh
             ? [`Not watched: ${built.skipped.join('; ')}.`]
             : []),
         ].join(' ');
-        const summary = `Set up a ${kind} reminder ${describeTrigger(built.trigger)}: each fire ${KIND_EFFECT[kind]}, ${describeTarget({ channelId: targetChannel, replyThreadTs })}. ${counted ? 'Fires once per message or thread.' : `Fires at most once every ${EVENT_COOLDOWN_SECONDS_BY_KIND[kind] / 60} min.`}${caveats ? ` ${caveats}` : ''}`;
+        const summary = `Set up a ${kind} reminder ${describeTrigger(built.trigger)}: each fire ${KIND_EFFECT[kind]}, ${input.replyToEvent ? 'as a reply in the thread of whatever fired it (no @mention)' : describeTarget({ channelId: targetChannel, replyThreadTs })}. ${counted || (input.replyToEvent && kind === 'message') ? 'Fires once per message or thread.' : `Fires at most once every ${EVENT_COOLDOWN_SECONDS_BY_KIND[kind] / 60} min.`}${caveats ? ` ${caveats}` : ''}`;
         if (!needsSecret) {
           return { id: reminder.id, success: true, summary };
         }
@@ -423,6 +474,7 @@ async function buildTrigger({
     on: ReminderTrigger['source'];
     pattern?: string;
     regex?: boolean;
+    replyToEvent?: boolean;
     threadTs?: string;
     watchChannels?: string[];
   };
@@ -489,7 +541,10 @@ async function buildTrigger({
       error: `None of those channels can be watched. ${skipped.join('; ')}.`,
     };
   }
-  const channels = rest.length > 0 ? { channels: rest } : {};
+  const channels = {
+    ...(rest.length > 0 ? { channels: rest } : {}),
+    ...(input.replyToEvent ? { replyToEvent: true } : {}),
+  };
   if (input.on === 'slack_message') {
     if (input.regex && input.pattern) {
       try {

@@ -89,6 +89,11 @@ export interface ReminderEvent {
   /** Untrusted: the message, reaction or webhook body, already clamped. */
   payload: string;
   /**
+   * The thread of what fired it, for a `replyToEvent` reminder: each fire
+   * answers there instead of posting top-level in the reminder's channel.
+   */
+  replyTo?: { channel: string; threadTs: string };
+  /**
    * One line: "triggered by a message from @x in #y". Given to an agent job,
    * and shown by the "Get info" shortcut on what the fire posted.
    */
@@ -123,9 +128,10 @@ async function runReminder({
 }): Promise<void> {
   // Re-checked on every run, before any work: the creator may have left the
   // channel since the reminder was set up.
-  if (stored.channelId) {
+  const postChannel = event?.replyTo?.channel ?? stored.channelId;
+  if (postChannel) {
     const refusal = await reminderChannelRefusal({
-      channelId: stored.channelId,
+      channelId: postChannel,
       userId: stored.userId,
     });
     if (refusal) {
@@ -186,8 +192,10 @@ async function runReminder({
   // job's post is its own report to the channel: pinging the creator on every
   // run (daily, in a shared thread) is noise, and a job that wants a ping can
   // write the mention itself.
+  // A reply to the message that fired it answers THAT message ("reply to
+  // every message with :x:"); pinging the creator on each one is spam.
   const mention =
-    reminder.channelId && reminder.kind !== 'agent'
+    reminder.channelId && reminder.kind !== 'agent' && !event?.replyTo
       ? `<@${reminder.userId}> `
       : '';
   const body = `${mention}${markdown}`;
@@ -200,15 +208,15 @@ async function runReminder({
       await Bun.sleep(delayMs);
     }
     try {
-      // A channel target posts into that channel (into its thread when the
-      // reminder was set up to reply there); otherwise DM the user.
-      const target = reminder.channelId
-        ? bot.thread(
-            slack.encodeThreadId({
-              channel: reminder.channelId,
-              threadTs: reminder.replyThreadTs ?? '',
-            })
-          )
+      // A reply to what fired it goes in that thread; a channel target posts
+      // into that channel (into its thread when the reminder was set up to
+      // reply there); otherwise DM the user.
+      const channelThread = event?.replyTo ?? {
+        channel: reminder.channelId ?? '',
+        threadTs: reminder.replyThreadTs ?? '',
+      };
+      const target = channelThread.channel
+        ? bot.thread(slack.encodeThreadId(channelThread))
         : await bot.openDM(reminder.userId);
       await target.post({
         iconEmoji: identity.iconEmoji,

@@ -98,6 +98,7 @@ async function fire({
   onceKey,
   reminder,
   payload,
+  replyTo,
   summary,
 }: {
   /**
@@ -107,6 +108,8 @@ async function fire({
   onceKey?: string;
   payload: string;
   reminder: Reminder;
+  /** Where a `replyToEvent` reminder answers: the thread of what fired it. */
+  replyTo?: { channel: string; threadTs: string };
   summary: string;
 }): Promise<void> {
   if (!bot) {
@@ -137,7 +140,11 @@ async function fire({
   refreshEventReminders();
   await fireReminder({
     bot,
-    event: { payload: clip(payload, PAYLOAD_MAX_CHARS), summary },
+    event: {
+      payload: clip(payload, PAYLOAD_MAX_CHARS),
+      summary,
+      ...(replyTo ? { replyTo } : {}),
+    },
     reminder,
   }).catch((error: unknown) => {
     logger.error(
@@ -254,6 +261,17 @@ export async function onSlackMessage(rawEvent: unknown): Promise<void> {
       continue;
     }
     await fire({
+      ...(reminder.trigger?.source === 'slack_message' &&
+      reminder.trigger.replyToEvent
+        ? {
+            // "Reply to every message with X": each message gets its own
+            // reply, so a burst must not collapse into one fire. Only a
+            // plain message: a bash or agent run per message keeps its
+            // cooldown.
+            ...(reminder.kind === 'message' ? { onceKey: ts } : {}),
+            replyTo: { channel, threadTs: threadTs ?? ts },
+          }
+        : {}),
       payload: `message from <@${author}> in <#${channel}> (${link}):\n${text}`,
       reminder,
       summary: `triggered by a message from <@${author}> in <#${channel}>: ${link}`,
@@ -328,6 +346,10 @@ async function onThreadReply({
     }
     await fire({
       onceKey: threadTs,
+      ...(reminder.trigger?.source === 'slack_replies' &&
+      reminder.trigger.replyToEvent
+        ? { replyTo: { channel, threadTs } }
+        : {}),
       payload: `the thread ${link} in <#${channel}> reached ${replies} replies${text ? `; its first message:\n${text}` : ''}`,
       reminder,
       summary: `triggered by a thread reaching ${replies} replies: ${link}`,
@@ -417,7 +439,9 @@ export async function onSlackReaction(rawEvent: unknown): Promise<void> {
   const needsMessage = matching.some(
     (reminder) =>
       reminder.trigger?.source === 'slack_reaction' &&
-      (reminder.trigger.minReactions || reminder.trigger.threadTs)
+      (reminder.trigger.minReactions ||
+        reminder.trigger.threadTs ||
+        reminder.trigger.replyToEvent)
   );
   const fetched = needsMessage
     ? reactedMessageSchema.safeParse(
@@ -451,8 +475,12 @@ export async function onSlackReaction(rawEvent: unknown): Promise<void> {
     if (!(await creatorMayWatch({ channel, reminder }))) {
       continue;
     }
+    const replyTo = trigger.replyToEvent
+      ? { channel, threadTs: message?.thread_ts ?? ts }
+      : undefined;
     if (!trigger.minReactions) {
       await fire({
+        ...(replyTo ? { replyTo } : {}),
         payload: `<@${user}> reacted :${reaction}: to ${link} in <#${channel}>`,
         reminder,
         summary: `triggered by <@${user}> reacting :${reaction}: to ${link}`,
@@ -463,6 +491,7 @@ export async function onSlackReaction(rawEvent: unknown): Promise<void> {
     const text = message ? visibleText(message) : undefined;
     await fire({
       onceKey: ts,
+      ...(replyTo ? { replyTo } : {}),
       payload: `${link} in <#${channel}> reached ${count} ${what} (latest :${reaction}: from <@${user}>)${text ? `; the message:\n${text}` : ''}`,
       reminder,
       summary: `triggered by a message reaching ${count} ${what}: ${link}`,
