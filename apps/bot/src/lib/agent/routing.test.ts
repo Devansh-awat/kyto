@@ -48,7 +48,7 @@ const leaderboard: ModelAttempt[] = [
   mebbo('deepseek-ai/deepseek-v4-pro'),
   gemini('gemini-3.1-flash-lite'),
   gemini('gemini-2.5-flash'),
-  vercel('deepseek/deepseek-v4.1-flash-1017'),
+  vercel('deepseek/deepseek-v4.1-flash-1214'),
 ];
 
 describe('buildFallbackQueue', () => {
@@ -57,7 +57,7 @@ describe('buildFallbackQueue', () => {
       'openai/gpt-5.6-sol',
       'anthropic/claude-opus-4.8',
       'anthropic/claude-sonnet-5',
-      'deepseek/deepseek-v4.1-flash-1017',
+      'deepseek/deepseek-v4.1-flash-1214',
       'deepseek-ai/deepseek-v4-pro',
       'gemini-3.1-flash-lite',
       'gemini-2.5-flash',

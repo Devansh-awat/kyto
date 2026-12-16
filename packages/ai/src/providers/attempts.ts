@@ -55,7 +55,7 @@ export interface ModelAttempt {
  * fallback rung). No host pin, no discount: the usual quantization filter
  * applies (`tuneBody`).
  */
-export const PRIMARY_MODEL = 'deepseek/deepseek-v4.1-flash-1017';
+export const PRIMARY_MODEL = 'deepseek/deepseek-v4.1-flash-1214';
 
 /**
  * Inception's Mercury 3 (owner's call 2026-10-20), the third arm of the random
