@@ -2,6 +2,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import {
   claimEventFire,
   claimEventMark,
+  getMessageOrigin,
   getReminder,
   listActiveEventReminders,
   type Reminder,
@@ -191,6 +192,10 @@ async function permalink(channel: string, ts: string): Promise<string> {
 const messageEventSchema = z.looseObject({
   bot_id: z.string().optional(),
   channel: z.string(),
+  deleted_ts: z.string().optional(),
+  message: z
+    .looseObject({ subtype: z.string().optional(), ts: z.string().optional() })
+    .optional(),
   subtype: z.string().optional(),
   text: z.string().optional(),
   thread_ts: z.string().optional(),
@@ -228,6 +233,18 @@ export async function onSlackMessage(rawEvent: unknown): Promise<void> {
     ts,
     user,
   } = parsed.data;
+  // A deleted message: a lone one arrives as message_deleted, one with replies
+  // turns into a "This message was deleted" tombstone (message_changed).
+  const tombstone =
+    subtype === 'message_changed' &&
+    parsed.data.message?.subtype === 'tombstone';
+  const deletedTs = tombstone
+    ? parsed.data.message?.ts
+    : subtype === 'message_deleted' && parsed.data.deleted_ts;
+  if (deletedTs) {
+    await onEventDeleted({ channel, ts: deletedTs });
+    return;
+  }
   // kyto's own posts never trigger one, so two reminders can't feed each other.
   if (!MESSAGE_SUBTYPES.has(subtype) || isKyto(user, botId)) {
     return;
@@ -246,6 +263,8 @@ export async function onSlackMessage(rawEvent: unknown): Promise<void> {
       trigger?.source === 'slack_message' &&
       watchesChannel({ channel, trigger }) &&
       (!trigger.threadTs || trigger.threadTs === (threadTs ?? ts)) &&
+      // A reply inside a thread (a broadcast one too) is not a channel message.
+      !(trigger.topLevelOnly && threadTs && threadTs !== ts) &&
       (!trigger.fromUser ||
         trigger.fromUser === user ||
         trigger.fromUser === botId) &&
@@ -277,6 +296,83 @@ export async function onSlackMessage(rawEvent: unknown): Promise<void> {
       summary: `triggered by a message from <@${author}> in <#${channel}>: ${link}`,
     });
   }
+}
+
+const threadSchema = z.looseObject({
+  messages: z
+    .array(
+      z.looseObject({
+        bot_id: z.string().optional(),
+        ts: z.string(),
+        user: z.string().optional(),
+      })
+    )
+    .optional(),
+});
+
+/**
+ * The message a `deleteWithEvent` reminder replied to was deleted: if the only
+ * replies left under it are that reminder's, delete them, so no orphaned
+ * ":threadparrot:" hangs under a "This message was deleted".
+ */
+async function onEventDeleted({
+  channel,
+  ts,
+}: {
+  channel: string;
+  ts: string;
+}): Promise<void> {
+  const ids = new Set(
+    cache
+      .filter(
+        (reminder) =>
+          reminder.trigger?.source === 'slack_message' &&
+          reminder.trigger.deleteWithEvent &&
+          watchesChannel({ channel, trigger: reminder.trigger })
+      )
+      .map((reminder) => reminder.id)
+  );
+  if (ids.size === 0) {
+    return;
+  }
+  const parsed = threadSchema.safeParse(
+    await slack.webClient.conversations
+      .replies({ channel, limit: 50, ts })
+      .catch(() => undefined)
+  );
+  const replies = (parsed.success ? (parsed.data.messages ?? []) : []).filter(
+    (message) => message.ts !== ts
+  );
+  if (replies.length === 0) {
+    return;
+  }
+  // Anyone else's reply (a person, another bot, kyto answering someone) keeps
+  // the whole thread: deleting only ours would leave theirs talking to nothing.
+  for (const reply of replies) {
+    if (!(reply.bot_id === slack.botId || reply.user === slack.botUserId)) {
+      return;
+    }
+    const origin = await getMessageOrigin({ channel, ts: reply.ts }).catch(
+      () => undefined
+    );
+    if (!(origin?.reminderId && ids.has(origin.reminderId))) {
+      return;
+    }
+  }
+  for (const reply of replies) {
+    await slack.webClient.chat
+      .delete({ channel, ts: reply.ts })
+      .catch((error: unknown) => {
+        logger.warn(
+          { channel, err: errorMessage(error), ts: reply.ts },
+          '[reminders] could not delete an orphaned reply'
+        );
+      });
+  }
+  logger.info(
+    { channel, count: replies.length, ts },
+    '[reminders] deleted replies to a deleted message'
+  );
 }
 
 /** A message's text for a fire's payload; a `##` message is invisible to kyto. */

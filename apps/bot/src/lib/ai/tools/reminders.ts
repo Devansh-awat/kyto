@@ -94,7 +94,11 @@ function describeTrigger(trigger: ReminderTrigger | null): string {
       ? ` matching ${trigger.regex ? `/${trigger.pattern}/i` : `"${trigger.pattern}"`}`
       : '';
     const thread = trigger.threadTs ? ' in one thread' : '';
-    return `on each new message${from}${thread} in ${where}${matching}`;
+    const level = trigger.topLevelOnly ? ' top-level' : '';
+    const cleanup = trigger.deleteWithEvent
+      ? ' (its reply is deleted if that message is deleted)'
+      : '';
+    return `on each new${level} message${from}${thread} in ${where}${matching}${cleanup}`;
   }
   if (trigger.source === 'slack_reaction') {
     const emoji = trigger.emoji ? `:${trigger.emoji}:` : 'any reaction';
@@ -251,6 +255,18 @@ An 'agent' reminder receives the event (the message text, the reaction, the webh
         .describe(
           "Slack triggers: post each fire as a REPLY in the thread of what fired it (the message, the reacted message, the thread), with no @mention of the creator. Use it for 'reply to every message with X' / 'answer each one'. With kind 'message' every message gets its own reply (no cooldown). Replaces channelId/replyInThread; not for kind 'agent'."
         ),
+      topLevelOnly: z
+        .boolean()
+        .optional()
+        .describe(
+          "'slack_message': only top-level channel messages, never replies inside threads. Defaults to true with replyToEvent (\"reply to every message\" means the channel's messages, not each reply under them), false otherwise."
+        ),
+      deleteWithEvent: z
+        .boolean()
+        .optional()
+        .describe(
+          "'slack_message' with replyToEvent: when the message that fired it is deleted and the only replies left in its thread are this reminder's, delete those replies too (no orphaned reply under a deleted post)."
+        ),
       editors: editorsSchema,
       maxRuns: z
         .number()
@@ -329,6 +345,22 @@ An 'agent' reminder receives the event (the message text, the reaction, the webh
       const parsedEditors = parseEditors(input.editors);
       if (!parsedEditors.ok) {
         return { error: parsedEditors.error, success: false };
+      }
+      if (input.deleteWithEvent && !input.replyToEvent) {
+        return {
+          error:
+            'deleteWithEvent removes the replies replyToEvent posts; set replyToEvent too.',
+          success: false,
+        };
+      }
+      if (
+        (input.deleteWithEvent || input.topLevelOnly) &&
+        input.on !== 'slack_message'
+      ) {
+        return {
+          error: "topLevelOnly and deleteWithEvent are for 'slack_message'.",
+          success: false,
+        };
       }
       if (input.replyToEvent) {
         if (input.on === 'webhook' || input.on === 'github') {
@@ -474,8 +506,10 @@ async function buildTrigger({
     on: ReminderTrigger['source'];
     pattern?: string;
     regex?: boolean;
+    deleteWithEvent?: boolean;
     replyToEvent?: boolean;
     threadTs?: string;
+    topLevelOnly?: boolean;
     watchChannels?: string[];
   };
   message: Message;
@@ -565,6 +599,10 @@ async function buildTrigger({
         ...(input.pattern ? { pattern: input.pattern } : {}),
         ...(input.regex ? { regex: true } : {}),
         ...(input.threadTs ? { threadTs: input.threadTs } : {}),
+        ...((input.topLevelOnly ?? input.replyToEvent)
+          ? { topLevelOnly: true }
+          : {}),
+        ...(input.deleteWithEvent ? { deleteWithEvent: true } : {}),
       },
     };
   }

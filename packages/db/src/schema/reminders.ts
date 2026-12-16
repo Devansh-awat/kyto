@@ -53,8 +53,15 @@ export type ReminderTrigger =
        * the reacted message, the thread), not in `channelId`.
        */
       replyToEvent?: boolean;
+      /**
+       * With `replyToEvent`: when the message that fired it is deleted and the
+       * only replies in its thread are this reminder's, delete them too.
+       */
+      deleteWithEvent?: boolean;
       /** Only messages in this one thread (its root ts; the root counts). */
       threadTs?: string;
+      /** Only top-level channel messages, never replies inside threads. */
+      topLevelOnly?: boolean;
     }
   | {
       source: 'slack_reaction';
