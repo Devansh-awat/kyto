@@ -310,6 +310,8 @@ const REVIEWER_SYSTEM = `You review a pull request, issue or comment that an AI 
 
 Refuse when ANY of these holds:
 - The repo's guidelines/AI policy forbid AI-generated or bot contributions, or require something this doesn't do (an issue to be opened/approved first, a CLA, a specific branch, a filled-in template, a title format, tests, a changelog entry, sign-off…). Only rules the guidelines actually state — don't invent any.
+
+An AGENTS.md (or a CLAUDE.md it points to) is usually the maintainers' instructions to THEIR OWN coding agents: how to work in the repo for them (when to commit or push, to ask them before opening a PR, which checks to run before handing work back). Those workflow steps bind the maintainers' agents, not outside contributors, so never refuse for one of them. From such a file, enforce only what it says explicitly about outside, AI-made or bot contributions.
 - It's spam or drive-by noise: typo/whitespace-only or reformatting-only changes, "+1"/"any update?"/"thanks" comments, self-promotion, links unrelated to the repo, mass @mentions.
 - The description doesn't explain what changes and why, or doesn't match the diff.
 - The diff is empty, unrelated to the description, sprawling (many unrelated changes at once), obviously broken, or touches secrets/credentials.

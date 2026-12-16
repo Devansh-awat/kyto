@@ -17,6 +17,7 @@ import { startKevinton } from '@/lib/kevinton';
 import logger from '@/lib/logger';
 import { startMemoryCuration } from '@/lib/memory-curation';
 import { startMemoryLog } from '@/lib/memory-log';
+import { startMessageOrigins } from '@/lib/message-origins';
 import { startRevisionReaper } from '@/lib/message-revisions';
 import { redactSecrets, setRedactionAlert } from '@/lib/redact';
 import { startEventReminders } from '@/lib/reminders/events';
@@ -70,6 +71,8 @@ async function shutdown(signal: string): Promise<void> {
 // Every text kyto sends to Slack passes the secret-value scrub, and a catch is
 // reported to the owner by NAME only (lib/redact).
 setOutboundFilter((text) => redactSecrets(text, 'a Slack post'));
+// Before anything posts: every kyto message records why it was sent.
+startMessageOrigins();
 setRedactionAlert(({ context, fresh, labels }) => {
   logger.warn({ context, labels }, '[redact] a secret value was stripped');
   if (!env.OWNER_USER_ID || fresh.length === 0) {

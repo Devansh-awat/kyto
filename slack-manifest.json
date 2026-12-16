@@ -30,6 +30,12 @@
     "unfurl_domains": ["kyto.devanshx.com", "kyto.dino.icu"],
     "shortcuts": [
       {
+        "name": "Get info",
+        "type": "message",
+        "callback_id": "kyto_message_info",
+        "description": "Why kyto posted this message, and report it"
+      },
+      {
         "name": "Delete kyto's replies",
         "type": "message",
         "callback_id": "delete_kyto_replies",

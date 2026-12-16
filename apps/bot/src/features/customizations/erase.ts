@@ -439,6 +439,9 @@ export function summarize(result: EraseResult): string {
   lines.push(
     "• kyto's reasoning and compacted history in SHARED channels are keyed by thread, not by person, and derived from everyone who was in it — they aren't deleted here, and age out on their own within about 30 days. kyto's notebooks for shared channels and its workspace-wide one are likewise written from everyone there and aren't deleted here"
   );
+  lines.push(
+    "• the record of which kyto messages you asked for (who asked, never what was said) isn't deleted: it is what lets anyone see why kyto posted something and report it, and it ages out after a year"
+  );
   if (result.promotedMemories.length > 0) {
     lines.push(
       `• ${result.promotedMemories.length} of your memories were promoted — to the whole workspace, or into a channel or channel group — and now belong to the bot owner, so only they can remove them: ${result.promotedMemories.map((title) => `\`${title}\``).join(', ')}`

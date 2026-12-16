@@ -45,6 +45,53 @@ const FAILED_USER_RETRY_MS = 60 * 1000;
 // still waiting after this is hung, and the client's retries take over.
 const SLACK_CALL_TIMEOUT_MS = 30_000;
 
+/** A message one of kyto's identities just posted. */
+export interface PostedMessage {
+  channel: string;
+  identity: 'account' | 'app';
+  ts: string;
+}
+
+// Called for every message kyto posts, whichever of the ~25 call sites posted
+// it: the app installs it at boot (lib/message-origins) to record why each
+// message exists, for the "Get info" shortcut. The harness must not import app
+// code, so it is handed a function.
+let postObserver: ((post: PostedMessage) => void) | undefined;
+
+export function setPostObserver(next: (post: PostedMessage) => void): void {
+  postObserver = next;
+}
+
+const postedSchema = z.object({ channel: z.string(), ts: z.string() });
+
+// The methods that create a visible message and answer with its ts.
+const POSTING_METHODS = new Set(['chat.postMessage', 'chat.startStream']);
+
+/** Reports each message `client` posts to the post observer. */
+function observePosts({
+  client,
+  identity,
+}: {
+  client: WebClient;
+  identity: 'account' | 'app';
+}): void {
+  const call = client.apiCall.bind(client);
+  client.apiCall = async (method, options) => {
+    const result = await call(method, options);
+    if (POSTING_METHODS.has(method) && postObserver) {
+      // The answer has the channel; fall back to the request's.
+      const posted = postedSchema.safeParse({
+        channel: options?.channel,
+        ...result,
+      });
+      if (posted.success) {
+        postObserver({ ...posted.data, identity });
+      }
+    }
+    return result;
+  };
+}
+
 // Slack's own ceiling on `limit` for the conversations.* read methods. Asking
 // for more is not an error, it just silently returns fewer — so paging a long
 // thread with a bigger number costs the same calls and looks like it worked.
@@ -386,6 +433,10 @@ export class SlackHarness {
           timeout: SLACK_CALL_TIMEOUT_MS,
         })
       : undefined;
+    observePosts({ client: this.webClient, identity: 'app' });
+    if (this.userAccountClient) {
+      observePosts({ client: this.userAccountClient, identity: 'account' });
+    }
     this.userAccountGateway = userAccount
       ? new UserAccountGateway({ cookie, logger, token: userAccount.token })
       : undefined;

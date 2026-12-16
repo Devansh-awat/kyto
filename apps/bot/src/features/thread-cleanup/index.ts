@@ -34,7 +34,7 @@ const metadataSchema = z.object({
 /** Which of kyto's two identities posted it, if either. */
 type KytoIdentity = 'app' | 'account';
 
-function kytoIdentityOf({
+export function kytoIdentityOf({
   botId,
   userId,
 }: {

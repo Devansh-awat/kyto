@@ -8,6 +8,7 @@ import { fetchUrlText } from '@/lib/ai/tools/url';
 import { slack } from '@/lib/chat';
 import { type ResolvedIdentity, resolveIdentity } from '@/lib/identity';
 import logger from '@/lib/logger';
+import { reminderOrigin } from '@/lib/message-origins';
 import { runReminderAgent } from '@/lib/reminders/agent';
 import { runReminderBash } from '@/lib/reminders/bash';
 import { reminderChannelRefusal } from '@/lib/reminders/channel';
@@ -87,11 +88,31 @@ _what went wrong:_ ${errorMessage(error).slice(0, FAILURE_ERROR_CHARS)}`,
 export interface ReminderEvent {
   /** Untrusted: the message, reaction or webhook body, already clamped. */
   payload: string;
-  /** One line for people: "triggered by a message from @x in #y". */
+  /**
+   * One line: "triggered by a message from @x in #y". Given to an agent job,
+   * and shown by the "Get info" shortcut on what the fire posted.
+   */
   summary: string;
 }
 
-export async function fireReminder({
+export async function fireReminder(options: {
+  bot: Chat;
+  event?: ReminderEvent;
+  reminder: Reminder;
+}): Promise<void> {
+  // Everything this fire posts, its agent job's replies included, is recorded
+  // as this reminder's for the "Get info" shortcut.
+  await reminderOrigin.run(
+    {
+      creatorId: options.reminder.userId,
+      detail: options.event?.summary,
+      reminderId: options.reminder.id,
+    },
+    () => runReminder(options)
+  );
+}
+
+async function runReminder({
   bot,
   event,
   reminder: stored,
@@ -123,7 +144,8 @@ export async function fireReminder({
       return;
     }
   }
-  // An agent job reads the event; every other kind just says what set it off.
+  // An agent job reads the event. Other kinds don't mention it: what set one
+  // off is in the "Get info" shortcut (lib/message-origins).
   const reminder =
     event && stored.kind === 'agent'
       ? {
@@ -160,8 +182,6 @@ export async function fireReminder({
   const identity = await resolveIdentity('reminder').catch(
     (): ResolvedIdentity => ({})
   );
-  const trailer =
-    event && reminder.kind !== 'agent' ? `\n\n_${event.summary}_` : '';
   // A message/script/bash fire is FOR its creator, so it names them. An agent
   // job's post is its own report to the channel: pinging the creator on every
   // run (daily, in a shared thread) is noise, and a job that wants a ping can
@@ -170,7 +190,7 @@ export async function fireReminder({
     reminder.channelId && reminder.kind !== 'agent'
       ? `<@${reminder.userId}> `
       : '';
-  const body = `${mention}${markdown}${trailer}`;
+  const body = `${mention}${markdown}`;
   // The row was already advanced (claimed) before this fire, so a post that
   // fails here is never retried by the scheduler: a one-shot reminder would be
   // gone for good. Retry a transient Slack failure in place.
