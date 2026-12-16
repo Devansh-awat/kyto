@@ -7,7 +7,6 @@ import {
   recordMessageRevision,
 } from '@repo/db/queries';
 import { z } from 'zod';
-import { isUserAllowed } from '@/lib/allowed-users';
 import { slack } from '@/lib/chat';
 import logger from '@/lib/logger';
 import { redactSecrets } from '@/lib/redact';
@@ -168,14 +167,7 @@ export async function recordRevision(rawEvent: unknown): Promise<void> {
   setTimeout(() => recentlySeen.delete(seenKey), 10 * 60_000).unref();
   const rootTs = previous.thread_ts ?? previous.ts;
   try {
-    // Stored message text needs its author's consent (Hack Club's scraping
-    // policy; docs/reference/security.md): the opt-in is that consent.
-    if (
-      !(
-        (await isUserAllowed(previous.user)) &&
-        (await kytoIsIn({ channel, rootTs }))
-      )
-    ) {
+    if (!(await kytoIsIn({ channel, rootTs }))) {
       return;
     }
     await recordMessageRevision({
