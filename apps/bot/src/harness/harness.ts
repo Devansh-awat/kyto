@@ -75,19 +75,47 @@ function observePosts({
   client: WebClient;
   identity: 'account' | 'app';
 }): void {
+  const report = ({
+    method,
+    options,
+    result,
+  }: {
+    method: string;
+    options: unknown;
+    result: unknown;
+  }) => {
+    if (!(POSTING_METHODS.has(method) && postObserver)) {
+      return;
+    }
+    // The answer has the channel; fall back to the request's.
+    const request = z.looseObject({ channel: z.string() }).safeParse(options);
+    const posted = postedSchema.safeParse({
+      ...(request.success ? { channel: request.data.channel } : {}),
+      ...z.looseObject({}).parse(result),
+    });
+    if (posted.success) {
+      postObserver({ ...posted.data, identity });
+    }
+  };
   const call = client.apiCall.bind(client);
   client.apiCall = async (method, options) => {
     const result = await call(method, options);
-    if (POSTING_METHODS.has(method) && postObserver) {
-      // The answer has the channel; fall back to the request's.
-      const posted = postedSchema.safeParse({
-        channel: options?.channel,
-        ...result,
-      });
-      if (posted.success) {
-        postObserver({ ...posted.data, identity });
-      }
-    }
+    report({ method, options, result });
+    return result;
+  };
+  // The SDK binds `chat.postMessage` & co. to the ORIGINAL apiCall when the
+  // client is built, so the override above never sees them: wrap them too.
+  // Missing this recorded nothing at all for the "Get info" shortcut.
+  const postMessage = client.chat.postMessage;
+  client.chat.postMessage = async (options) => {
+    const result = await postMessage(options);
+    report({ method: 'chat.postMessage', options, result });
+    return result;
+  };
+  const startStream = client.chat.startStream;
+  client.chat.startStream = async (options) => {
+    const result = await startStream(options);
+    report({ method: 'chat.startStream', options, result });
     return result;
   };
 }
