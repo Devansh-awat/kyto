@@ -119,6 +119,7 @@ import {
   listRemindersTool,
   pauseReminderTool,
   resumeReminderTool,
+  revokeReminderPostPermissionTool,
   scheduleEventReminderTool,
   scheduleRecurringReminderTool,
 } from './tools/reminders';
@@ -375,6 +376,7 @@ const EFFECT_TOOLS = new Set([
   'removeSite',
   'replyEmail',
   'resumeReminder',
+  'revokeReminderPostPermission',
   'scheduleEventReminder',
   'scheduleRecurringReminder',
   'scheduleReminder',
@@ -937,6 +939,9 @@ export async function buildTools({
     cancelReminder: cancelReminderTool({ message }),
     pauseReminder: pauseReminderTool({ message }),
     resumeReminder: resumeReminderTool({ message }),
+    revokeReminderPostPermission: revokeReminderPostPermissionTool({
+      message,
+    }),
     generateImage: generateImageTool({
       getSandboxContext,
       upload: async ({ bytes, mediaType, index, total }) => {

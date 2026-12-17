@@ -159,6 +159,7 @@ const GROUPS = {
       'cancelReminder',
       'pauseReminder',
       'resumeReminder',
+      'revokeReminderPostPermission',
     ],
   },
   sites: {

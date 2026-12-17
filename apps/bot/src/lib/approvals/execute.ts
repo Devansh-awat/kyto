@@ -1,5 +1,9 @@
 import type { ApprovalRequest } from '@repo/db/queries';
-import { grantGithubTrust } from '@repo/db/queries';
+import {
+  getReminder,
+  grantGithubTrust,
+  grantReminderPost,
+} from '@repo/db/queries';
 import { executePostMessage } from '@/lib/ai/tools/post-message';
 import { bot } from '@/lib/chat';
 import logger from '@/lib/logger';
@@ -11,7 +15,7 @@ import type {
   PostApprovalPayload,
   SkillApprovalPayload,
 } from './types';
-import { isApprovalKind } from './types';
+import { isApprovalKind, reminderPostPayloadSchema } from './types';
 
 /**
  * Perform an approved action.
@@ -40,6 +44,9 @@ export async function executeApproval(
     }
     if (row.kind === 'skill') {
       return await executeSkillApproval(row);
+    }
+    if (row.kind === 'reminderPost') {
+      return await executeReminderPostApproval(row);
     }
     return await executeGithubApproval(row);
   } catch (error) {
@@ -112,4 +119,52 @@ async function executeSkillApproval(
     userId: row.decidedBy ?? 'approval',
   });
   return { detail: `Saved the ${parsed.skill.name} skill.`, ok: true };
+}
+
+/**
+ * Let a scheduled job post to one more place on every later run, and send the
+ * post that the asking run was stopped on. The held body was neutralized when
+ * it was stored (a cross-channel post never broadcasts), and it goes to the
+ * target the card named, never anywhere the click could choose.
+ */
+async function executeReminderPostApproval(
+  row: ApprovalRequest
+): Promise<{ ok: boolean; detail: string }> {
+  const parsed = reminderPostPayloadSchema.safeParse(row.payload);
+  if (!parsed.success) {
+    return { detail: 'That request is malformed.', ok: false };
+  }
+  const { held, reminderId, targetId, targetType } = parsed.data;
+  const reminder = await getReminder(reminderId);
+  if (!reminder) {
+    return {
+      detail: 'That scheduled job no longer exists, so nothing was granted.',
+      ok: false,
+    };
+  }
+  await grantReminderPost({
+    grantedBy: row.decidedBy ?? 'approval',
+    reminderId,
+    targetId,
+    targetType,
+  });
+  const where =
+    targetType === 'user' ? `DM <@${targetId}>` : `post in <#${targetId}>`;
+  if (!held) {
+    return {
+      detail: `the scheduled job can now ${where} on every run.`,
+      ok: true,
+    };
+  }
+  await executePostMessage(bot, {
+    allowBroadcast: false,
+    blocks: held.blocks,
+    body: held.body,
+    fromUserAccount: held.fromUserAccount === true,
+    target: { id: held.targetId, type: held.targetType },
+  });
+  return {
+    detail: `the scheduled job can now ${where} on every run, and i sent the message it was holding.`,
+    ok: true,
+  };
 }

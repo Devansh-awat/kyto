@@ -202,5 +202,32 @@ export const reminderEventMarks = pgTable(
   (table) => [primaryKey({ columns: [table.reminderId, table.key] })]
 );
 
+// Where an unattended `agent` job may post without a click: a DM to one
+// person, or one channel (its threads included). Each row is the OWNER's
+// Approve on a `reminderPost` approval card (lib/approvals); nothing else
+// writes one. Lives as long as the reminder, revocable by its creator or the
+// owner, so a job's reach never grows past what the owner clicked.
+export const reminderPostGrants = pgTable(
+  'reminder_post_grants',
+  {
+    reminderId: text('reminder_id')
+      .notNull()
+      .references(() => reminders.id, { onDelete: 'cascade' }),
+    targetType: text('target_type').$type<'channel' | 'user'>().notNull(),
+    targetId: text('target_id').notNull(),
+    grantedBy: text('granted_by').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.reminderId, table.targetType, table.targetId],
+    }),
+  ]
+);
+
+export type ReminderPostGrant = typeof reminderPostGrants.$inferSelect;
+
 export type Reminder = typeof reminders.$inferSelect;
 export type NewReminder = typeof reminders.$inferInsert;

@@ -6,7 +6,7 @@ import {
   streamAttempt,
   subagentSystemPrompt,
 } from '@repo/ai';
-import type { Reminder } from '@repo/db/queries';
+import { listReminderPostGrants, type Reminder } from '@repo/db/queries';
 import { LazySandbox } from '@repo/sandbox';
 import type { ToolSet } from 'ai';
 import { z } from 'zod';
@@ -274,11 +274,18 @@ async function runAgent(
     const placement = reminder.replyThreadTs
       ? `as a reply in the thread whose root ts is ${reminder.replyThreadTs}; earlier runs' reports are in that thread too`
       : 'as a new top-level message';
+    // Where the owner has let this job post beyond its own destination
+    // (lib/reminders/post-grants): said up front, or a job told to "DM abc"
+    // would guess it can't and put the message in its report instead.
+    const grants = await listReminderPostGrants(reminder.id);
+    const allowed = grants.length
+      ? `\n\n<post_permissions>The owner has approved this job posting, with postMessage, to: ${grants.map((grant) => (grant.targetType === 'user' ? `a DM to <@${grant.targetId}> (type user, id ${grant.targetId})` : `<#${grant.targetId}> (type channel, id ${grant.targetId})`)).join('; ')}. Anywhere else asks the owner first: that post is held until they approve, and later runs can post there.</post_permissions>`
+      : '';
     const prompt = `${reminder.text}\n\n<output_destination>${
       reminder.channelId
         ? `the channel <#${reminder.channelId}> (id ${reminder.channelId}), ${placement}`
         : `a DM to <@${reminder.userId}> (id ${reminder.userId}), the person who set this job up`
-    }</output_destination>`;
+    }</output_destination>${allowed}`;
     const result = streamAttempt({
       source: 'reminder',
       abortSignal: AbortSignal.timeout(RUN_TIMEOUT_MS),

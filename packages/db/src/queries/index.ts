@@ -27,6 +27,7 @@ export * from './model-spend';
 export * from './notebooks';
 export * from './nps';
 export * from './opt-ins';
+export * from './reminder-post-grants';
 export * from './reminder-schedule';
 export * from './reminders';
 export * from './sandbox';

@@ -1,3 +1,4 @@
+import { getReminder } from '@repo/db/queries';
 import { tool } from 'ai';
 import { z } from 'zod';
 import { env } from '@/env';
@@ -15,6 +16,11 @@ import { slack } from '@/lib/chat';
 import { requestPostConfirmation } from '@/lib/confirm-post/request';
 import { type ResolvedIdentity, resolveIdentity } from '@/lib/identity';
 import { resolvePostIdentity } from '@/lib/post-identity';
+import {
+  describePostTarget,
+  ensurePostGrant,
+  type PostTarget as GrantTarget,
+} from '@/lib/reminders/post-grants';
 import {
   blockKitProblems,
   describeBlockKitProblems,
@@ -212,7 +218,7 @@ export function postMessageTool({
    * A reminder job is running this, with nobody watching: `channelId` is where
    * the reminder itself posts (null = the creator's DM).
    */
-  reminderJob?: { channelId: string | null };
+  reminderJob?: { channelId: string | null; id: string };
 }) {
   const currentChannel = rawChannelOf(currentThreadId);
   const userAccountConfigured = Boolean(
@@ -421,6 +427,92 @@ export function postMessageTool({
           : neutralizeBroadcastDeep(parsed.blocks);
       }
 
+      // A scheduled job posting outside the conversation it runs in. Nobody is
+      // watching to click Confirm, so instead each target is GRANTED to the
+      // job by the owner once (lib/reminders/post-grants): a granted one posts
+      // now, an unasked one DMs the owner a card holding this post, and the
+      // job's own channel keeps its old rule below. Before this every such
+      // post was refused, so "DM abc the summary every morning" was impossible.
+      const leavesHere =
+        (type === 'user' && !dmToRequester) ||
+        (type !== 'user' && target !== currentChannel);
+      const toJobChannel =
+        type === 'channel' && target === reminderJob?.channelId;
+      if (reminderJob && leavesHere && !toJobChannel) {
+        if (asName || asIcon || asUser) {
+          return {
+            error:
+              'A scheduled job posts outside its own channel only as kyto: drop asName/asIcon/asUser and post again.',
+            success: false,
+          };
+        }
+        if (target?.startsWith('D')) {
+          return {
+            error:
+              'To DM someone from a scheduled job, pass their user id with type "user", not a DM channel id.',
+            success: false,
+          };
+        }
+        const job = await getReminder(reminderJob.id);
+        if (!job) {
+          return {
+            error: 'This scheduled job no longer exists.',
+            success: false,
+          };
+        }
+        const grantTarget: GrantTarget =
+          type === 'user'
+            ? { targetId: toRawSlackUserId(id) ?? id, targetType: 'user' }
+            : { targetId: target ?? id, targetType: 'channel' };
+        const where = describePostTarget(grantTarget);
+        const grant = await ensurePostGrant({
+          held: {
+            ...(blocks ? { blocks } : {}),
+            body,
+            ...(fromUserAccount ? { fromUserAccount } : {}),
+            targetId: id,
+            targetType: type,
+          },
+          reminder: job,
+          target: grantTarget,
+        });
+        if (grant.state === 'granted') {
+          const sent = await executePostMessage(bot, {
+            allowBroadcast: false,
+            blocks,
+            body,
+            fromUserAccount,
+            target: { id, type },
+          });
+          return {
+            ...sent,
+            summary: `Posted to ${where} (the owner approved this job posting there). Do not repeat it in your report.`,
+          };
+        }
+        if (grant.state === 'pending') {
+          return {
+            error: `Not sent. The owner hasn't answered yet on letting this job post to ${where} (request #${grant.requestId}), and only the first message is held for that. If this one matters, put it in your final report instead.`,
+            success: false,
+          };
+        }
+        if (grant.state === 'denied') {
+          return {
+            error: `Not sent: the owner denied this job posting to ${where} (request #${grant.requestId}). Don't try another route. Say so in your report if it matters. Only the job's creator can ask again, by editing the job.`,
+            success: false,
+          };
+        }
+        if (grant.state === 'unavailable') {
+          return {
+            error: `Not sent: posting to ${where} from a scheduled job needs the owner's approval, and no owner is configured.`,
+            success: false,
+          };
+        }
+        return {
+          pending: true,
+          summary: `Not sent yet. This job had no permission to post to ${where}, so the owner has been DM'd a request (#${grant.requestId}) holding this exact message. If they approve, it goes out then, and every later run can post there directly. Don't claim it was sent, don't look for another route, and don't repeat it in your report.`,
+        };
+      }
+
       // A non-owner's post into another channel: queue it and move on. The
       // stored payload carries the ALREADY-NEUTRALIZED body, so approving it
       // sends what the owner read on the card — not a broadcast the model
@@ -515,7 +607,7 @@ export function postMessageTool({
         ));
       if ((crossChannel || mirrored) && reminderJob && !reminderOwnChannel) {
         return {
-          error: `This is a scheduled job with nobody watching, so a post that needs a confirm click can't be sent: only the reminder's own channel${reminderJob.channelId ? ` (<#${reminderJob.channelId}>)` : ''} is postable from here, and only while the reminder's creator is a member of it and ordinary members can post there. Your final reply is posted to the job's destination by itself; to post there, just write the message as your reply.`,
+          error: `This is a scheduled job with nobody watching, so a post that needs a confirm click can't be sent. The reminder's own channel${reminderJob.channelId ? ` (<#${reminderJob.channelId}>)` : ''} is postable only while its creator is a member and ordinary members can post there, and never under someone else's name. Your final reply is posted to the job's destination by itself; to post there, just write the message as your reply.`,
           success: false,
         };
       }

@@ -5,11 +5,13 @@ import {
   getReminder,
   isReminderEditableBy,
   listActiveReminders,
+  listReminderPostGrants,
   pauseReminder as pauseReminderRow,
   type Reminder,
   type ReminderSchedule,
   type ReminderTrigger,
   resumeReminder as resumeReminderRow,
+  revokeReminderPostGrant,
   updateReminder as updateReminderRow,
 } from '@repo/db/queries';
 import { tool } from 'ai';
@@ -23,6 +25,11 @@ import {
   refreshEventReminders,
   webhookUrl,
 } from '@/lib/reminders/events';
+import {
+  describePostTarget,
+  ensurePostGrant,
+  parsePostTarget,
+} from '@/lib/reminders/post-grants';
 import {
   buildSchedule,
   changesWhatReminderRuns,
@@ -195,6 +202,64 @@ function resolveReplyThread({
   return { channelId: here.channel, replyThreadTs: here.threadTs };
 }
 
+const MAX_POST_TARGETS = 10;
+
+const postTargetsSchema = z
+  .array(z.string().min(1))
+  .max(MAX_POST_TARGETS)
+  .optional()
+  .describe(
+    "'agent' only. Who the job will DM (user ids) or which channels (ids) it will post in BESIDES its own destination, e.g. 'DM abc the summary' → abc's user id. The owner is DM'd once per target to approve; an approved target is open to every run, and one the job needs later asks then. Leave out the job's own channel and its creator: those need nothing."
+  );
+
+/**
+ * Ask the owner for each place an agent job will post (lib/reminders/post-
+ * grants) and say, for the tool's result, where each one stands. A human
+ * asked for these, so a target the owner denied before is put to them again.
+ */
+async function askForPostTargets({
+  reminder,
+  targets,
+}: {
+  reminder: Reminder;
+  targets: string[] | undefined;
+}): Promise<string> {
+  if (!targets?.length) {
+    return '';
+  }
+  if (reminder.kind !== 'agent') {
+    return " postTargets ignored: only an 'agent' job posts anywhere but its own destination.";
+  }
+  const lines: string[] = [];
+  for (const raw of targets) {
+    const target = parsePostTarget(raw);
+    if (!target) {
+      lines.push(`"${raw}" is not a user or channel id, skipped`);
+      continue;
+    }
+    const where = describePostTarget(target);
+    const own =
+      (target.targetType === 'user' && target.targetId === reminder.userId) ||
+      (target.targetType === 'channel' &&
+        target.targetId === reminder.channelId);
+    if (own) {
+      lines.push(`${where}: needs no approval`);
+      continue;
+    }
+    const grant = await ensurePostGrant({ askAgain: true, reminder, target });
+    if (grant.state === 'granted') {
+      lines.push(`${where}: already approved`);
+    } else if (grant.state === 'unavailable') {
+      lines.push(`${where}: no owner is configured to approve it`);
+    } else {
+      lines.push(
+        `${where}: waiting on the owner (request #${grant.requestId}, DM'd to them)`
+      );
+    }
+  }
+  return ` Posting permissions: ${lines.join('; ')}. Until the owner approves, a post there is held, not sent; say so plainly.`;
+}
+
 const SLACK_ID = /^[A-Z0-9]{6,}$/;
 const SLACK_TS = /^\d{9,}\.\d+$/;
 const MAX_THRESHOLD = 10_000;
@@ -333,6 +398,7 @@ An 'agent' reminder receives the event (the message text, the reaction, the webh
         .max(20)
         .optional()
         .describe("'github': event names, optionally .action; empty = any."),
+      postTargets: postTargetsSchema,
     }),
     execute: async (input) => {
       const { kind } = input;
@@ -455,7 +521,11 @@ An 'agent' reminder receives the event (the message text, the reaction, the webh
             ? [`Not watched: ${built.skipped.join('; ')}.`]
             : []),
         ].join(' ');
-        const summary = `Set up a ${kind} reminder ${describeTrigger(built.trigger)}: each fire ${KIND_EFFECT[kind]}, ${input.replyToEvent ? 'as a reply in the thread of whatever fired it (no @mention)' : describeTarget({ channelId: targetChannel, replyThreadTs })}. ${counted || (input.replyToEvent && kind === 'message') ? 'Fires once per message or thread.' : `Fires at most once every ${EVENT_COOLDOWN_SECONDS_BY_KIND[kind] / 60} min.`}${caveats ? ` ${caveats}` : ''}`;
+        const permissions = await askForPostTargets({
+          reminder,
+          targets: input.postTargets,
+        });
+        const summary = `Set up a ${kind} reminder ${describeTrigger(built.trigger)}: each fire ${KIND_EFFECT[kind]}, ${input.replyToEvent ? 'as a reply in the thread of whatever fired it (no @mention)' : describeTarget({ channelId: targetChannel, replyThreadTs })}. ${counted || (input.replyToEvent && kind === 'message') ? 'Fires once per message or thread.' : `Fires at most once every ${EVENT_COOLDOWN_SECONDS_BY_KIND[kind] / 60} min.`}${caveats ? ` ${caveats}` : ''}${permissions}`;
         if (!needsSecret) {
           return { id: reminder.id, success: true, summary };
         }
@@ -695,6 +765,8 @@ Four kinds, each recomputing its message at fire time except 'message':
 
 Only the person who asked for it can change it later, unless they name other people in \`editors\`.
 
+An 'agent' job may DM other people or post in other channels only where the bot owner approved it: list them in \`postTargets\` and the owner is DM'd to approve each once (a target the job needs later is asked for when it first tries, holding that post). Tell the person those posts wait on the owner's approval.
+
 An 'agent' job that sends, edits or deletes a message AS its creator (sendAsUser &co) DMs them a card to approve each one by default. Only they can pre-approve it (next run only, or every run), from the job's Edit in kyto's App Home; you cannot set that for them.`,
     inputSchema: z.object({
       text: z
@@ -723,6 +795,7 @@ An 'agent' job that sends, edits or deletes a message AS its creator (sendAsUser
         ),
       replyInThread: replyInThreadSchema,
       editors: editorsSchema,
+      postTargets: postTargetsSchema,
       maxRuns: z
         .number()
         .int()
@@ -744,6 +817,7 @@ An 'agent' job that sends, edits or deletes a message AS its creator (sendAsUser
       channelId,
       replyInThread,
       editors,
+      postTargets,
       maxRuns,
       recurrence,
       cron,
@@ -821,11 +895,15 @@ An 'agent' job that sends, edits or deletes a message AS its creator (sendAsUser
         const shared = parsedEditors.editors
           ? ` Editable by ${parsedEditors.editors.map((id) => `<@${id}>`).join(', ')}.`
           : '';
+        const permissions = await askForPostTargets({
+          reminder,
+          targets: postTargets,
+        });
         return {
           id: reminder.id,
           nextRunAt: reminder.nextRunAt.toISOString(),
           success: true,
-          summary: `Scheduled a recurring ${kind} reminder (${recurrence}${cap}): each fire ${KIND_EFFECT[kind]}, ${describeTarget({ channelId: targetChannel, replyThreadTs })}. Next fires ${reminder.nextRunAt.toISOString()}.${shared}`,
+          summary: `Scheduled a recurring ${kind} reminder (${recurrence}${cap}): each fire ${KIND_EFFECT[kind]}, ${describeTarget({ channelId: targetChannel, replyThreadTs })}. Next fires ${reminder.nextRunAt.toISOString()}.${shared}${permissions}`,
         };
       } catch (error) {
         return { error: errorMessage(error), success: false };
@@ -873,6 +951,9 @@ You may only edit a reminder the person you are talking to created, or one they 
           "true: from now on post each fire as a reply in THIS thread (moves the reminder to this conversation's channel if needed). false: back to new top-level messages. Moving it to another channel without this drops the thread."
         ),
       editors: editorsSchema,
+      postTargets: postTargetsSchema.describe(
+        "'agent' only, creator or owner only. More people (user ids) to DM or channels (ids) to post in beyond the job's own destination: the owner is DM'd to approve each; one they denied before is asked again. Remove one with revokeReminderPostPermission."
+      ),
       maxRuns: z
         .number()
         .int()
@@ -896,6 +977,7 @@ You may only edit a reminder the person you are talking to created, or one they 
       channelId,
       replyInThread,
       editors,
+      postTargets,
       maxRuns,
       recurrence,
       cron,
@@ -919,6 +1001,14 @@ You may only edit a reminder the person you are talking to created, or one they 
         text,
         url,
       });
+      // Asking for more reach is the creator's call: the job posts as theirs.
+      if (postTargets?.length && !isCreator) {
+        return {
+          error:
+            "Refused: only this job's creator (or the bot owner) can ask for it to post in more places.",
+          success: false,
+        };
+      }
       if (changesWhatItDoes && !isCreator) {
         return {
           error:
@@ -1034,10 +1124,14 @@ You may only edit a reminder the person you are talking to created, or one they 
         if (!updated) {
           return { error: 'No reminder with that id.', success: false };
         }
+        const permissions = await askForPostTargets({
+          reminder: updated,
+          targets: postTargets,
+        });
         return {
           nextRunAt: updated.nextRunAt.toISOString(),
           success: true,
-          summary: `Updated the ${updated.kind} reminder (${describeSchedule(updated)}): each fire ${KIND_EFFECT[updated.kind]}, ${describeTarget(updated)}. Next fires ${updated.nextRunAt.toISOString()}. This is read back from the saved row, so it IS the confirmation: no need to list it again.`,
+          summary: `Updated the ${updated.kind} reminder (${describeSchedule(updated)}): each fire ${KIND_EFFECT[updated.kind]}, ${describeTarget(updated)}. Next fires ${updated.nextRunAt.toISOString()}. This is read back from the saved row, so it IS the confirmation: no need to list it again.${permissions}`,
         };
       } catch (error) {
         return { error: errorMessage(error), success: false };
@@ -1054,8 +1148,26 @@ export function listRemindersTool({ message }: { message: Message }) {
     inputSchema: z.object({}),
     execute: async () => {
       const rows = await listActiveReminders(message.author.userId, isOwner);
+      const grantsById = new Map(
+        await Promise.all(
+          rows
+            .filter((row) => row.kind === 'agent')
+            .map(
+              async (row) =>
+                [row.id, await listReminderPostGrants(row.id)] as const
+            )
+        )
+      );
       return {
         reminders: rows.map((row) => ({
+          // Where the owner let an agent job post beyond its destination.
+          ...(grantsById.get(row.id)?.length
+            ? {
+                mayPostTo: (grantsById.get(row.id) ?? []).map((grant) =>
+                  describePostTarget(grant)
+                ),
+              }
+            : {}),
           command: row.command ?? undefined,
           createdBy: `<@${row.userId}>`,
           editors: (row.editorUserIds ?? []).map((id) => `<@${id}>`),
@@ -1156,6 +1268,59 @@ export function cancelReminderTool({ message }: { message: Message }) {
         },
         success: true,
       };
+    },
+  });
+}
+
+export function revokeReminderPostPermissionTool({
+  message,
+}: {
+  message: Message;
+}) {
+  const isOwner = isOwnerOf(message);
+  return tool({
+    description:
+      "Take back a scheduled 'agent' job's permission to DM a person or post in a channel (listReminders shows them as mayPostTo). Its later runs then have to ask the owner again. Only the job's creator or the bot owner.",
+    inputSchema: z.object({
+      id: z.string().min(1).describe('The reminder id, from listReminders.'),
+      target: z
+        .string()
+        .min(1)
+        .describe('The user id or channel id to take back.'),
+    }),
+    execute: async ({ id, target }) => {
+      const reminder = await getReminder(id);
+      if (!reminder) {
+        return { error: 'No reminder with that id.', success: false };
+      }
+      // Not editors: the job posts as its creator's, so its reach is theirs.
+      if (!(isOwner || reminder.userId === message.author.userId)) {
+        return {
+          error:
+            "Only this job's creator or the bot owner can change where it may post.",
+          success: false,
+        };
+      }
+      const parsed = parsePostTarget(target);
+      if (!parsed) {
+        return {
+          error: `"${target}" is not a user or channel id.`,
+          success: false,
+        };
+      }
+      const removed = await revokeReminderPostGrant({
+        reminderId: id,
+        ...parsed,
+      });
+      return removed
+        ? {
+            success: true,
+            summary: `This job may no longer post to ${describePostTarget(parsed)}; a later run that tries asks the owner again.`,
+          }
+        : {
+            error: `This job had no permission for ${describePostTarget(parsed)}.`,
+            success: false,
+          };
     },
   });
 }

@@ -1,3 +1,5 @@
+import { z } from 'zod';
+
 /**
  * The actions that can be held for the owner's approval.
  *
@@ -11,13 +13,19 @@
  * could speak as a person is a different and much worse thing than one that can
  * post as a bot.
  */
-export type ApprovalKind = 'post' | 'broadcast' | 'github' | 'skill';
+export type ApprovalKind =
+  | 'post'
+  | 'broadcast'
+  | 'github'
+  | 'skill'
+  | 'reminderPost';
 
 const APPROVAL_KINDS: readonly ApprovalKind[] = [
   'post',
   'broadcast',
   'github',
   'skill',
+  'reminderPost',
 ];
 
 export function isApprovalKind(value: string): value is ApprovalKind {
@@ -50,3 +58,26 @@ export interface GithubApprovalPayload {
 export interface SkillApprovalPayload {
   markdown: string;
 }
+
+/**
+ * An `agent` reminder asks to post somewhere other than its own channel on
+ * every run (lib/reminders/post-grants). Approving writes the grant and sends
+ * `held`, the post the run that asked was stopped on, if there is one.
+ * Model-written, so execute.ts parses it with this schema.
+ */
+export const reminderPostPayloadSchema = z.object({
+  held: z
+    .object({
+      blocks: z.array(z.unknown()).optional(),
+      body: z.string().min(1),
+      fromUserAccount: z.boolean().optional(),
+      targetId: z.string().min(1),
+      targetType: z.enum(['thread', 'channel', 'user']),
+    })
+    .optional(),
+  reminderId: z.string().min(1),
+  targetId: z.string().min(1),
+  targetType: z.enum(['channel', 'user']),
+});
+
+export type ReminderPostPayload = z.infer<typeof reminderPostPayloadSchema>;

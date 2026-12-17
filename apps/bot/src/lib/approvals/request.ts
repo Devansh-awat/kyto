@@ -160,6 +160,7 @@ export async function withdrawApproval({
 export async function requestApproval({
   detail,
   kind,
+  ownerDm = false,
   payload,
   requestedBy,
   summary,
@@ -167,6 +168,8 @@ export async function requestApproval({
 }: {
   detail?: string;
   kind: ApprovalKind;
+  /** Put the card in the owner's DM even when they could see the thread. */
+  ownerDm?: boolean;
   payload: Record<string, unknown>;
   requestedBy: string;
   summary: string;
@@ -202,12 +205,16 @@ export async function requestApproval({
       }).catch(() => false));
     // `allowBroadcast` is deliberately absent: the approval message itself must
     // never ping a channel, even when what it is asking about is a broadcast.
+    const toOwnerDm = Boolean(env.OWNER_USER_ID) && (ownerDm || !ownerSees);
     const target =
-      ownerSees || !env.OWNER_USER_ID
-        ? bot.thread(threadId)
-        : await bot.openDM(env.OWNER_USER_ID);
+      toOwnerDm && env.OWNER_USER_ID
+        ? await bot.openDM(env.OWNER_USER_ID)
+        : bot.thread(threadId);
+    // The card already sits in the conversation it came from (the owner's
+    // own DM): no second line pointing at it.
+    const elsewhere = slack.decodeThreadId(target.id).channel !== channel;
     let origin: string | undefined;
-    if (!ownerSees) {
+    if (elsewhere) {
       origin = channel.startsWith('D')
         ? 'in their DM with me'
         : `in <#${channel}>`;
@@ -223,7 +230,7 @@ export async function requestApproval({
         ts: sent.id,
       });
     }
-    if (!ownerSees) {
+    if (elsewhere) {
       await bot
         .thread(threadId)
         .post({
