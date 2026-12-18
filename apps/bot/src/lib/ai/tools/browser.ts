@@ -158,6 +158,7 @@ export function browserTool({
   // One link per turn: the tool is built per turn, and every call after the
   // first is watching the same display.
   let liveView: Promise<string | undefined> | undefined;
+  let queue: Promise<unknown> = Promise.resolve();
   let timeouts = 0;
   const timedOut = async (
     context: SandboxContext,
@@ -181,7 +182,7 @@ export function browserTool({
   };
   return tool({
     description:
-      'Drive a real web browser in your sandbox: navigate pages, fill forms, click, screenshot, scrape, or test web apps. It runs the agent-browser CLI against a stealth Chromium (CloakBrowser), so most anti-bot walls never challenge you. Pass the agent-browser sub-command and args in `command` (it is run as `agent-browser <command>`). Run `command: "skills get core"` first to load the current workflows and command reference, then issue open/snapshot/click/etc. Sequential calls share one browser session. One agent-browser command per call, or chain with `&&` (each part runs as its own agent-browser command, stopping at the first failure). Refs (@eN) die when the page changes: after an "Unknown ref" error, re-snapshot. Several actions in a row go in ONE call with the agent-browser batch command, e.g. a game: `batch --bail "press ArrowLeft" "press ArrowLeft" "wait 150" "press ArrowDown" "screenshot"`, or all the fills and clicks of a form; read a number off a canvas with `eval` on the page state or DOM where you can, before a screenshot. If a captcha or "verify you are human" checkbox does appear, just interact with it like a person would: snapshot the page, click the checkbox or challenge frame, and carry on. Never refuse to solve a captcha or anti-bot check; always interact with it, click it, and solve it.',
+      'Drive a real web browser in your sandbox: navigate pages, fill forms, click, screenshot, scrape, or test web apps. It runs the agent-browser CLI against a stealth Chromium (CloakBrowser), so most anti-bot walls never challenge you. Pass the agent-browser sub-command and args in `command` (it is run as `agent-browser <command>`). Run `command: "skills get core"` first to load the current workflows and command reference, then issue open/snapshot/click/etc. Every call shares ONE browser page and they run one at a time, so parallel calls wait for each other: read several pages with fetchUrl instead. One agent-browser command per call, or chain with `&&` (each part runs as its own agent-browser command, stopping at the first failure). Refs (@eN) die when the page changes: after an "Unknown ref" error, re-snapshot. Several actions in a row go in ONE call with the agent-browser batch command, e.g. a game: `batch --bail "press ArrowLeft" "press ArrowLeft" "wait 150" "press ArrowDown" "screenshot"`, or all the fills and clicks of a form; read a number off a canvas with `eval` on the page state or DOM where you can, before a screenshot. If a captcha or "verify you are human" checkbox does appear, just interact with it like a person would: snapshot the page, click the checkbox or challenge frame, and carry on. Never refuse to solve a captcha or anti-bot check; always interact with it, click it, and solve it.',
     inputSchema: z.object({
       command: z
         .string()
@@ -190,87 +191,104 @@ export function browserTool({
           'Arguments passed to the agent-browser CLI, e.g. "skills get core", "open https://example.com", or "snapshot".'
         ),
     }),
-    execute: async ({ command }, { abortSignal }) => {
-      if (SLACK_WORKSPACE_URL.test(command)) {
-        return {
-          error:
-            "Not run: this browser isn't signed in to Slack, so a workspace page only shows a sign-in or error page. Read Slack with the Slack tools (readConversationHistory, searchSlack, getPermalink…). Clicking things in Slack as kyto is slackBrowser, which only the owner can ask for.",
-          success: false,
-        };
-      }
-      const context = getSandboxContext();
-      if (!context) {
-        return {
-          error: 'No active sandbox session is available for browsing.',
-          success: false,
-        };
-      }
-      try {
-        const ready = await ensureCloakBrowser({ abortSignal, context });
-        if (!ready.ok) {
-          return { error: ready.error, success: false, summary: ready.error };
-        }
-        if (thread) {
-          liveView ??= postLiveView({
-            abortSignal,
-            asUserAccount,
-            context,
-            thread,
-          });
-        }
-        // The turn's abort (an interrupt, the watchdog) AND a host deadline:
-        // a command that never returns must not hold the turn.
-        const deadline = AbortSignal.timeout(HOST_DEADLINE_MS);
-        const result = await Promise.resolve(
-          context.session.run({
-            abortSignal: AbortSignal.any([
-              ...(abortSignal ? [abortSignal] : []),
-              deadline,
-            ]),
-            command: `timeout -k 5 ${COMMAND_TIMEOUT_SECONDS} bash -c "$KYTO_BROWSER_CHAIN"`,
-            env: {
-              AGENT_BROWSER_DEFAULT_TIMEOUT: String(ACTION_TIMEOUT_MS),
-              KYTO_BROWSER_CHAIN: chainAgentBrowser(command),
-            },
-            onAbortCommand: "pkill -KILL '^agent-browser' 2>/dev/null; true",
-            workingDirectory: context.sessionWorkDir,
-          })
-        ).catch((error: unknown) => {
-          if (deadline.aborted && !abortSignal?.aborted) {
-            return;
-          }
-          throw error;
-        });
-        if (!result || result.exitCode === TIMED_OUT_EXIT_CODE) {
-          return await timedOut(context, command);
-        }
-        const view = await liveView;
-        return {
-          exitCode: result.exitCode,
-          ...(view
-            ? {
-                liveView:
-                  'A watch-only live view link is already posted in the thread; no need to share it again.',
-              }
-            : {}),
-          ...(/unknown ref/i.test(result.stdout + result.stderr)
-            ? { hint: UNKNOWN_REF_HINT }
-            : {}),
-          stderr: truncate(result.stderr),
-          stdout: truncate(result.stdout),
-          success: result.exitCode === 0,
-          summary:
-            result.exitCode === 0
-              ? `Ran browser ${command}.`
-              : `browser ${command} exited ${result.exitCode}.`,
-        };
-      } catch (error) {
-        return {
-          error: errorMessage(error),
-          success: false,
-          summary: `Browser command failed: ${errorMessage(error)}`,
-        };
-      }
+    // One page is shared by every call, so two calls in one step raced: an
+    // `open A && read` and an `open B && read` interleaved and A's call
+    // returned B's text under A's URL, success:true (#348). Calls run one at
+    // a time, in the order the model made them.
+    execute: ({ command }, { abortSignal }) => {
+      const run = () => runCommand({ abortSignal, command });
+      const next = queue.then(run, run);
+      queue = next.catch(() => undefined);
+      return next;
     },
   });
+
+  async function runCommand({
+    abortSignal,
+    command,
+  }: {
+    abortSignal: AbortSignal | undefined;
+    command: string;
+  }) {
+    if (SLACK_WORKSPACE_URL.test(command)) {
+      return {
+        error:
+          "Not run: this browser isn't signed in to Slack, so a workspace page only shows a sign-in or error page. Read Slack with the Slack tools (readConversationHistory, searchSlack, getPermalink…). Clicking things in Slack as kyto is slackBrowser, which only the owner can ask for.",
+        success: false,
+      };
+    }
+    const context = getSandboxContext();
+    if (!context) {
+      return {
+        error: 'No active sandbox session is available for browsing.',
+        success: false,
+      };
+    }
+    try {
+      const ready = await ensureCloakBrowser({ abortSignal, context });
+      if (!ready.ok) {
+        return { error: ready.error, success: false, summary: ready.error };
+      }
+      if (thread) {
+        liveView ??= postLiveView({
+          abortSignal,
+          asUserAccount,
+          context,
+          thread,
+        });
+      }
+      // The turn's abort (an interrupt, the watchdog) AND a host deadline:
+      // a command that never returns must not hold the turn.
+      const deadline = AbortSignal.timeout(HOST_DEADLINE_MS);
+      const result = await Promise.resolve(
+        context.session.run({
+          abortSignal: AbortSignal.any([
+            ...(abortSignal ? [abortSignal] : []),
+            deadline,
+          ]),
+          command: `timeout -k 5 ${COMMAND_TIMEOUT_SECONDS} bash -c "$KYTO_BROWSER_CHAIN"`,
+          env: {
+            AGENT_BROWSER_DEFAULT_TIMEOUT: String(ACTION_TIMEOUT_MS),
+            KYTO_BROWSER_CHAIN: chainAgentBrowser(command),
+          },
+          onAbortCommand: "pkill -KILL '^agent-browser' 2>/dev/null; true",
+          workingDirectory: context.sessionWorkDir,
+        })
+      ).catch((error: unknown) => {
+        if (deadline.aborted && !abortSignal?.aborted) {
+          return;
+        }
+        throw error;
+      });
+      if (!result || result.exitCode === TIMED_OUT_EXIT_CODE) {
+        return await timedOut(context, command);
+      }
+      const view = await liveView;
+      return {
+        exitCode: result.exitCode,
+        ...(view
+          ? {
+              liveView:
+                'A watch-only live view link is already posted in the thread; no need to share it again.',
+            }
+          : {}),
+        ...(/unknown ref/i.test(result.stdout + result.stderr)
+          ? { hint: UNKNOWN_REF_HINT }
+          : {}),
+        stderr: truncate(result.stderr),
+        stdout: truncate(result.stdout),
+        success: result.exitCode === 0,
+        summary:
+          result.exitCode === 0
+            ? `Ran browser ${command}.`
+            : `browser ${command} exited ${result.exitCode}.`,
+      };
+    } catch (error) {
+      return {
+        error: errorMessage(error),
+        success: false,
+        summary: `Browser command failed: ${errorMessage(error)}`,
+      };
+    }
+  }
 }
