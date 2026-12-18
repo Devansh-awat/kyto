@@ -114,7 +114,7 @@ const PROVIDER_TIMEOUT_PATTERN =
   /\b(5\d\d|gateway time-out|gateway timeout|cloudflare|timeout occurred|origin_response_timeout)\b/i;
 
 const NETWORK_ERROR_PATTERN =
-  /fetch failed|network|socket|ECONN|ETIMEDOUT|terminated|connection/i;
+  /fetch failed|network|socket|econn|etimedout|terminated|connection/i;
 
 // Why every model failed, read off the last one's error: out of credits and
 // rate-limited say "wait", anything else just "none answered".

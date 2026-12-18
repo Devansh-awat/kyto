@@ -17,6 +17,7 @@ import { runBanCommand } from '@/lib/bans';
 import { slack } from '@/lib/chat';
 import { createDebugSnapshot, debugSnapshotUrl } from '@/lib/debug-snapshot';
 import { type ParsedFlags, parseFlags } from '@/lib/flags';
+import { helpText } from '@/lib/help';
 import logger from '@/lib/logger';
 import { channelTags, rfcReport } from '@/lib/slack/rule-tags';
 import {
@@ -55,6 +56,7 @@ interface BotCommand {
     | 'debug'
     | 'effort'
     | 'focusmode'
+    | 'help'
     | 'optout'
     | 'rfc'
     | 'spend'
@@ -107,6 +109,15 @@ export async function handleCommand({
   }
   if (command.type === 'stop') {
     await runStop({ message, thread });
+    return true;
+  }
+  if (command.type === 'help') {
+    await tell({
+      message,
+      text: helpText({ userId: message.author.userId }),
+      thread,
+      what: 'help',
+    });
     return true;
   }
   if (command.type === 'optout') {
@@ -543,6 +554,8 @@ function cmd(message: Message): BotCommand | null {
     case 'focus':
     case 'focusmode':
       return { args, type: 'focusmode' };
+    case 'help':
+      return { args, type: 'help' };
     case 'stop':
       return { args, type: 'stop' };
     case 'ban':

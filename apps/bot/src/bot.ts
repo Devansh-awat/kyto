@@ -21,6 +21,7 @@ import {
   knownCodeChannel,
 } from '@/lib/code-channels';
 import { handleCommand } from '@/lib/commands';
+import { helpText } from '@/lib/help';
 import logger from '@/lib/logger';
 import {
   acceptOptIn,
@@ -581,6 +582,9 @@ bot.onSlashCommand(async ({ channelId, command, text, triggerId, userId }) => {
   }
   const [word = '', ...rest] = text.trim().split(/\s+/);
   const action = word.toLowerCase();
+  if (action === '' || action === 'help') {
+    return helpText({ userId });
+  }
   if (action === 'ban' || action === 'unban' || action === 'bans') {
     return await runBanCommand({ action, args: rest.join(' '), userId });
   }
