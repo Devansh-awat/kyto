@@ -131,16 +131,25 @@ const clip = (text: string, max: number) =>
  */
 export function renderCard(
   source: string
-): { blocks: unknown[]; fallback: string } | undefined {
+): { blocks: unknown[]; fallback: string } | { error: string } {
   let json: unknown;
   try {
     json = JSON.parse(source);
-  } catch {
-    return;
+  } catch (error) {
+    return {
+      error: `not JSON: ${error instanceof Error ? error.message : String(error)}`,
+    };
   }
   const parsed = elementSchema.safeParse(json);
   if (!parsed.success) {
-    return;
+    // Only "not a valid card" was logged, with the spec's first 500 chars,
+    // so a dropped card could never be explained (#372).
+    return {
+      error: parsed.error.issues
+        .slice(0, 5)
+        .map((issue) => `${issue.path.join('.') || '(root)'}: ${issue.message}`)
+        .join('; '),
+    };
   }
   const blocks: unknown[] = [];
   const summary: string[] = [];
@@ -371,7 +380,7 @@ export function renderCard(
 
   add(parsed.data);
   if (blocks.length === 0) {
-    return;
+    return { error: 'the card has nothing to show' };
   }
   return {
     blocks: blocks.slice(0, MAX_BLOCKS),

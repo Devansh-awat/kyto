@@ -35,7 +35,7 @@ describe('createCardExtractor', () => {
 
 describe('renderCard', () => {
   test('a card with a table, a chart and buttons becomes native blocks', () => {
-    const card = renderCard(
+    const rendered = renderCard(
       JSON.stringify({
         children: [
           {
@@ -68,6 +68,7 @@ describe('renderCard', () => {
         type: 'Card',
       })
     );
+    const card = 'blocks' in rendered ? rendered : undefined;
     const blockType = z.looseObject({ type: z.string() });
     expect(card?.blocks.map((block) => blockType.parse(block).type)).toEqual([
       'header',
@@ -86,7 +87,8 @@ describe('renderCard', () => {
   });
 
   test('anything that is not a card renders nothing', () => {
-    expect(renderCard('not json')).toBeUndefined();
-    expect(renderCard('{"type":"Spreadsheet"}')).toBeUndefined();
+    expect(renderCard('not json')).toHaveProperty('error');
+    const bad = renderCard('{"type":"Spreadsheet"}');
+    expect('error' in bad && bad.error.length > 0).toBe(true);
   });
 });

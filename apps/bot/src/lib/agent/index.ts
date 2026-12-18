@@ -3331,11 +3331,14 @@ async function executeTurn(
     // streamed, so its card follows it.
     for (const spec of cardText.specs.slice(cardsStreamed)) {
       const card = renderCard(spec);
-      if (!card) {
+      if ('error' in card) {
         logger.warn(
-          { spec: spec.slice(0, 500), threadId },
-          '[agent] a spec fence was not a valid card; dropped'
+          { reason: card.error, spec: spec.slice(0, SPEC_LOG_CHARS), threadId },
+          '[agent] a spec fence was not a valid card'
         );
+        await turnThread
+          .post({ markdown: CARD_FAILED_NOTE })
+          .catch(() => undefined);
         continue;
       }
       await turnThread
@@ -3353,11 +3356,27 @@ async function executeTurn(
         const spec = cardText.specs[cardsStreamed] ?? '';
         cardsStreamed += 1;
         const card = renderCard(spec);
-        if (!card) {
+        if ('error' in card) {
           logger.warn(
-            { spec: spec.slice(0, 500), threadId },
-            '[agent] a spec fence was not a valid card; dropped'
+            {
+              reason: card.error,
+              spec: spec.slice(0, SPEC_LOG_CHARS),
+              threadId,
+            },
+            '[agent] a spec fence was not a valid card'
           );
+          // Dropped silently, the reply read as if the card was there and the
+          // person asked what happened to it (#372).
+          yield {
+            blocks: [
+              {
+                elements: [{ text: CARD_FAILED_NOTE, type: 'mrkdwn' }],
+                type: 'context',
+              },
+            ],
+            fallback: CARD_FAILED_NOTE,
+            type: 'blocks',
+          };
           continue;
         }
         yield { blocks: card.blocks, fallback: card.fallback, type: 'blocks' };
@@ -3373,6 +3392,11 @@ async function executeTurn(
     }
   }
 }
+
+// The whole spec, so a dropped card can be explained afterwards (#372: the
+// first 500 chars were all valid, the fault was past them).
+const SPEC_LOG_CHARS = 8000;
+const CARD_FAILED_NOTE = '_(a card here could not be rendered)_';
 
 // Fold an error's message + provider responseBody/data into one string so the
 // spend-limit pattern can match text (e.g. "Daily spending limit of $3 reached")
