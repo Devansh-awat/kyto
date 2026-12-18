@@ -31,7 +31,6 @@ import {
   TRIM_TARGET,
 } from './context-trim';
 import { fetchWithGatewayRetry, type GatewayRetryInfo } from './gateway-retry';
-import { capContextImages } from './image-cap';
 import {
   acceptNullOptionals,
   isOpenAiModel,
@@ -819,15 +818,19 @@ export function streamAttempt({
                 messages: stepMessages,
               });
             }
-            const capped = capContextImages({ messages: stepMessages });
-            if (capped !== messages) {
-              result.messages = capped;
+            // Every image stays as it was sent: replacing old ones with a note
+            // rewrote the start of the prompt and lost the cache on every view
+            // past the eighth (#328).
+            if (stepMessages !== messages) {
+              result.messages = stepMessages;
             }
             if (onSentContext) {
               const sentRequest = compacted
                 ? compactedRequest
                 : initialMessages[promptIndex];
-              let requestIndex = sentRequest ? capped.indexOf(sentRequest) : -1;
+              let requestIndex = sentRequest
+                ? stepMessages.indexOf(sentRequest)
+                : -1;
               if (requestIndex === -1) {
                 // Rebuilt (an image described for a text-only model): where a
                 // compaction or the original layout put it.
@@ -840,11 +843,11 @@ export function streamAttempt({
                   ? { inputTokens: lastInput }
                   : {}),
                 measuredLength: summarized === undefined ? unmeasuredFrom : 0,
-                messages: capped,
+                messages: stepMessages,
                 requestIndex,
               });
             }
-            sentLength = capped.length;
+            sentLength = stepMessages.length;
             return result;
           },
         }
