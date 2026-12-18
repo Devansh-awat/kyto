@@ -237,6 +237,12 @@ export interface EffortPicks {
   probabilities: Record<string, number>;
 }
 
+// A canvas link (`…slack.com/docs/T…/F…`) or "canvas … F0…" by id.
+const CANVAS_REFERENCE =
+  /\/docs\/T[A-Z0-9]+\/F[A-Z0-9]+|\bcanvas\b[^\n]{0,40}\bF[A-Z0-9]{8,}/i;
+// How far back a canvas reference still means "this turn is about it".
+const LINKED_WINDOW_CHARS = 4000;
+
 /**
  * The deferred tool names Jev thinks this turn will need and (given `effort`)
  * the turn's reasoning effort;
@@ -254,11 +260,21 @@ export async function pickPreloadTools({
   effort?: EffortPicks;
   tools: string[];
 }> {
-  const none = { tools: [] };
   const state = conversation.trim().slice(-MAX_STATE_CHARS);
   if (!state) {
-    return none;
+    return { tools: [] };
   }
+  // A canvas the latest messages LINK to is a certainty, not a judgement, so
+  // it is preloaded whatever Jev says, or when Jev is down. A daily reminder
+  // told to update a linked canvas ran while Jev was refusing (402), never
+  // loaded the canvas tools, and reported "Canvas updated" with zero canvas
+  // calls (#318).
+  const linked: GroupId[] = CANVAS_REFERENCE.test(
+    state.slice(-LINKED_WINDOW_CHARS)
+  )
+    ? ['canvases']
+    : [];
+  const none = { tools: linked.flatMap((id) => [...GROUPS[id].tools]) };
   const questions: Record<string, unknown> = Object.fromEntries(
     Object.entries(GROUPS).map(([id, group]) => [
       id,
@@ -302,7 +318,7 @@ export async function pickPreloadTools({
     const noul = (id: string) =>
       answerSchema.safeParse(answers[id]).data?.noul ?? 0;
     const picked = (Object.keys(GROUPS) as GroupId[]).filter(
-      (id) => noul(id) >= PRELOAD_THRESHOLD
+      (id) => noul(id) >= PRELOAD_THRESHOLD || linked.includes(id)
     );
     let effort: EffortPicks | undefined;
     const pick = choiceSchema.safeParse(answers.effort).data;
