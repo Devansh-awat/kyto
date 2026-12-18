@@ -34,7 +34,7 @@ kyto genuinely SEES images. **The only channel that works is a USER message**: t
 out. Each visible memory's `title` is injected as a `<memories>` block
 (`RequestHints.memories`, rendered in `prompts/context.ts`); the model calls
 `fetchMemory("<title>")` for the body only when relevant. `saveMemory` is
-create-only (title unique PER AUTHOR; a clash tells the model to edit).
+create-only (title unique PER AUTHOR; a clash tells the model to edit). `editMemory` is EXACT string replacement like `editFile` (`oldString` once, or `replaceAll`; empty `oldString` appends; optional `summary`): it used to replace the whole body, and a model sending only the changed paragraph wiped the rest of the note (#314).
 
 - **Four visibility states**, decided in one place — `visibleTo` in
   `packages/db/src/queries/memories.ts`: private to `createdBy`, `isGlobal`,

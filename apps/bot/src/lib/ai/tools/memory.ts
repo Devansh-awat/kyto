@@ -203,28 +203,31 @@ export function fetchMemoryTool(actor: MemoryActor) {
 export function editMemoryTool(actor: MemoryActor) {
   return tool({
     description:
-      "Update a memory you can see (found by its exact title). Prefer this over saving a near-duplicate. Pass only the fields you want to change: summary and/or body. To ADD to a memory without losing what is there, fetch it first, then pass the combined body. You can edit the current person's own private memories; a memory the owner promoted (to global, or into a channel or channel group) is theirs to change. To remove one, use deleteMemory.",
+      "Change a memory you can see (found by its exact title) by EXACT string replacement, like editFile: fetchMemory it first and copy the passage you mean into oldString exactly; it must appear once (or set replaceAll). An empty oldString APPENDS newString to the end of the body. Only the matched passage changes, never the rest of the note. Pass summary to also change the one-line summary (with empty oldString and newString to change only the summary). Prefer this over saving a near-duplicate. You can edit the current person's own private memories; a memory the owner promoted (to global, or into a channel or channel group) is theirs to change. To remove one, use deleteMemory.",
     inputSchema: z.object({
       title: z.string().min(1).describe('Exact title of the memory to edit.'),
+      oldString: z
+        .string()
+        .describe(
+          'The exact passage of the body to replace, copied from fetchMemory. Empty = append newString to the end.'
+        ),
+      newString: z
+        .string()
+        .describe(
+          'What replaces it (or is appended, when oldString is empty).'
+        ),
+      replaceAll: z
+        .boolean()
+        .optional()
+        .describe('Replace every occurrence of oldString, not just one.'),
       summary: z
         .string()
         .max(SUMMARY_MAX)
         .optional()
         .describe('New one-line summary (optional).'),
-      body: z
-        .string()
-        .max(BODY_MAX)
-        .optional()
-        .describe('New full body: replaces the old body (optional).'),
     }),
-    execute: async ({ title, summary, body }) => {
+    execute: async ({ title, oldString, newString, replaceAll, summary }) => {
       const trimmedTitle = title.trim();
-      if (summary === undefined && body === undefined) {
-        return {
-          summary: 'Nothing to change. Pass a new summary and/or body.',
-          updated: false,
-        };
-      }
       try {
         const row = await getMemory({
           scope: actorScope(actor),
@@ -249,10 +252,45 @@ export function editMemoryTool(actor: MemoryActor) {
             updated: false,
           };
         }
-        // The same 5 KB body re-sent four times in a turn rewrote the row
-        // four times (#182): say it is already saved, so the model stops.
+        // A whole-body replace was the old shape, and a model that sent only
+        // the paragraph it meant to change wiped the rest of the note while
+        // the tool said updated:true (#314, twice). Now only the matched
+        // passage can change.
+        let body = row.body;
+        if (oldString === '') {
+          if (newString !== '') {
+            body = row.body.endsWith('\n')
+              ? `${row.body}${newString}`
+              : `${row.body}\n${newString}`;
+          }
+        } else {
+          const occurrences = row.body.split(oldString).length - 1;
+          if (occurrences === 0) {
+            return {
+              summary: `oldString was not found in memory "${trimmedTitle}", so nothing was changed. fetchMemory it and copy the passage exactly (whitespace included).`,
+              updated: false,
+            };
+          }
+          if (occurrences > 1 && !replaceAll) {
+            return {
+              summary: `oldString matches ${occurrences} times in memory "${trimmedTitle}", so nothing was changed. Include more of the surrounding text to make it unique, or set replaceAll:true.`,
+              updated: false,
+            };
+          }
+          body = replaceAll
+            ? row.body.replaceAll(oldString, () => newString)
+            : row.body.replace(oldString, () => newString);
+        }
+        if (body.length > BODY_MAX) {
+          return {
+            summary: `That would make memory "${trimmedTitle}" ${body.length} characters, over the ${BODY_MAX} limit, so nothing was changed. Shorten it or split it into another memory.`,
+            updated: false,
+          };
+        }
+        // The same edit re-sent in a turn rewrote the row each time (#182):
+        // say it is already saved, so the model stops.
         if (
-          (body === undefined || body === row.body) &&
+          body === row.body &&
           (summary === undefined || summary.trim() === row.summary)
         ) {
           return {
@@ -261,7 +299,7 @@ export function editMemoryTool(actor: MemoryActor) {
           };
         }
         await updateMemory({
-          body,
+          body: body === row.body ? undefined : body,
           id: row.id,
           summary: summary?.trim(),
         });
