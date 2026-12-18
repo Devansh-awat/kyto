@@ -91,8 +91,11 @@ bot.onAction(FOLLOW_UP_ACTIONS, async (event) => {
   }
   followUpsSeen.add(key);
   try {
-    const name = event.user.fullName || event.user.userName;
-    const posted = await thread.post({ markdown: `*${name}:* ${label}` });
+    // A real mention, not their display name as text: it shows as their
+    // profile link in Slack and the thread reads who asked.
+    const posted = await thread.post({
+      markdown: `<@${event.user.userId}>: ${label}`,
+    });
     const { channel } = slack.decodeThreadId(thread.id);
     await answerMention({
       asUserAccount: false,
