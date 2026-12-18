@@ -29,11 +29,30 @@
 // the reply. What is left of a leaked skip is the bare word, which the agent
 // loop already turns into a real skip (skip-text.ts).
 
-const MARKERS = ['<｜', '<invoke name=', '<function_calls>', '<invoke'];
+//
+// GLM 5.3 Flash leaks its own format, `<tool_call>writeFile<arg_key>content
+// </arg_key><arg_value>…`, and a DeepSeek fallback once wrote `<跂/bash>…
+// </bash>`, a closing-tag shape with a garbled character in front (#363, four
+// leaks in one thread, each ending the turn with the edit never made).
+const MARKERS = [
+  '<｜',
+  '<invoke name=',
+  '<function_calls>',
+  '<invoke',
+  '<tool_call>',
+  '<arg_key>',
+  '<arg_value>',
+  '<function=',
+];
+// A non-ASCII character, then a closing tag: `<跂/bash>`. Also a bare
+// `<bash>`/`</bash>`, which no reply writes outside a code fence.
+const GARBLED_TAG = /<\P{ASCII}\/[A-Za-z_]+>|<\/?bash>/u;
+// A tail that could still grow into GARBLED_TAG on the next delta.
+const GARBLED_TAIL = /<[^\s<>]{0,12}$/;
 
 // How much of the buffer's tail could still grow into a marker.
 function heldLength(buffer: string): number {
-  let held = 0;
+  let held = GARBLED_TAIL.exec(buffer)?.[0].length ?? 0;
   for (const marker of MARKERS) {
     for (let length = marker.length - 1; length > held; length -= 1) {
       if (buffer.endsWith(marker.slice(0, length))) {
@@ -62,9 +81,10 @@ export function createToolMarkupFilter() {
       buffer = '';
       return { dropped, text: '' };
     }
-    const found = MARKERS.map((marker) => buffer.indexOf(marker)).filter(
-      (index) => index !== -1
-    );
+    const found = [
+      ...MARKERS.map((marker) => buffer.indexOf(marker)),
+      buffer.search(GARBLED_TAG),
+    ].filter((index) => index !== -1);
     if (found.length > 0) {
       tripped = true;
       const at = Math.min(...found);

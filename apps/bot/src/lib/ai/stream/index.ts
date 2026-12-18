@@ -55,6 +55,8 @@ const ERROR_LOG_MAX_LENGTH = 800;
 export interface StreamTally {
   errors: string[];
   finishReasons: string[];
+  /** The model wrote a tool call as TEXT: that call never ran (#363). */
+  leakedToolMarkup: boolean;
   reasoningParts: number;
   textChars: number;
   timing?: StreamTiming;
@@ -195,6 +197,7 @@ export async function* renderStream({
   const tally: StreamTally = {
     errors: [],
     finishReasons: [],
+    leakedToolMarkup: false,
     reasoningParts: 0,
     textChars: 0,
     toolCalls: 0,
@@ -584,6 +587,7 @@ export async function* renderStream({
     yield chunk;
   }
   tally.timing = timer.summary();
+  tally.leakedToolMarkup = toolMarkup.leaked;
   logger.info(
     { ...context, ...tally, droppedTextDeltas },
     '[stream] attempt stream ended'

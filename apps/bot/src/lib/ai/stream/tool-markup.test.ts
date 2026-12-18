@@ -77,6 +77,28 @@ describe('createToolMarkupFilter', () => {
     expect(kept).toBe('a <b> tag and <input> here');
     expect(filter.leaked).toBe(false);
   });
+  test("catches GLM's own tool-call format (#363)", () => {
+    const filter = createToolMarkupFilter();
+    const split = filter.push(
+      'Writing the compose file now.\n<tool_call>writeFile<arg_key>content</arg_key><arg_value># signage'
+    );
+    expect(split.text).toBe('Writing the compose file now.\n');
+    expect(filter.leaked).toBe(true);
+  });
+
+  test('catches a garbled closing tag split across deltas (#363)', () => {
+    const filter = createToolMarkupFilter();
+    expect(filter.push('Rebuilding. <跂').text).toBe('Rebuilding. ');
+    expect(filter.push('/bash>cd /home/user').text).toBe('');
+    expect(filter.leaked).toBe(true);
+  });
+
+  test('a comparison with < is still released', () => {
+    const filter = createToolMarkupFilter();
+    expect(filter.push('if x <').text).toBe('if x ');
+    expect(filter.push(' 3 it fails').text).toBe('< 3 it fails');
+    expect(filter.leaked).toBe(false);
+  });
 });
 
 test('a reply quoting the thinking tag keeps the rest of its answer (#223)', () => {

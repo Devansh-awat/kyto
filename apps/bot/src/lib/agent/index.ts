@@ -1696,6 +1696,8 @@ async function executeTurn(
       let endedOnUpload = false;
       let attemptFinishReason: string | undefined;
       let attemptStreamError: StreamError | undefined;
+      // The model wrote a tool call into its reply text instead of calling it.
+      let attemptLeakedMarkup = false;
       // Trips if THIS model stops answering and starts looping (see degenerate.ts).
       const repetition = createRepetitionGuard();
       let degenerated = false;
@@ -2038,7 +2040,10 @@ async function executeTurn(
                 // A skip is a deliberate, successful "no reply".
                 skipped = true;
               },
-              onTally: recordTiming,
+              onTally: (tally) => {
+                recordTiming(tally);
+                attemptLeakedMarkup = tally.leakedToolMarkup;
+              },
               onTextDelta: (text) => {
                 producedText = true;
                 attemptText = true;
@@ -2246,6 +2251,22 @@ async function executeTurn(
         // `wait` it had called was still pending (issues #25, #31).
         if (controller.signal.aborted) {
           throw controller.signal.reason;
+        }
+
+        // The model wrote its tool call as TEXT (GLM's `<tool_call>…<arg_key>`,
+        // a garbled `<跂/bash>`): the stream filter kept the markup out of the
+        // reply, but the call never ran, and the narration before it counted as
+        // a reply, so the turn ended mid-task with the edit unmade and the
+        // person typing "continue" (#363, four times in one thread). The next
+        // model carries on from what was last sent, results included.
+        if (attemptLeakedMarkup && !skipped) {
+          logger.warn(
+            { attempt: attemptLog(currentAttempt), threadId },
+            '[agent] model wrote a tool call as text; continuing on the next model'
+          );
+          throw new StreamInterruptedError(
+            `Model ${currentAttempt.model} wrote a tool call as text instead of calling it, so the call never ran`
+          );
         }
 
         if (attemptStreamError && attemptFinishReason !== 'stop') {
