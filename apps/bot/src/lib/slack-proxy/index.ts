@@ -538,6 +538,7 @@ python/grep/jq afterwards instead of printing all of it.
   --max-threads N  fetch at most the newest N threads
 """
 import json, os, signal, sys, time, urllib.request, urllib.error
+from concurrent.futures import ThreadPoolExecutor
 from collections import Counter
 from datetime import datetime, timezone
 
@@ -545,6 +546,8 @@ PAGE = 999
 # Calls kept back for whatever the turn does after this walk.
 BUDGET_RESERVE = 10
 TOP_SENDERS = 100
+# Threads fetched at once: one at a time, 91 threads took 137s of round trips.
+THREAD_WORKERS = 6
 
 
 def usage(code):
@@ -715,37 +718,42 @@ def main(argv):
         if max_threads is not None:
             plan = min(plan, max_threads)
         if left is not None:
-            plan = min(plan, max(0, left - BUDGET_RESERVE))
+            plan = min(plan, max(0, left - BUDGET_RESERVE - THREAD_WORKERS))
         state["threads"] = {"withReplies": len(parents), "planned": plan, "fetched": 0, "notFetched": len(parents) - plan, "stoppedBecause": None}
         if plan < len(parents):
             why = "--max-threads" if max_threads is not None and plan == max_threads else f"the turn's Slack call budget ({left} calls left)"
             state["threads"]["stoppedBecause"] = f"{len(parents) - plan} older threads not fetched: {why}"
             print(f"threads: {len(parents)} with replies, fetching the newest {plan} ({why})", file=sys.stderr)
-        for parent in parents[:plan]:
-            got, cursor, failed = [], None, None
+        def fetch_thread(parent):
+            got, cursor = [], None
             while True:
                 args = {"channel": channel, "ts": parent["ts"], "limit": PAGE}
                 if cursor:
                     args["cursor"] = cursor
                 page = call("conversations.replies", args)
                 if not page.get("ok"):
-                    failed = page.get("error", "unknown error")
-                    break
+                    return got, page.get("error", "unknown error")
                 got.extend(m for m in page.get("messages", []) if m.get("ts") != parent["ts"])
                 cursor = (page.get("response_metadata") or {}).get("next_cursor")
                 if not (page.get("has_more") and cursor):
+                    return got, None
+
+        # Fetched in parallel (#347), written in the newest-first order as
+        # before; the rewrite below sorts everything anyway.
+        with ThreadPoolExecutor(max_workers=THREAD_WORKERS) as pool:
+            for parent, (got, failed) in zip(parents[:plan], pool.map(fetch_thread, parents[:plan])):
+                for reply in got:
+                    state["inThreads"][sender(reply)] += 1
+                    state["replies"] += 1
+                    handle.write(json.dumps(slim(reply), ensure_ascii=False) + "\\n")
+                handle.flush()
+                replies[parent["ts"]] = got
+                if failed:
+                    state["threads"]["stoppedBecause"] = failed
+                    state["threads"]["notFetched"] = len(parents) - state["threads"]["fetched"]
+                    pool.shutdown(wait=False, cancel_futures=True)
                     break
-            for reply in got:
-                state["inThreads"][sender(reply)] += 1
-                state["replies"] += 1
-                handle.write(json.dumps(slim(reply), ensure_ascii=False) + "\\n")
-            handle.flush()
-            replies[parent["ts"]] = got
-            if failed:
-                state["threads"]["stoppedBecause"] = failed
-                state["threads"]["notFetched"] = len(parents) - state["threads"]["fetched"]
-                break
-            state["threads"]["fetched"] += 1
+                state["threads"]["fetched"] += 1
     handle.close()
 
     # Finished: rewrite the file oldest first, each thread's replies after
