@@ -1,11 +1,6 @@
+import { createHash } from 'node:crypto';
 import nodePath from 'node:path/posix';
-import {
-  describeImages,
-  type ImageInput,
-  modelSupportsVision,
-  PRIMARY_ATTEMPT,
-  type SandboxContext,
-} from '@repo/ai';
+import type { ImageInput, SandboxContext } from '@repo/ai';
 import { tool } from 'ai';
 import { z } from 'zod';
 
@@ -14,7 +9,10 @@ import { z } from 'zod';
 // decodes bytes as text (garbage for a PNG), so this is the ONLY way the model
 // actually SEES a sandbox image: it hands the bytes to `pushImage`, and the
 // agent loop injects them as a user message on the next step (a tool RESULT
-// image is dropped to JSON by the openai-compatible providers).
+// image is dropped to JSON by the openai-compatible providers). A model that
+// can't see images gets the agent loop's description instead, so this tool
+// never calls a second model itself: asking one a question about pixels the
+// turn's own model already sees cost 2-4s for nothing (#328).
 
 const MAX_VISION_BYTES = 8 * 1024 * 1024;
 
@@ -43,20 +41,17 @@ export function viewImageTool({
   getSandboxContext: () => SandboxContext;
   pushImage: (image: ImageInput) => void;
 }) {
+  // The toolset is built per turn, so this lives exactly as long as the images
+  // the turn has shown the model. Keyed by content: the same screenshot saved
+  // under two names is still the same picture.
+  const seen = new Map<string, string>();
   return tool({
     description:
-      'Look at an image file in your sandbox so YOU can actually SEE it (a screenshot you took, a downloaded/generated image, an attachment on disk). readFile only gives you the raw bytes as text. Use THIS to view the picture. Supported: png, jpg, webp, gif. Pass `question` to ask something specific about it ("what does the error say?", "transcribe the text", "which cores are listed?"): you get ONLY the answer, which is much faster than a full description, so ask whenever you need a detail rather than a general impression. Checking candidates against something (is this the meme with that caption?) is a yes/no question, e.g. "Does the top text say X? Answer yes or no, then quote the top text.", with the candidates checked in parallel. Ask NEUTRAL questions about text: "transcribe every word on the label; write [unclear] for anything you cannot read", never "does it say Hack Club?": naming the expected words makes the vision model see them (it once "confirmed" Hack Club on a label reading MADE IN YANDA). For exact text, OCR it in bash first (`tesseract`). Leave `question` out for a full description. NOTE: this is for YOUR eyes only: it does NOT send or show the image to anyone in Slack. When the user asks you to SEND/SHOW/SHARE a picture, use uploadFile, not this.',
+      'Look at an image file in your sandbox so YOU can actually SEE it (a screenshot you took, a downloaded/generated image, an attachment on disk). readFile only gives you the raw bytes as text. Supported: png, jpg, webp, gif. The image arrives on your next step; look at it yourself. An image you already viewed this turn is still in front of you, so viewing it again is refused. For exact text, OCR it in bash (`tesseract`) as well: models misread small text. NOTE: this is for YOUR eyes only: it does NOT send or show the image to anyone in Slack. When the user asks you to SEND/SHOW/SHARE a picture, use uploadFile, not this.',
     inputSchema: z.object({
       path: z.string().describe('Path to the image file in the sandbox.'),
-      question: z
-        .string()
-        .max(500)
-        .optional()
-        .describe(
-          'A specific question about the image; only its answer comes back.'
-        ),
     }),
-    execute: async ({ path, question }) => {
+    execute: async ({ path }) => {
       const context = getSandboxContext();
       const resolved = resolvePath(context, path);
       const mediaType = mediaTypeFromPath(resolved);
@@ -77,30 +72,20 @@ export function viewImageTool({
           viewing: false,
         };
       }
+      const hash = createHash('sha256').update(bytes).digest('hex');
+      const earlier = seen.get(hash);
+      if (earlier) {
+        return {
+          error: `You already viewed this image this turn (as ${earlier}); it is still in your context above. Look at it there instead of loading it again.`,
+          viewing: false,
+        };
+      }
+      seen.set(hash, path);
       const image: ImageInput = {
         bytes: new Uint8Array(bytes),
         mediaType,
         path,
       };
-      // A text-only primary (deepseek-v4-flash) 404s on image input, so it can
-      // never be shown the pixels. Describe the image with Gemini and hand back
-      // the text right now instead of queuing it for a vision step that would
-      // fail. Falls through to the normal vision path if description is
-      // unavailable (no Gemini key) or fails.
-      // …and even a vision-capable primary gets the described path when it asked
-      // a specific QUESTION: the vision model reads the pixels properly, which
-      // is the point of "ask gemini what text is in the picture".
-      const needsDescription =
-        !modelSupportsVision(PRIMARY_ATTEMPT.model) || Boolean(question);
-      if (needsDescription) {
-        const description = await describeImages({
-          images: [image],
-          question,
-        });
-        if (description) {
-          return { description, path, question, viewing: true };
-        }
-      }
       pushImage(image);
       return {
         note: 'Loaded: you will see this image on your next step.',

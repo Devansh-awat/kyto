@@ -1,7 +1,5 @@
-// Describe images as text: for a text-only model, and for `viewImage` with a
-// specific question (a dedicated look at the pixels answers it better than the
-// turn's model glancing at the image mid-task). Runs on haiku or luna like every
-// non-turn call (never mercury, which is text-only), Gemini behind them.
+// Describe images as text for a model that can't see them (and for
+// `lookupEmoji`'s question). Runs on the cheap non-turn rungs, Gemini behind.
 
 import { type ImageInput, streamAttempt } from './agent';
 import {

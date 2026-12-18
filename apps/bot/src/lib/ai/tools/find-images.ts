@@ -57,7 +57,7 @@ export function findImagesTool({
 }) {
   return tool({
     description:
-      "List the images posted in a Slack channel, newest first, by who posted them and when: for 'find the image/meme/screenshot X posted in #c'. Search can't see inside images, so use this instead of searchSlack loops, then download candidates with getFile and check them with viewImage and a yes/no question, in parallel. Only channels the person asking can read.",
+      "List the images posted in a Slack channel, newest first, by who posted them and when: for 'find the image/meme/screenshot X posted in #c'. Search can't see inside images, so use this instead of searchSlack loops, then download candidates with getFile and look at them with viewImage, in parallel. Only channels the person asking can read.",
     inputSchema: z.object({
       channelId: z
         .string()
