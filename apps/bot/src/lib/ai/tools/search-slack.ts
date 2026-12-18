@@ -52,6 +52,45 @@ function tsIso(ts: string | null | undefined): string | undefined {
 const OR_SPLIT = /\s+OR\s+(?=(?:[^"]*"[^"]*")*[^"]*$)/;
 const MAX_OR_PARTS = 8;
 
+// #299: a follow-up turn re-ran its previous turn's searches, paying for the
+// same result again and sometimes getting FEWER hits, which read as "the
+// channel has nothing on it". A search is remembered for the thread, per asker
+// (they search with their own token), and reused across its turns, but only
+// once a newest-first search for the same words finds nothing posted since: a
+// follow-up often means "look again, it changed".
+const CROSS_TURN_MS = 10 * 60 * 1000;
+const MS_PER_MINUTE = 60 * 1000;
+const crossTurn = new Map<string, { at: number; result: object }>();
+const hitTimesSchema = z.object({
+  messages: z.array(z.object({ ts: z.string().optional() })).optional(),
+  perTerm: z
+    .array(
+      z.object({
+        messages: z.array(z.object({ ts: z.string().optional() })).optional(),
+      })
+    )
+    .optional(),
+});
+
+/** The newest hit's time in ms, or 0 for a result with no hits. */
+function newestHitMs(result: unknown): number {
+  const parsed = hitTimesSchema.safeParse(result);
+  if (!parsed.success) {
+    return 0;
+  }
+  let newest = 0;
+  for (const hit of [
+    ...(parsed.data.messages ?? []),
+    ...(parsed.data.perTerm ?? []).flatMap((term) => term.messages ?? []),
+  ]) {
+    const ms = Number(hit.ts) * MS_PER_SECOND;
+    if (Number.isFinite(ms) && ms > newest) {
+      newest = ms;
+    }
+  }
+  return newest;
+}
+
 const contextMessageSchema = z
   .looseObject({
     text: z.string().nullish(),
@@ -257,28 +296,69 @@ export function searchSlackTool({ message }: { message: Message }) {
           'Search text. Supports Slack modifiers like from:@user, in:#channel, in:@user (DM), has:link, has:star, before:2026-01-01, after:2026-01-01, is:thread, filename:name, ext:filetype. Slack has no OR: `a OR b` here runs one search per term and returns perTerm.'
         ),
     }),
-    execute: rememberRepeatReads(async ({ cursor, order, query: asked }) => {
-      const parts = cursor?.trim() ? [] : asked.split(OR_SPLIT);
-      if (parts.length < 2) {
-        return searchOnce({ cursor, order, query: asked });
+    execute: rememberRepeatReads(async ({ cursor, order, query }) => {
+      if (cursor?.trim()) {
+        return search({ cursor, order, query });
       }
-      const searched = parts.slice(0, MAX_OR_PARTS);
-      const results = await Promise.all(
-        searched.map(async (part) => ({
-          part,
-          result: await searchOnce({ order, query: part.trim() }),
-        }))
-      );
-      return {
-        note: `Slack search has no OR: this ran one search per term${parts.length > MAX_OR_PARTS ? ` (the first ${MAX_OR_PARTS}; ${parts.slice(MAX_OR_PARTS).join(', ')} not searched)` : ''}. perTerm says what each found; page one term on with its own nextCursor.`,
-        perTerm: results.map(({ part, result }) => ({
-          query: part.trim(),
-          ...result,
-        })),
-        success: results.some(({ result }) => result.success),
-      };
+      const key = `${message.threadId} ${message.author.userId} ${order ?? ''} ${query}`;
+      const remembered = crossTurn.get(key);
+      if (remembered && Date.now() - remembered.at < CROSS_TURN_MS) {
+        const latest = await search({ order: 'newest', query }).catch(
+          () => undefined
+        );
+        if (latest?.success && newestHitMs(latest) <= remembered.at) {
+          const minutes = Math.max(
+            1,
+            Math.round((Date.now() - remembered.at) / MS_PER_MINUTE)
+          );
+          return {
+            ...remembered.result,
+            repeat: `Same search as an earlier turn in this thread ${minutes}m ago, and nothing matching it was posted since (checked just now), so this is that result again. Use it; don't re-run it.`,
+          };
+        }
+      }
+      const result = await search({ order, query });
+      if (result.success) {
+        for (const [stale, entry] of crossTurn) {
+          if (Date.now() - entry.at >= CROSS_TURN_MS) {
+            crossTurn.delete(stale);
+          }
+        }
+        crossTurn.set(key, { at: Date.now(), result });
+      }
+      return result;
     }),
   });
+
+  async function search({
+    cursor,
+    order,
+    query: asked,
+  }: {
+    cursor?: string;
+    order?: 'newest' | 'oldest';
+    query: string;
+  }) {
+    const parts = cursor?.trim() ? [] : asked.split(OR_SPLIT);
+    if (parts.length < 2) {
+      return searchOnce({ cursor, order, query: asked });
+    }
+    const searched = parts.slice(0, MAX_OR_PARTS);
+    const results = await Promise.all(
+      searched.map(async (part) => ({
+        part,
+        result: await searchOnce({ order, query: part.trim() }),
+      }))
+    );
+    return {
+      note: `Slack search has no OR: this ran one search per term${parts.length > MAX_OR_PARTS ? ` (the first ${MAX_OR_PARTS}; ${parts.slice(MAX_OR_PARTS).join(', ')} not searched)` : ''}. perTerm says what each found; page one term on with its own nextCursor.`,
+      perTerm: results.map(({ part, result }) => ({
+        query: part.trim(),
+        ...result,
+      })),
+      success: results.some(({ result }) => result.success),
+    };
+  }
 
   async function searchOnce({
     cursor,
