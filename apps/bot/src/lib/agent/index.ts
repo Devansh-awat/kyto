@@ -8,6 +8,7 @@ import {
   gatewayAttempt,
   HACKCLUB_PROVIDER,
   LEADERBOARD_FALLBACK,
+  learnImageRefusal,
   MAX_STEPS,
   MERCURY_MODEL,
   type ModelAttempt,
@@ -1359,10 +1360,14 @@ async function executeTurn(
     // 404s, and a failed one silently falls back to sending the raw images.
     let visionDescription: string | null = null;
     let modelImages = attachmentImages;
-    if (
-      attachmentImages.length > 0 &&
-      !modelSupportsVision(PRIMARY_ATTEMPT.model)
-    ) {
+    // The model the router will actually lead with, not always the primary: an
+    // own-first key's model, or a pinned one (#371).
+    const leadingModel = (
+      (routing.ownFirst ? routing.own[0] : undefined) ??
+      chosenAttempt ??
+      PRIMARY_ATTEMPT
+    ).model;
+    if (attachmentImages.length > 0 && !modelSupportsVision(leadingModel)) {
       visionDescription = await describeImages({
         images: attachmentImages,
         signal: controller.signal,
@@ -2894,6 +2899,18 @@ async function executeTurn(
             });
           }
           throw error;
+        }
+        if (
+          errorStatus(error) === 404 &&
+          learnImageRefusal({
+            errorText: deepErrorText(error),
+            model: currentAttempt.model,
+          })
+        ) {
+          logger.info(
+            { model: currentAttempt.model, threadId },
+            '[agent] model refuses image input; describing images for it from now on'
+          );
         }
         if (!retryAttempt) {
           noModelLeft = true;

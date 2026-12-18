@@ -167,9 +167,33 @@ const mebboAttempts: ModelAttempt[] = env.MEBBO_API_KEY
 // Mercury 3 takes text only (its OpenRouter `input_modalities`).
 const TEXT_ONLY_MODELS = new Set<string>([FORMER_PRIMARY_MODEL, MERCURY_MODEL]);
 
+// Text-only models learned at runtime. The static set can't know a BYOK model
+// id: an own-first `z-ai/glm-5.3:free` 404'd "No endpoints found that support
+// image input" on every screenshot, and fell back each time (#371). Once seen,
+// its images are described for it (agent.ts `textOnly`) instead. In memory: a
+// restart relearns it with one failed attempt.
+const learnedTextOnly = new Set<string>();
+const IMAGE_INPUT_REFUSAL =
+  /support image input|Filter by Image Support|does not support image/i;
+
 /** True unless the model's endpoint is known to reject image input. */
 export function modelSupportsVision(model: string): boolean {
-  return !TEXT_ONLY_MODELS.has(model);
+  return !(TEXT_ONLY_MODELS.has(model) || learnedTextOnly.has(model));
+}
+
+/** Remember the model as text-only if `errorText` is an image-input refusal. */
+export function learnImageRefusal({
+  errorText,
+  model,
+}: {
+  errorText: string;
+  model: string;
+}): boolean {
+  if (!IMAGE_INPUT_REFUSAL.test(errorText) || learnedTextOnly.has(model)) {
+    return false;
+  }
+  learnedTextOnly.add(model);
+  return true;
 }
 
 // A vision-capable Gemini attempt (owner's key, a quota separate from HackClub's

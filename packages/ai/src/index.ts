@@ -27,6 +27,7 @@ export {
   MAX_OUTPUT_TOKENS,
   MERCURY_MODEL,
   type ModelAttempt,
+  learnImageRefusal,
   modelSupportsVision,
   PRIMARY_ATTEMPT,
   PRIMARY_MODEL,
