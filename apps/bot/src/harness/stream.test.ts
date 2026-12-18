@@ -187,4 +187,87 @@ describe('streamed reply text', () => {
     });
     expect([...messages.values()].join('')).toBe('one\n\ntwothree');
   });
+
+  test('a card streams between the text around it, not after the reply', async () => {
+    const { harness } = fakeSlack({ limit: 12_000 });
+    const sent: unknown[] = [];
+    const record = (args: object) => {
+      sent.push(
+        ...('chunks' in args && Array.isArray(args.chunks) ? args.chunks : [])
+      );
+      return Promise.resolve({ ok: true, ts: '1.000' });
+    };
+    spyOn(harness.webClient.chat, 'startStream').mockImplementation(record);
+    spyOn(harness.webClient.chat, 'appendStream').mockImplementation((args) => {
+      sent.push(
+        ...('chunks' in args && Array.isArray(args.chunks) ? args.chunks : [])
+      );
+      return Promise.resolve({ ok: true });
+    });
+    const card = {
+      blocks: [{ type: 'divider' }],
+      fallback: 'weekly totals',
+      type: 'blocks' as const,
+    };
+    async function* chunks() {
+      for await (const part of ['before\n', card, 'after\n']) {
+        yield part;
+      }
+    }
+    await harness.stream('slack:C1:1.000', chunks(), {
+      recipientTeamId: 'T1',
+      recipientUserId: 'U1',
+    });
+    const cardAt = sent.findIndex(
+      (chunk) => (chunk as { type?: string }).type === 'blocks'
+    );
+    expect(cardAt).toBeGreaterThanOrEqual(0);
+    // Slack is never sent kyto's own fallback field.
+    expect(JSON.stringify(sent[cardAt])).not.toContain('fallback');
+  });
+
+  test('a card Slack refuses goes out as its text form', async () => {
+    const { harness } = fakeSlack({ limit: 12_000 });
+    let text = '';
+    const refuseBlocks = (args: object) => {
+      const chunks: unknown[] =
+        'chunks' in args && Array.isArray(args.chunks) ? args.chunks : [];
+      if (JSON.stringify(chunks).includes('"type":"blocks"')) {
+        return Promise.reject(
+          new Error('An API error occurred: invalid_blocks')
+        );
+      }
+      for (const chunk of chunks) {
+        text += (chunk as { text?: string }).text ?? '';
+      }
+      return Promise.resolve({ ok: true, ts: '1.000' });
+    };
+    spyOn(harness.webClient.chat, 'startStream').mockImplementation(
+      refuseBlocks
+    );
+    spyOn(harness.webClient.chat, 'appendStream').mockImplementation(
+      refuseBlocks
+    );
+    spyOn(harness.webClient.chat, 'stopStream').mockImplementation(
+      refuseBlocks
+    );
+    async function* chunks() {
+      for await (const part of [
+        'before\n',
+        {
+          blocks: [{ type: 'divider' }],
+          fallback: 'weekly totals',
+          type: 'blocks' as const,
+        },
+        'after\n',
+      ]) {
+        yield part;
+      }
+    }
+    await harness.stream('slack:C1:1.000', chunks(), {
+      recipientTeamId: 'T1',
+      recipientUserId: 'U1',
+    });
+    expect(text).toBe('before\n\nweekly totals\n\nafter');
+  });
 });

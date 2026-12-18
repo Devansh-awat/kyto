@@ -1913,6 +1913,19 @@ export class SlackHarness {
           }
           continue;
         }
+        if (chunk.type === 'blocks' && chunk.fallback) {
+          const { fallback, ...blocks } = chunk;
+          await pushCard(blocks);
+          // Refused now or latched text-only earlier: a card is part of the
+          // answer, so its text form goes instead of nothing.
+          if (!structuredSupported) {
+            // No card landed between the texts, so keep the paragraph break
+            // pushCard's blank-line trimming would eat.
+            afterCard = !currentHasContent;
+            await pushText(`\n\n${fallback}\n\n`);
+          }
+          continue;
+        }
         await pushCard(chunk);
       }
     } catch (error) {

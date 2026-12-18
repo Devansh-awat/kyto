@@ -59,8 +59,11 @@ export type StreamChunk =
       type: 'task_update';
     }
   | { text: string; type: 'markdown_text' }
-  /** Block Kit inside a streamed message (an underlined line's rich_text). */
-  | { blocks: unknown[]; type: 'blocks' };
+  /**
+   * Block Kit inside a streamed message (an underlined line's rich_text, a
+   * card). `fallback` is streamed as text when Slack won't take the blocks.
+   */
+  | { blocks: unknown[]; fallback?: string; type: 'blocks' };
 
 type PostFile =
   | { data: Uint8Array; filename: string }

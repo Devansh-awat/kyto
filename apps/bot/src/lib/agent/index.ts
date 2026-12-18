@@ -3158,6 +3158,7 @@ async function executeTurn(
     const segmenter = createSegmenter();
     // ```spec fences come out of the reply text here and go up as cards.
     const cardText = createCardExtractor();
+    let cardsStreamed = 0;
     let pending = await nextRendered();
     while (!pending.done) {
       segmenter.newMessage();
@@ -3195,8 +3196,15 @@ async function executeTurn(
             continue;
           }
           if (typeof value === 'string') {
+            const specsBefore = cardText.specs.length;
             reply?.append(cardText.push(value));
-            const text = reply?.release({ force: false }) ?? '';
+            // A fence just closed: everything before it goes out now, so the
+            // card lands where the model put it, not under the whole reply.
+            const cardReady = cardText.specs.length > specsBefore;
+            const text =
+              reply?.release(
+                cardReady ? { beforeCard: true, force: true } : { force: false }
+              ) ?? '';
             pending = await nextRendered();
             if (hasBroadcastToken(text)) {
               broadcast = text;
@@ -3207,6 +3215,7 @@ async function executeTurn(
               segmentHasText = true;
               yield text;
             }
+            yield* streamCards();
             if (reply?.streamedFull()) {
               yield* closeMessage();
               return;
@@ -3237,6 +3246,10 @@ async function executeTurn(
         } else if (rest) {
           segmentHasText = true;
           yield rest;
+        }
+        // A fence the model never closed still holds a card.
+        if (!broadcast) {
+          yield* streamCards();
         }
         const close = reply?.endMessage();
         if (close) {
@@ -3294,7 +3307,9 @@ async function executeTurn(
           });
       }
     }
-    for (const spec of cardText.specs) {
+    // Only a card a broadcast reply cut off is left: that reply is posted, not
+    // streamed, so its card follows it.
+    for (const spec of cardText.specs.slice(cardsStreamed)) {
       const card = renderCard(spec);
       if (!card) {
         logger.warn(
@@ -3308,6 +3323,25 @@ async function executeTurn(
         .catch((error: unknown) => {
           logger.warn({ err: error, threadId }, '[agent] card post failed');
         });
+    }
+
+    // Each finished ```spec fence as Block Kit in the stream, at its place in
+    // the reply. The plain-text fallback is what a stream that can't take
+    // blocks shows instead.
+    function* streamCards(): Generator<StreamChunk> {
+      while (cardsStreamed < cardText.specs.length) {
+        const spec = cardText.specs[cardsStreamed] ?? '';
+        cardsStreamed += 1;
+        const card = renderCard(spec);
+        if (!card) {
+          logger.warn(
+            { spec: spec.slice(0, 500), threadId },
+            '[agent] a spec fence was not a valid card; dropped'
+          );
+          continue;
+        }
+        yield { blocks: card.blocks, fallback: card.fallback, type: 'blocks' };
+      }
     }
 
     function* closeMessage(): Generator<StreamChunk | string> {
