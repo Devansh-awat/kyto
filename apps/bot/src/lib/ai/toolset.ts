@@ -277,11 +277,11 @@ const SLACK_READ_TOOLS = new Set([
 const SLACK_TOOL_BUDGET = 120;
 // Research turns ran away: 100+ calls on a one-fact question, 13 minutes of
 // searching for what the first hit already stated. At these counts the next
-// result carries a "stop if you have it" note; the turn's own ceiling then
-// takes the tools away so the next step can only write.
+// result carries a "stop if you have it" note. A main turn has NO call ceiling
+// (owner's call 2026-12-18): the 100-call one cut real build turns off and its
+// emptied tool list made the model invent "the sandbox stopped responding"
+// (#365). Subagents keep theirs.
 const TOOL_CALL_CHECKPOINTS = [25, 60];
-/** A main turn's tool calls before it must answer with what it has. */
-export const TURN_TOOL_CEILING = 100;
 // Two searches sharing this much of their words are the same search reworded.
 const NEAR_DUPLICATE_SIMILARITY = 0.75;
 const SEARCH_TOOLS = new Set(['searchSlack', 'searchWeb']);
@@ -1447,12 +1447,10 @@ export async function buildTools({
   const used = (name: string) => usage.has(name);
 
   return {
-    // Past the ceiling no tool is offered at all, so the next step can only
-    // write (refusing each call let a model spend steps on refusals).
-    activeTools: () =>
-      maxToolCalls !== undefined && totalCalls >= maxToolCalls
-        ? []
-        : [...active],
+    // Tools stay offered past a subagent's ceiling: an empty list made the
+    // next call a NoSuchToolError ("Available tools: ."), which the model read
+    // as a broken sandbox (#365). The refusal in `execute` says why instead.
+    activeTools: () => [...active],
     close: async () => {
       const called = [...usage.keys()];
       logger.info(

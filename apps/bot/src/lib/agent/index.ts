@@ -129,7 +129,7 @@ import {
   type Escalation,
   rememberUpgrade,
 } from '@/lib/ai/tools/upgrade-model';
-import { buildTools, TURN_TOOL_CEILING } from '@/lib/ai/toolset';
+import { buildTools } from '@/lib/ai/toolset';
 import { runQueuedTurn } from '@/lib/ai/turn-queue';
 import {
   CODING_UNAVAILABLE_NOTE,
@@ -1226,7 +1226,6 @@ async function executeTurn(
         }),
       getSandboxContext: () => sandboxContext,
       guardCodeTool: codingMonitor.guardTool,
-      maxToolCalls: TURN_TOOL_CEILING,
       message: turnMessage,
       onOutputOnly: () => {
         outputOnly = true;
