@@ -99,8 +99,58 @@ export function cachedDeadness(now = Date.now()): {
   return { providers: live(deadTiers, now), rungs: live(deadRungs, now) };
 }
 
+// A person's own model that an upstream is rate-limiting. Unlike kyto's rungs
+// a 429 IS remembered here, briefly, per person: an OpenRouter `:free` model in
+// a shared pool 429'd nine times in a day for one person, each turn led with it
+// again and threw minutes of tool work away when it died (#370). It still runs,
+// just after kyto's chain instead of before it, until the cooldown passes.
+const OWN_COOLING_MS = 10 * 60 * 1000;
+const coolingOwn = new Map<string, Entry>();
+const RATE_LIMITED =
+  /rate.?limit|overloaded|too many requests|temporarily unavailable/i;
+
+/** Is this own-key failure a rate limit worth cooling the rung down for? */
+export function isRateLimited({
+  errorText,
+  status,
+}: {
+  errorText: string;
+  status: number | undefined;
+}): boolean {
+  return status === 429 || RATE_LIMITED.test(errorText);
+}
+
+export function markOwnCooling({
+  key,
+  now = Date.now(),
+  reason,
+  userId,
+}: {
+  key: string;
+  now?: number;
+  reason: string;
+  userId: string;
+}): void {
+  coolingOwn.set(`${userId}|${key}`, { reason, until: now + OWN_COOLING_MS });
+}
+
+/** The attempt keys of this person's own rungs that are cooling down. */
+export function coolingOwnKeys({
+  now = Date.now(),
+  userId,
+}: {
+  now?: number;
+  userId: string;
+}): string[] {
+  const prefix = `${userId}|`;
+  return live(coolingOwn, now)
+    .filter((entry) => entry.startsWith(prefix))
+    .map((entry) => entry.slice(prefix.length));
+}
+
 /** Forget everything (every rung was dead, so the cache must not strand a turn). */
 export function clearFallbackCache(): void {
   deadRungs.clear();
   deadTiers.clear();
+  coolingOwn.clear();
 }

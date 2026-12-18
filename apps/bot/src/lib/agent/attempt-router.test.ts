@@ -119,6 +119,20 @@ describe('createAttemptRouter', () => {
     expect(walk.next()?.model).toBe('luna');
   });
 
+  test('a rate-limited own key cools down: kyto leads, it is still tried last (#370)', () => {
+    const walk = router({
+      coolingOwn: [attemptKey(own)],
+      routing: { own: [own], ownFirst: true },
+    });
+    const seen: string[] = [];
+    for (let next = walk.next(); next; next = walk.next()) {
+      seen.push(next.model);
+      walk.markFailed(next);
+    }
+    expect(seen[0]).not.toBe('mine');
+    expect(seen.at(-1)).toBe('mine');
+  });
+
   test('shared-first uses own attempts as the last resort', () => {
     const walk = router({
       cached: {

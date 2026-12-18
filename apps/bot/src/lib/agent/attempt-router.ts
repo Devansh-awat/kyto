@@ -45,6 +45,7 @@ const HACKCLUB_OUTAGE_THRESHOLD = 1;
 export function createAttemptRouter({
   cached,
   codingWork,
+  coolingOwn = [],
   fallback,
   gateway,
   hackclubProvider,
@@ -55,6 +56,8 @@ export function createAttemptRouter({
 }: {
   /** What earlier turns found dead (lib/agent/fallback-cache). */
   cached: { providers: string[]; rungs: string[] };
+  /** Attempt keys of the person's own rungs cooling after a rate limit. */
+  coolingOwn?: string[];
   /** Read at every step: the coding monitor can flip it mid-turn. */
   codingWork: () => boolean;
   fallback: ModelAttempt[];
@@ -76,7 +79,13 @@ export function createAttemptRouter({
   /** Tried before the primary: a sticky upgrade or the thread's `--model`. */
   lead: ModelAttempt | undefined;
 }) {
-  const ownQueue = [...routing.own];
+  // A cooling own rung (fallback-cache, #370) goes to the very end: tried
+  // only once everything else is spent, never left out.
+  const cooling = new Set(coolingOwn);
+  const ownQueue = routing.own.filter((own) => !cooling.has(attemptKey(own)));
+  const coolingQueue = routing.own.filter((own) =>
+    cooling.has(attemptKey(own))
+  );
   let triedOwnFallback = false;
   let triedGateway = false;
   const failedKeys = new Set<string>(cached.rungs);
@@ -164,10 +173,10 @@ export function createAttemptRouter({
           triedOwnFallback = true;
           return ownFallback;
         }
-        return nextShared();
+        return nextShared() ?? coolingQueue.shift();
       }
       // Shared-first: kyto's models lead, the person's own are the last resort.
-      return nextShared() ?? ownQueue.shift();
+      return nextShared() ?? ownQueue.shift() ?? coolingQueue.shift();
     },
     /**
      * Forget what earlier turns remembered as dead. The cache must never be

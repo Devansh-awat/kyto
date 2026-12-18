@@ -58,8 +58,11 @@ import { alertOwnerOfFailure } from '@/lib/agent/failure-alert';
 import {
   cachedDeadness,
   clearFallbackCache,
+  coolingOwnKeys,
   isHardFailure,
+  isRateLimited,
   markAlive,
+  markOwnCooling,
   markRungDead,
   markTierDead,
 } from '@/lib/agent/fallback-cache';
@@ -1522,6 +1525,7 @@ async function executeTurn(
     const router = createAttemptRouter({
       cached,
       codingWork: () => codingMonitor.codingWork,
+      coolingOwn: coolingOwnKeys({ userId: message.author.userId }),
       fallback: LEADERBOARD_FALLBACK,
       gateway: gatewayAttempt,
       hackclubProvider: HACKCLUB_PROVIDER,
@@ -2815,6 +2819,21 @@ async function executeTurn(
             // See HACKCLUB_OUTAGE_THRESHOLD in lib/agent/attempt-router.
             router.markHackclubFailure();
           }
+        }
+        // A person's own model an upstream is rate-limiting cools down for a
+        // few minutes, so their next turns lead with kyto's chain (#370).
+        if (
+          routing.own.includes(currentAttempt) &&
+          isRateLimited({
+            errorText: thrownErrorText(error),
+            status: errorStatus(error),
+          })
+        ) {
+          markOwnCooling({
+            key: attemptKey(currentAttempt),
+            reason: errorMessage(error).slice(0, 200),
+            userId: message.author.userId,
+          });
         }
         // Remember a failure that will repeat on the next turn too. Only kyto's
         // own rungs: a person's key is theirs to fix, and recordByokOutcome
