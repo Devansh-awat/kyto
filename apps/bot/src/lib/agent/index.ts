@@ -2250,7 +2250,13 @@ async function executeTurn(
         // The watchdog's abort does not throw either: the stream just ends. A
         // turn that had already said "On it" then counted as handled and went
         // silent mid-task. Raise the timeout so it continues on the next model.
-        if (attemptAbort.signal.reason instanceof AttemptTimeoutError) {
+        // Same for the anti-coding switch: its abort ended the stream quietly
+        // too, so a turn flagged mid-task ended on its "let me probe…" line
+        // instead of moving to the model that may code (#369).
+        if (
+          attemptAbort.signal.reason instanceof AttemptTimeoutError ||
+          attemptAbort.signal.reason instanceof SwitchToCodingModelError
+        ) {
           throw attemptAbort.signal.reason;
         }
 
