@@ -1707,6 +1707,7 @@ async function executeTurn(
       let attemptStreamError: StreamError | undefined;
       // The model wrote a tool call into its reply text instead of calling it.
       let attemptLeakedMarkup = false;
+      let attemptUnfinishedCalls = 0;
       // Trips if THIS model stops answering and starts looping (see degenerate.ts).
       const repetition = createRepetitionGuard();
       let degenerated = false;
@@ -2052,6 +2053,7 @@ async function executeTurn(
               onTally: (tally) => {
                 recordTiming(tally);
                 attemptLeakedMarkup = tally.leakedToolMarkup;
+                attemptUnfinishedCalls = tally.unfinishedToolCalls;
               },
               onTextDelta: (text) => {
                 producedText = true;
@@ -2281,6 +2283,24 @@ async function executeTurn(
           );
           throw new StreamInterruptedError(
             `Model ${currentAttempt.model} wrote a tool call as text instead of calling it, so the call never ran`
+          );
+        }
+
+        // Tool calls still running when the stream ended: the provider cut the
+        // step, so their work never happened, yet any narration streamed
+        // before them made the attempt "handled" and the turn ended with six
+        // edits unmade (#361). The next model carries on from what was sent.
+        if (attemptUnfinishedCalls > 0 && !skipped) {
+          logger.warn(
+            {
+              attempt: attemptLog(currentAttempt),
+              threadId,
+              unfinished: attemptUnfinishedCalls,
+            },
+            '[agent] stream ended with tool calls still running; continuing on the next model'
+          );
+          throw new StreamInterruptedError(
+            `Model ${currentAttempt.model}'s stream ended while ${attemptUnfinishedCalls} tool call(s) were still running, so their work never landed`
           );
         }
 

@@ -62,6 +62,11 @@ export interface StreamTally {
   timing?: StreamTiming;
   toolCalls: number;
   toolResults: number;
+  /**
+   * Calls that got neither a result nor an error before the stream ended: the
+   * provider cut the step while they ran, so their work never landed (#361).
+   */
+  unfinishedToolCalls: number;
 }
 
 export interface StreamError {
@@ -202,7 +207,9 @@ export async function* renderStream({
     textChars: 0,
     toolCalls: 0,
     toolResults: 0,
+    unfinishedToolCalls: 0,
   };
+  const openToolCalls = new Set<string>();
   const timer = createStreamTimer();
 
   /**
@@ -365,6 +372,7 @@ export async function* renderStream({
           }
           toolInputs.set(part.toolCallId, part.input);
           tally.toolCalls += 1;
+          openToolCalls.add(part.toolCallId);
           onToolActivity?.(part.toolName);
           logger.info(
             {
@@ -404,6 +412,7 @@ export async function* renderStream({
             break;
           }
           tally.toolResults += 1;
+          openToolCalls.delete(part.toolCallId);
           // Kept as a literal, not @repo/ai's SKIP_TOOL_NAME: importing that pulls
           // the provider/env chain into this module and takes its tests with it.
           if (part.toolName === 'skip') {
@@ -465,6 +474,7 @@ export async function* renderStream({
             phantomToolCallIds.delete(part.toolCallId);
             break;
           }
+          openToolCalls.delete(part.toolCallId);
           const input = toolInputs.get(part.toolCallId);
           logger.warn(
             {
@@ -588,6 +598,7 @@ export async function* renderStream({
   }
   tally.timing = timer.summary();
   tally.leakedToolMarkup = toolMarkup.leaked;
+  tally.unfinishedToolCalls = openToolCalls.size;
   logger.info(
     { ...context, ...tally, droppedTextDeltas },
     '[stream] attempt stream ended'
