@@ -170,7 +170,7 @@ describe('read before write', () => {
 
   test('parallel edits to one file all land (#362)', async () => {
     const { context, dir } = localSandbox();
-    // A slow sandbox read that snapshots first, so unserialized edits would all
+    // A slow sandbox read that snapshots first, so edits not run one at a time would all
     // read the original.
     const read = context.session.readBinaryFile.bind(context.session);
     const slow = {

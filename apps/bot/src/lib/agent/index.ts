@@ -2604,12 +2604,15 @@ async function executeTurn(
           // A provider error is the reason when there was one: a free-tier 429
           // read as "truncated synthesis step" and sent the reader the wrong
           // way (#302).
+          if (attemptStreamError) {
+            throw new Error(
+              `Model ${currentAttempt.model} ended without a reply after a provider error (${attemptStreamError.status ?? 'stream error'}): ${attemptStreamError.message}`
+            );
+          }
           throw new Error(
-            attemptStreamError
-              ? `Model ${currentAttempt.model} ended without a reply after a provider error (${attemptStreamError.status ?? 'stream error'}): ${attemptStreamError.message}`
-              : attemptToolActivity
-                ? `Model ${currentAttempt.model} ran tools but ended without a reply (truncated synthesis step).`
-                : `Model ${currentAttempt.model} returned an empty response.`
+            attemptToolActivity
+              ? `Model ${currentAttempt.model} ran tools but ended without a reply (truncated synthesis step).`
+              : `Model ${currentAttempt.model} returned an empty response.`
           );
         }
         handledSteps = holder.calls;
