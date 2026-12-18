@@ -1325,12 +1325,15 @@ export async function buildTools({
           finishEffect?.(isFailedResult(result) ? 'failed' : 'done', result);
           // A follow-up the author sent mid-turn, or a note from the harness,
           // rides on whichever result comes back next; a result of another
-          // shape leaves it queued.
+          // shape leaves it queued. `skip` never carries: it ends the turn, so
+          // the model could never answer what rode on it, and the queue was
+          // already drained, so no follow-up turn started either (#316).
           const carries =
-            typeof result === 'string' ||
-            (typeof result === 'object' &&
-              result !== null &&
-              !Array.isArray(result));
+            name !== 'skip' &&
+            (typeof result === 'string' ||
+              (typeof result === 'object' &&
+                result !== null &&
+                !Array.isArray(result)));
           const steering = carries ? takeSteering?.() : undefined;
           const reminder = carries ? takeReminder?.() : undefined;
           let delivered: unknown = result;
