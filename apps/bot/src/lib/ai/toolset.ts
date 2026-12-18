@@ -145,7 +145,7 @@ import { textToSpeechTool } from './tools/text-to-speech';
 import { todoTool } from './tools/todo';
 import { type Escalation, upgradeModelTool } from './tools/upgrade-model';
 import { uploadFileTool } from './tools/upload-file';
-import { fetchUrlTool, getPermalinkTool } from './tools/url';
+import { fetchUrlsTool, fetchUrlTool, getPermalinkTool } from './tools/url';
 import { viewImageTool } from './tools/view-image';
 import { waitTool } from './tools/wait';
 import { cancelWakeTool, listWakesTool, wakeTool } from './tools/wake';
@@ -298,6 +298,7 @@ const SLACK_READ_REUSE_MS = 5 * 60 * 1000;
 const REUSED_READ_TOOLS = new Set([
   ...SLACK_READ_TOOLS,
   'fetchUrl',
+  'fetchUrls',
   'searchWeb',
 ]);
 
@@ -858,6 +859,7 @@ export async function buildTools({
 
   // Deferred: registered but hidden until loadTools names them.
   const deferred: Record<string, Tool> = {
+    fetchUrls: fetchUrlsTool({ getSandboxContext }),
     // Deferred 2026-11-22: not one call in the month before (1,249 turns).
     ...(memoriesOff
       ? {}

@@ -118,6 +118,11 @@ const GROUPS = {
     question: 'Does it ask for an AI image or picture to be generated?',
     tools: ['generateImage'],
   },
+  bulkFetch: {
+    question:
+      'Does doing it mean reading many separate web pages (about five or more URLs, e.g. every program, shop or project site in a list)?',
+    tools: ['fetchUrls'],
+  },
   imageHunt: {
     question:
       'Does it ask to find a specific image, meme, screenshot or picture someone posted in Slack?',

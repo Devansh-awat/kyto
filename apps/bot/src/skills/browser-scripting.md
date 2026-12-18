@@ -23,3 +23,5 @@ CRITICAL for anti-bot / captchas (Cloudflare Turnstile, reCAPTCHA, "verify you a
 
 
 A scripted run that stalls is a diagnosis, not a reason to re-run it. On a failed attempt, before anything else, write the failure state to the run log: a screenshot of the challenge area, the frame URLs, and whether the expected element (e.g. the `input[type=checkbox]` inside the `challenges.cloudflare.com` frame) exists. After 3 identical failures, stop re-running: look at what the page and any public scoreboard say works, and switch lane (another challenge type) or report the lane as dead. Don't spend more time or attempts on timing wrappers around a mechanism that has never succeeded.
+
+Reading MANY pages (a survey of 20+ sites) is not browser work: the sandbox has 1 GB, a headful loop over 40 sites crashed 15 of them, and the rendered text was worse than a plain fetch. Use `fetchUrls` (up to 40 at once, saved to files); a crashed page is a reason to fetch it over HTTP, not to re-render in batches.

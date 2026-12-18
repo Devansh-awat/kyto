@@ -353,6 +353,123 @@ async function readCapped(response: Response): Promise<string> {
   return text;
 }
 
+/** Write a fetched page's whole text to `pages/<host><path>.txt`. */
+async function savePage({
+  content,
+  context,
+  url,
+}: {
+  content: string;
+  context: SandboxContext;
+  url: string;
+}): Promise<string> {
+  const { hostname, pathname } = new URL(url);
+  const name = `${hostname}${pathname}`
+    .replaceAll(/[^\w.-]+/g, '_')
+    .replace(/_+$/, '')
+    .slice(0, 120);
+  const path = nodePath.join(
+    context.sessionWorkDir,
+    'pages',
+    `${name || 'page'}.txt`
+  );
+  await context.session.writeBinaryFile({
+    content: new TextEncoder().encode(content),
+    path,
+  });
+  return path;
+}
+
+const MAX_BULK_URLS = 40;
+const BULK_CONCURRENCY = 6;
+const BULK_URL_TIMEOUT_MS = 20_000;
+
+/**
+ * Many pages in one call, each saved whole to a file, only a table back. A
+ * 40-site survey had one URL per fetchUrl call, so kyto scripted a headful
+ * browser instead: 4 minutes of rendering on the 1 GB sandbox, 15 of 40 pages
+ * crashed, and the text was worse than the plain fetch (#305).
+ */
+export function fetchUrlsTool({
+  getSandboxContext,
+}: {
+  getSandboxContext: () => SandboxContext | undefined;
+}) {
+  return tool({
+    description: `Fetch up to ${MAX_BULK_URLS} web pages in ONE call, ${BULK_CONCURRENCY} at a time, each saved whole to pages/<host><path>.txt in the sandbox (same reader as fetchUrl, bot-walled and JavaScript pages included). You get back only a table: url, path, totalChars, via, or the error. Then grep the pages directory or readFile what you need. For a survey of many sites (every program's rules, every shop page) use this, never a browser loop.`,
+    inputSchema: z.object({
+      urls: z
+        .array(z.string().url())
+        .min(1)
+        .max(MAX_BULK_URLS)
+        .describe('The page URLs, whole.'),
+    }),
+    execute: async ({ urls }) => {
+      const context = getSandboxContext();
+      if (!context) {
+        return {
+          error:
+            'No sandbox in this turn, so pages cannot be saved; use fetchUrl one page at a time.',
+          success: false,
+        };
+      }
+      const unique = [...new Set(urls)];
+      const results: Record<string, unknown>[] = [];
+      let next = 0;
+      const worker = async (): Promise<void> => {
+        while (next < unique.length) {
+          const url = unique[next] ?? '';
+          next += 1;
+          try {
+            const page = await Promise.race([
+              fetchUrlText({ offset: 0, url, whole: true }),
+              new Promise<never>((_resolve, reject) =>
+                setTimeout(
+                  () =>
+                    reject(
+                      new Error(`no answer in ${BULK_URL_TIMEOUT_MS / 1000}s`)
+                    ),
+                  BULK_URL_TIMEOUT_MS
+                ).unref()
+              ),
+            ]);
+            const path = await savePage({
+              content: page.content,
+              context,
+              url,
+            });
+            results.push({
+              path,
+              totalChars: page.totalChars,
+              url,
+              via: page.via,
+            });
+          } catch (error) {
+            results.push({ error: errorMessage(error), url });
+          }
+        }
+      };
+      await Promise.all(
+        Array.from(
+          { length: Math.min(BULK_CONCURRENCY, unique.length) },
+          worker
+        )
+      );
+      const order = new Map(unique.map((url, index) => [url, index]));
+      results.sort(
+        (a, b) =>
+          (order.get(String(a.url)) ?? 0) - (order.get(String(b.url)) ?? 0)
+      );
+      const failed = results.filter((row) => 'error' in row).length;
+      return {
+        pages: results,
+        success: failed < results.length,
+        summary: `Saved ${results.length - failed} of ${results.length} pages${failed ? ` (${failed} failed)` : ''}.`,
+      };
+    },
+  });
+}
+
 export function fetchUrlTool({
   getSandboxContext,
 }: {
@@ -390,20 +507,7 @@ export function fetchUrlTool({
           );
         }
         const page = await fetchUrlText({ offset: 0, url, whole: true });
-        const { hostname, pathname } = new URL(url);
-        const name = `${hostname}${pathname}`
-          .replaceAll(/[^\w.-]+/g, '_')
-          .replace(/_+$/, '')
-          .slice(0, 120);
-        const path = nodePath.join(
-          context.sessionWorkDir,
-          'pages',
-          `${name || 'page'}.txt`
-        );
-        await context.session.writeBinaryFile({
-          content: new TextEncoder().encode(page.content),
-          path,
-        });
+        const path = await savePage({ content: page.content, context, url });
         return {
           contentType: page.contentType,
           lines: page.content.split('\n').length,
