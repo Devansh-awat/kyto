@@ -766,6 +766,7 @@ export async function buildTools({
     }),
     readConversationHistory: readConversationHistoryTool({
       askerUserId: authorUserId,
+      asUserAccount,
       currentThreadId: thread.id,
     }),
     getChannelInfo: getChannelInfoTool({

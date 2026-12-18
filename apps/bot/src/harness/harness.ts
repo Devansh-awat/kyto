@@ -770,7 +770,8 @@ export class SlackHarness {
       /**
        * Read with kyto's user-account session: a turn answering AS that
        * account, in a thread (its DMs above all) the app may not be in. Only
-       * ever for the thread that account was pinged in — never a tool's read.
+       * ever for the conversation that account was pinged in: the prompt's
+       * read, and readConversationHistory on that conversation only (#355).
        */
       asUserAccount?: boolean;
       /**

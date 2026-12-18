@@ -94,9 +94,12 @@ type ReadArgs = z.infer<typeof readSchema>;
 
 export function readConversationHistoryTool({
   askerUserId,
+  asUserAccount = false,
   currentThreadId,
 }: {
   askerUserId: string;
+  /** This turn answers AS kyto's user account (its DMs above all). */
+  asUserAccount?: boolean;
   currentThreadId: string;
 }) {
   const readOne = async ({
@@ -195,7 +198,21 @@ export function readConversationHistoryTool({
       () => undefined,
       (error: unknown) => error
     );
-    if (refusal) {
+    // A turn answering AS the user account, in a conversation only that
+    // account is in (a DM to it): every read went out with the app's token
+    // and came back channel_not_found, so kyto answered "does this do
+    // anything" blind (#355). The account may read back THIS conversation,
+    // the one it was pinged in and the asker is in, and nothing else.
+    // A turn answering AS the user account, in a conversation only that
+    // account is in (a DM to it): every read went out with the app's token
+    // and came back channel_not_found, so kyto answered "does this do
+    // anything" blind (#355). The account may read back THIS conversation,
+    // the one it was pinged in and the asker is in, and nothing else.
+    const accountRead =
+      Boolean(refusal) &&
+      asUserAccount &&
+      toRawSlackChannelId(chatChannelId) === current.channel;
+    if (refusal && !accountRead) {
       // kyto's bot can't read it (a DM, or a private channel it isn't in —
       // or one the asker isn't in). The asker's OWN token can read exactly
       // the conversations they are in, so asking for one of theirs is the
@@ -222,7 +239,7 @@ export function readConversationHistoryTool({
       };
     }
 
-    if (sinceTs && oldest) {
+    if (sinceTs && oldest && !accountRead) {
       return {
         ...(await readWindow({
           channelId: chatChannelId,
@@ -238,18 +255,28 @@ export function readConversationHistoryTool({
     // MAX_ALL_MESSAGES.
     const readThread = () =>
       slack.fetchMessages(`${chatChannelId}:${resolvedThreadTs}`, {
+        ...(accountRead ? { asUserAccount: true } : {}),
         cursor,
         limit: all ? MAX_ALL_MESSAGES : limit,
         ...(all ? { maxPages: ALL_PAGES } : {}),
         oldest,
       });
+    const readChannel = () =>
+      accountRead
+        ? slack.fetchMessages(chatChannelId, {
+            asUserAccount: true,
+            cursor,
+            limit,
+            oldest,
+          })
+        : slack.fetchChannelMessages(chatChannelId, {
+            cursor,
+            limit,
+            oldest,
+          });
     const result = await (resolvedThreadTs
       ? readThread()
-      : slack.fetchChannelMessages(chatChannelId, {
-          cursor,
-          limit,
-          oldest,
-        })
+      : readChannel()
     ).catch((error: unknown) => {
       // A bare thread_not_found read as "that thread is gone"; it is almost
       // always a channel or ts copied wrong from a link.
