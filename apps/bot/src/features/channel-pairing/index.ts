@@ -144,7 +144,10 @@ async function pairChannel({
   // per channel, from whichever arrived first.
   const otherWasThere = (await listKytoChannelIds(other)).includes(channelId);
   const otherId = other === 'app' ? slack.botUserId : slack.userAccountId;
-  if (otherId) {
+  // The other kyto usually brought this one in: inviting it back is a wasted
+  // call Slack refuses with `cant_invite_agent` when the app is the one asked
+  // for, logged as a failed invite.
+  if (otherId && !otherWasThere) {
     await invite({ channelId, inviter: joined, userId: otherId, who: other });
   }
   const owner = env.OWNER_USER_ID;

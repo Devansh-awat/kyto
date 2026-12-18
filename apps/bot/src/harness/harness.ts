@@ -152,6 +152,11 @@ const MESSAGE_TEXT_CHARS = 11_000;
 const MESSAGE_MAX_CARDS = 45;
 const SHRUNK_TITLE_CHARS = 200;
 const SHRUNK_BODY_CHARS = 1500;
+// A refused stream's reply is posted and then edited: one edit round per this
+// long at most, as chat.update is rate-limited.
+const PLAIN_EDIT_MS = 2000;
+// A posted plan holds up to MESSAGE_MAX_CARDS cards in one message's limits.
+const PLAIN_CARD_BODY_CHARS = 500;
 
 /** A card cut down to fit a message on its own. */
 function shrinkChunk(
@@ -1290,87 +1295,274 @@ export class SlackHarness {
     // Slack refused the stream itself (channel_type_not_supported in a private
     // channel, #126): the reply was written and then thrown away, with "the
     // reply above may be partial" under nothing. From then on the text goes out
-    // as ordinary messages instead, and the cards are dropped.
+    // as ordinary messages instead, posted and then edited as it grows.
     let refused = false;
     let refusedText = '';
-    const postRefusedText = async (): Promise<void> => {
+    // The plain message the refused reply's current text is going into, kept
+    // current with chat.update the way the stream would have been. Before
+    // this, a stream Slack refused only for the STREAMING calls
+    // (`restricted_action` on chat.startStream in a channel where
+    // chat.postMessage works, 2026-12-18) held every line until the turn
+    // ended: six silent minutes while kyto worked.
+    let liveTs: string | undefined;
+    // The app's own chat.postMessage was refused too (#172): the text waits
+    // for the end and goes out from kyto's account or by DM, cards dropped.
+    let appBlocked: { code: string; gone: boolean } | undefined;
+    // Task cards of a refused stream, as `plan` blocks in posted messages.
+    // A card's later updates go to the message that holds it.
+    type Card = Extract<StreamChunk, { type: 'task_update' }>;
+    interface PlainPlan {
+      dirty: boolean;
+      tasks: Map<string, Card>;
+      ts?: string;
+    }
+    const plainPlans: PlainPlan[] = [];
+    const planOfCard = new Map<string, PlainPlan>();
+    let currentPlan: PlainPlan | undefined;
+    // Reply text came after the current plan: the next card starts a new
+    // plan under it rather than growing the one above the text.
+    let textSincePlan = false;
+    let plainTimer: ReturnType<typeof setTimeout> | undefined;
+    let plainChain: Promise<void> = Promise.resolve();
+    let lastPlainEditAt = 0;
+    const identity = {
+      ...(options.username ? { username: options.username } : {}),
+      ...(options.iconEmoji ? { icon_emoji: options.iconEmoji } : {}),
+      ...(options.iconUrl ? { icon_url: options.iconUrl } : {}),
+    };
+    // apiCall: the typed postMessage has no overload for a markdown block
+    // with an optional thread.
+    const postAs = (client: WebClient, markdown: string) =>
+      client.apiCall('chat.postMessage', {
+        blocks: [{ text: markdown, type: 'markdown' }],
+        channel,
+        text: markdown.slice(0, NOTIFICATION_TEXT_CHARS),
+        ...(threadTs ? { thread_ts: threadTs } : {}),
+        ...(client === this.webClient ? identity : {}),
+      });
+    const richText = (text: string) => ({
+      elements: [
+        {
+          elements: [{ text: cut(text, PLAIN_CARD_BODY_CHARS), type: 'text' }],
+          type: 'rich_text_section',
+        },
+      ],
+      type: 'rich_text',
+    });
+    const planBlocks = (plan: PlainPlan) => {
+      const tasks = [...plan.tasks.values()];
+      const title = tasks.some((task) => task.status === 'in_progress')
+        ? 'Working'
+        : 'Done';
+      return {
+        blocks: filterOutboundDeep([
+          {
+            tasks: tasks.map((task) => ({
+              // No card is ever shown as `error` (see openCards below).
+              status: task.status === 'error' ? 'complete' : task.status,
+              task_id: task.id,
+              title: cut(task.title, SHRUNK_TITLE_CHARS),
+              ...(task.details ? { details: richText(task.details) } : {}),
+              ...(task.output ? { output: richText(task.output) } : {}),
+            })),
+            title,
+            type: 'plan',
+          },
+        ]),
+        text: title,
+      };
+    };
+    // Posts what is new and edits what changed: plans first, so a plan made
+    // before the current text is never posted under it.
+    const flushPlain = async (): Promise<void> => {
+      lastPlainEditAt = Date.now();
+      if (appBlocked) {
+        return;
+      }
+      for (const plan of plainPlans) {
+        if (!plan.dirty || appBlocked) {
+          continue;
+        }
+        plan.dirty = false;
+        const content = planBlocks(plan);
+        try {
+          if (plan.ts) {
+            await this.webClient.apiCall('chat.update', {
+              ...content,
+              channel,
+              ts: plan.ts,
+            });
+            continue;
+          }
+          const sent = await this.webClient.apiCall('chat.postMessage', {
+            ...content,
+            channel,
+            ...(threadTs ? { thread_ts: threadTs } : {}),
+            ...identity,
+          });
+          plan.ts = startedStreamSchema.safeParse(sent).data?.ts;
+          if (plan.ts) {
+            posted.push(plan.ts);
+          }
+          options.onNewMessage?.();
+        } catch (error) {
+          const gone = threadGoneCode(error);
+          const code = gone ?? cannotPostCode(error);
+          if (code && !plan.ts) {
+            appBlocked = { code, gone: Boolean(gone) };
+            return;
+          }
+          this.logger.warn(
+            { err: error },
+            '[harness] plain plan update failed'
+          );
+        }
+      }
       const text = refusedText;
-      refusedText = '';
-      currentTextChars = 0;
       if (!text.trim()) {
         return;
       }
-      // apiCall: the typed postMessage has no overload for a markdown block
-      // with an optional thread.
-      const postAs = (client: WebClient, markdown: string) =>
-        client.apiCall('chat.postMessage', {
-          blocks: [{ text: markdown, type: 'markdown' }],
-          channel,
-          text: markdown.slice(0, NOTIFICATION_TEXT_CHARS),
-          ...(threadTs ? { thread_ts: threadTs } : {}),
-          ...(client === this.webClient && options.username
-            ? { username: options.username }
-            : {}),
-          ...(client === this.webClient && options.iconEmoji
-            ? { icon_emoji: options.iconEmoji }
-            : {}),
-          ...(client === this.webClient && options.iconUrl
-            ? { icon_url: options.iconUrl }
-            : {}),
-        });
-      let sent: unknown;
       try {
-        sent = await postAs(this.webClient, text);
-      } catch (error) {
-        // The app may not post here at all (a channel that only lets some
-        // people post, #172): the bot-token retry failed the same way and the
-        // reply vanished while the turn logged complete. Kyto's account is a
-        // member wherever it heard the ping; failing that, the asker gets it in
-        // a DM. Either way a note says why.
-        const gone = threadGoneCode(error);
-        const code = gone ?? cannotPostCode(error);
-        if (!code) {
-          throw error;
-        }
-        this.logger.warn(
-          { channel, code },
-          '[harness] the app may not post here; sending the reply another way'
-        );
-        const account = this.userAccountClient;
-        // A deleted thread is gone for the account too: straight to the DM.
-        const viaAccount =
-          account && !gone
-            ? await postAs(
-                account,
-                `${text}\n\n${cannotPostNote({ code, via: 'account' })}`
-              ).catch((accountError: unknown) => {
-                this.logger.warn(
-                  { channel, err: accountError },
-                  '[harness] the account could not post there either'
-                );
-                return;
-              })
-            : undefined;
-        if (!viaAccount) {
-          const dm = await this.webClient.conversations.open({
-            users: options.recipientUserId,
-          });
-          await this.webClient.apiCall('chat.postMessage', {
-            blocks: [
-              {
-                text: `${cannotPostNote({ channel, code, via: 'dm' })}\n\n${text}`,
-                type: 'markdown',
-              },
-            ],
-            channel: dm.channel?.id ?? options.recipientUserId,
+        if (liveTs) {
+          await this.webClient.apiCall('chat.update', {
+            blocks: [{ text, type: 'markdown' }],
+            channel,
             text: text.slice(0, NOTIFICATION_TEXT_CHARS),
+            ts: liveTs,
           });
-          options.onNewMessage?.();
           return;
         }
-        sent = viaAccount;
+        const sent = await postAs(this.webClient, text);
+        liveTs = startedStreamSchema.safeParse(sent).data?.ts;
+        if (liveTs) {
+          posted.push(liveTs);
+        }
+        options.onNewMessage?.();
+      } catch (error) {
+        const gone = threadGoneCode(error);
+        const code = gone ?? cannotPostCode(error);
+        if (code && !liveTs) {
+          appBlocked = { code, gone: Boolean(gone) };
+          return;
+        }
+        this.logger.warn({ err: error }, '[harness] plain reply update failed');
       }
-      const ts = startedStreamSchema.safeParse(sent).data?.ts;
+    };
+    const queuePlainFlush = (): Promise<void> => {
+      // A failed round must not wedge every later one.
+      plainChain = plainChain.then(flushPlain).catch((error: unknown) => {
+        this.logger.warn({ err: error }, '[harness] plain reply flush failed');
+      });
+      return plainChain;
+    };
+    // At most one edit round per PLAIN_EDIT_MS: chat.update is rate-limited
+    // per channel, and a token-by-token reply would hit it at once.
+    const schedulePlainFlush = (): void => {
+      if (appBlocked || plainTimer) {
+        return;
+      }
+      plainTimer = setTimeout(
+        () => {
+          plainTimer = undefined;
+          queuePlainFlush().catch(() => undefined);
+        },
+        Math.max(0, lastPlainEditAt + PLAIN_EDIT_MS - Date.now())
+      );
+    };
+    const settlePlain = async (): Promise<void> => {
+      clearTimeout(plainTimer);
+      plainTimer = undefined;
+      await plainChain;
+    };
+    const plainCard = async (card: Card): Promise<void> => {
+      const known = planOfCard.get(card.id);
+      if (known) {
+        known.tasks.set(card.id, card);
+        known.dirty = true;
+        schedulePlainFlush();
+        return;
+      }
+      if (textSincePlan) {
+        // The text so far ends its message; the card goes under it.
+        await postRefusedText();
+        currentPlan = undefined;
+        textSincePlan = false;
+      }
+      if (!currentPlan || currentPlan.tasks.size >= MESSAGE_MAX_CARDS) {
+        currentPlan = { dirty: true, tasks: new Map() };
+        plainPlans.push(currentPlan);
+      }
+      currentPlan.tasks.set(card.id, card);
+      currentPlan.dirty = true;
+      planOfCard.set(card.id, currentPlan);
+      schedulePlainFlush();
+    };
+    // Ends the current plain text message with everything it holds.
+    const postRefusedText = async (): Promise<void> => {
+      await settlePlain();
+      if (!appBlocked) {
+        await queuePlainFlush();
+      }
+      const text = refusedText;
+      refusedText = '';
+      currentTextChars = 0;
+      const wasLive = liveTs;
+      liveTs = undefined;
+      if (wasLive || !text.trim()) {
+        return;
+      }
+      // Only text the app could not post is left here: it goes from kyto's
+      // account (a member wherever it heard the ping), failing that by DM to
+      // the asker, either way with a note saying why (#172).
+      if (!appBlocked) {
+        // The post failed some other way (logged by the flush): once more,
+        // letting that failure end the turn rather than lose the reply.
+        const sent = await postAs(this.webClient, text);
+        const ts = startedStreamSchema.safeParse(sent).data?.ts;
+        if (ts) {
+          posted.push(ts);
+        }
+        options.onNewMessage?.();
+        return;
+      }
+      const { code, gone } = appBlocked;
+      this.logger.warn(
+        { channel, code },
+        '[harness] the app may not post here; sending the reply another way'
+      );
+      const account = this.userAccountClient;
+      // A deleted thread is gone for the account too: straight to the DM.
+      const viaAccount =
+        account && !gone
+          ? await postAs(
+              account,
+              `${text}\n\n${cannotPostNote({ code, via: 'account' })}`
+            ).catch((accountError: unknown) => {
+              this.logger.warn(
+                { channel, err: accountError },
+                '[harness] the account could not post there either'
+              );
+              return;
+            })
+          : undefined;
+      if (!viaAccount) {
+        const dm = await this.webClient.conversations.open({
+          users: options.recipientUserId,
+        });
+        await this.webClient.apiCall('chat.postMessage', {
+          blocks: [
+            {
+              text: `${cannotPostNote({ channel, code, via: 'dm' })}\n\n${text}`,
+              type: 'markdown',
+            },
+          ],
+          channel: dm.channel?.id ?? options.recipientUserId,
+          text: text.slice(0, NOTIFICATION_TEXT_CHARS),
+        });
+        options.onNewMessage?.();
+        return;
+      }
+      const ts = startedStreamSchema.safeParse(viaAccount).data?.ts;
       if (ts) {
         posted.push(ts);
       }
@@ -1426,6 +1618,12 @@ export class SlackHarness {
         }));
     };
     const appendChunk = async (incoming: StreamChunk): Promise<void> => {
+      if (refused) {
+        if (incoming.type === 'task_update') {
+          await plainCard(incoming);
+        }
+        return;
+      }
       if (!structuredSupported) {
         return;
       }
@@ -1557,6 +1755,29 @@ export class SlackHarness {
             posted.push(streamer.ts);
           }
           await restartStreamer();
+          return;
+        }
+        // The stream never started because Slack refuses the STREAMING calls
+        // here, often in a channel where it takes chat.postMessage: the
+        // reply goes on as posted messages kept current with chat.update,
+        // cards included. Latched text-only instead, the stream that never
+        // opened held every line until the turn ended.
+        if (!streamer.ts && (cannotPostCode(error) || threadGoneCode(error))) {
+          this.logger.warn(
+            { err: error },
+            '[harness] Slack refused the stream; reply continues as plain messages'
+          );
+          refused = true;
+          structuredSupported = false;
+          // Text the never-started stream held came before this card.
+          refusedText += unflushedText;
+          unflushedText = '';
+          currentTextChars = refusedText.length;
+          currentHasContent = false;
+          textSincePlan = Boolean(refusedText.trim());
+          if (chunk.type === 'task_update') {
+            await plainCard(chunk);
+          }
           return;
         }
         structuredSupported = false;
@@ -1724,7 +1945,8 @@ export class SlackHarness {
     // Rotate to a fresh streamer before Slack expires the current one (see
     // STREAM_ROTATE_MS).
     const rotateIfStale = async (): Promise<void> => {
-      if (Date.now() - streamStartedAt < STREAM_ROTATE_MS) {
+      // Posted messages don't expire.
+      if (refused || Date.now() - streamStartedAt < STREAM_ROTATE_MS) {
         return;
       }
       await rotate();
@@ -1735,6 +1957,10 @@ export class SlackHarness {
       if (refused) {
         refusedText += text;
         currentTextChars += text.length;
+        if (text.trim()) {
+          textSincePlan = true;
+        }
+        schedulePlainFlush();
         return;
       }
       try {
@@ -1752,6 +1978,8 @@ export class SlackHarness {
           refusedText = unflushedText;
           unflushedText = '';
           currentTextChars = refusedText.length;
+          textSincePlan = Boolean(refusedText.trim());
+          schedulePlainFlush();
           if (streamer.ts) {
             // Closing its cards, or they stay in progress (#242).
             const closing = closingChunks([]).map((chunk) =>
@@ -1953,6 +2181,24 @@ export class SlackHarness {
         });
       }
       if (refused) {
+        // Cards still open are closed as done, unless the turn failed
+        // outright; what a cut-short turn settles them with goes first.
+        for (const chunk of (cutShort ? options.onRotate?.() : undefined) ??
+          []) {
+          if (chunk.type === 'task_update' && planOfCard.has(chunk.id)) {
+            await plainCard(chunk);
+          }
+        }
+        if (!failedOutright) {
+          for (const plan of plainPlans) {
+            for (const [id, task] of plan.tasks) {
+              if (task.status !== 'complete') {
+                plan.tasks.set(id, { ...task, status: 'complete' });
+                plan.dirty = true;
+              }
+            }
+          }
+        }
         await postRefusedText();
       } else {
         await stopStreamer({

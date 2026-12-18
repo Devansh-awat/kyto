@@ -270,4 +270,93 @@ describe('streamed reply text', () => {
     });
     expect(text).toBe('before\n\nweekly totals\n\nafter');
   });
+
+  test('a stream Slack refuses goes on as posted and edited messages, cards included', async () => {
+    const { harness } = fakeSlack({ limit: 12_000 });
+    // How Slack answers chat.startStream in a channel where it still takes
+    // chat.postMessage (2026-12-18).
+    const restricted = Object.assign(
+      new Error('An API error occurred: restricted_action'),
+      { data: { error: 'restricted_action', ok: false } }
+    );
+    spyOn(harness.webClient.chat, 'startStream').mockRejectedValue(restricted);
+    spyOn(harness.webClient.chat, 'appendStream').mockRejectedValue(restricted);
+    spyOn(harness.webClient.chat, 'stopStream').mockRejectedValue(restricted);
+    let next = 0;
+    const apiCall = spyOn(harness.webClient, 'apiCall').mockImplementation(
+      () => {
+        next += 1;
+        return Promise.resolve({ ok: true, ts: `9.${next}` });
+      }
+    );
+    async function* chunks() {
+      for await (const part of [
+        'reading the thread\n',
+        {
+          id: 'card-1',
+          status: 'in_progress' as const,
+          title: 'Parse entries',
+          type: 'task_update' as const,
+        },
+        {
+          id: 'card-1',
+          output: '140 people',
+          status: 'complete' as const,
+          title: 'Parse entries',
+          type: 'task_update' as const,
+        },
+        'here are the entries',
+      ]) {
+        yield part;
+      }
+    }
+    const posted = await harness.stream('slack:C1:1.000', chunks(), {
+      recipientTeamId: 'T1',
+      recipientUserId: 'U1',
+    });
+    const calls = apiCall.mock.calls.map(([method, args]) => ({
+      args: JSON.stringify(args),
+      method,
+    }));
+    const posts = calls.filter((call) => call.method === 'chat.postMessage');
+    // The text before the card, the card's plan, then the answer: in order.
+    expect(posts).toHaveLength(3);
+    expect(posts[0]?.args).toContain('reading the thread');
+    expect(posts[1]?.args).toContain('"type":"plan"');
+    expect(posts[1]?.args).toContain('140 people');
+    expect(posts[1]?.args).not.toContain('in_progress');
+    expect(posts[2]?.args).toContain('here are the entries');
+    expect(posted).toEqual(['9.1', '9.2', '9.3']);
+  });
+
+  test("a refused stream's text shows while the turn is still running", async () => {
+    const { harness } = fakeSlack({ limit: 12_000 });
+    const restricted = Object.assign(
+      new Error('An API error occurred: restricted_action'),
+      { data: { error: 'restricted_action', ok: false } }
+    );
+    spyOn(harness.webClient.chat, 'startStream').mockRejectedValue(restricted);
+    spyOn(harness.webClient.chat, 'appendStream').mockRejectedValue(restricted);
+    spyOn(harness.webClient.chat, 'stopStream').mockRejectedValue(restricted);
+    const apiCall = spyOn(harness.webClient, 'apiCall').mockImplementation(() =>
+      Promise.resolve({ ok: true, ts: '9.1' })
+    );
+    let postedMidTurn = 0;
+    async function* chunks() {
+      yield {
+        id: 'card-1',
+        status: 'in_progress' as const,
+        title: 'Read the thread',
+        type: 'task_update' as const,
+      };
+      yield 'still working on it';
+      await Bun.sleep(50);
+      postedMidTurn = apiCall.mock.calls.length;
+    }
+    await harness.stream('slack:C1:1.000', chunks(), {
+      recipientTeamId: 'T1',
+      recipientUserId: 'U1',
+    });
+    expect(postedMidTurn).toBeGreaterThan(0);
+  });
 });
