@@ -42,7 +42,11 @@ import logger from '@/lib/logger';
  * endpoint) is never shadowed by it.
  */
 
-const PROXY_TOKEN_TTL_MS = 60 * 60 * 1000;
+// A backstop only: every caller revokes its token when its turn or reminder
+// ends, and tokens live in memory, so a restart drops them all. At an hour, a
+// 71-minute build turn's `gh repo create` got a bare 404 and kyto told the
+// person GitHub was unreachable (#366).
+const PROXY_TOKEN_TTL_MS = 12 * 60 * 60 * 1000;
 const UPSTREAM_TIMEOUT_MS = 120_000;
 /** How much of a JSON write body to buffer for repo extraction. */
 const MAX_BUFFERED_BODY = 2 * 1024 * 1024;
@@ -532,6 +536,23 @@ export async function handleGithubProxy(
         headers: { 'WWW-Authenticate': 'Basic realm="kyto"' },
         status: 401,
       });
+    }
+    // A token was presented on a GitHub API path but isn't (or is no longer)
+    // valid. Falling through gave static hosting's plain-text 404, which gh
+    // reports as "Not Found" and the model read as GitHub being unreachable.
+    if (
+      presentedSecret(request) &&
+      [REST_PREFIX, GRAPHQL_PATH, UPLOADS_PREFIX].some((prefix) =>
+        pathname.startsWith(prefix)
+      )
+    ) {
+      return Response.json(
+        {
+          message:
+            "kyto's GitHub proxy token for this sandbox has expired or was revoked (the turn that issued it ended). This is not GitHub being down: the next turn gets a fresh one.",
+        },
+        { status: 401 }
+      );
     }
     return null;
   }

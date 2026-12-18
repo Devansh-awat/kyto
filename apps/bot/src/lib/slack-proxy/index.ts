@@ -64,9 +64,10 @@ const directoryArgs = z.object({
 // Where the proxy is mounted on the public sites server.
 const SLACK_PROXY_PREFIX = '/_slackapi/';
 
-// An hour, like the GitHub proxy's: a turn may run commands for 20 minutes
-// each, and a token that expired mid-turn turned `slack` into a silent 401.
-const PROXY_TOKEN_TTL_MS = 60 * 60 * 1000;
+// Twelve hours, like the GitHub proxy's: a backstop only, since every caller
+// revokes its token at the end of its turn. At an hour a long build turn lost
+// Slack access partway through (#366).
+const PROXY_TOKEN_TTL_MS = 12 * 60 * 60 * 1000;
 
 // Slack calls one turn's sandbox may make. A script paging every channel's
 // history in a loop would otherwise run the app into Slack's rate limits, which
