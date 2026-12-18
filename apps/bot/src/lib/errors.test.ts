@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { timeUntilUtcMidnight } from '@/lib/errors';
+import { agentErrorMessage, timeUntilUtcMidnight } from '@/lib/errors';
 
 describe('timeUntilUtcMidnight', () => {
   test("counts to Hack Club's UTC reset, not London's, in summer time", () => {
@@ -19,5 +19,28 @@ describe('timeUntilUtcMidnight', () => {
       hours: 24,
       minutes: 0,
     });
+  });
+});
+
+describe('agentErrorMessage', () => {
+  test("a crash in kyto's own code is called a bug, not a model outage", () => {
+    const text = agentErrorMessage({
+      error: new TypeError(
+        "Cannot read properties of undefined (reading 'id')"
+      ),
+    });
+    expect(text).toContain('something broke on my side (TypeError)');
+  });
+
+  test('a dropped connection is still a model failure', () => {
+    const text = agentErrorMessage({ error: new TypeError('fetch failed') });
+    expect(text).not.toContain('broke on my side');
+  });
+
+  test('rate limits say to wait a few minutes', () => {
+    const text = agentErrorMessage({
+      error: new Error('429 Too Many Requests'),
+    });
+    expect(text).toContain('rate-limited');
   });
 });

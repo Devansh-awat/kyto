@@ -113,6 +113,29 @@ const CONTEXT_ERROR_PATTERN =
 const PROVIDER_TIMEOUT_PATTERN =
   /\b(5\d\d|gateway time-out|gateway timeout|cloudflare|timeout occurred|origin_response_timeout)\b/i;
 
+const NETWORK_ERROR_PATTERN =
+  /fetch failed|network|socket|ECONN|ETIMEDOUT|terminated|connection/i;
+
+// Why every model failed, read off the last one's error: out of credits and
+// rate-limited say "wait", anything else just "none answered".
+const RATE_LIMIT_PATTERN =
+  /\b(429|rate.?limit|too many requests|resource.?exhausted|overloaded)\b/i;
+
+/**
+ * A throw from kyto's own code rather than from a model or provider: the
+ * runtime's own error types, which no provider SDK uses for a failed call.
+ */
+export function isKytoBug(error: unknown): error is Error {
+  return (
+    (error instanceof TypeError ||
+      error instanceof ReferenceError ||
+      error instanceof RangeError ||
+      error instanceof SyntaxError) &&
+    // fetch reports a dropped connection as a TypeError ("fetch failed").
+    !NETWORK_ERROR_PATTERN.test(error.message)
+  );
+}
+
 export function agentErrorMessage({
   error,
   stage = 'before_output',
@@ -139,6 +162,11 @@ export function agentErrorMessage({
   if (isPromptConstructionError(error)) {
     return "_i built a broken prompt for this one and couldn't send it. that's a bug in me, not a model outage, and a new thread works around it_";
   }
+  // A crash in kyto's own code used to read "every model i tried failed",
+  // which sent people waiting on an outage that wasn't one.
+  if (isKytoBug(error)) {
+    return `_something broke on my side (${error.name}), so this turn stopped. the owner's been told. try again, and if it keeps happening, say so_`;
+  }
   if (stage === 'after_text') {
     return "_i hit an error while sending this, so the reply above may be cut short. send a follow-up and i'll pick up from here_";
   }
@@ -154,5 +182,8 @@ export function agentErrorMessage({
   if (PROVIDER_TIMEOUT_PATTERN.test(message)) {
     return "_every model i tried timed out. try again in a bit, or send a shorter follow-up and i'll continue from here_";
   }
-  return "_i couldn't answer this, every model i tried failed. send it again in a bit_";
+  if (RATE_LIMIT_PATTERN.test(message)) {
+    return '_every model i can use is rate-limited right now. try again in a few minutes_';
+  }
+  return "_i couldn't answer this, none of the models i tried came back with anything. send it again in a bit_";
 }

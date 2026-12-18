@@ -53,6 +53,7 @@ import {
   createRepetitionGuard,
   stripRepeatedLines,
 } from '@/lib/agent/degenerate';
+import { alertOwnerOfFailure } from '@/lib/agent/failure-alert';
 import {
   cachedDeadness,
   clearFallbackCache,
@@ -1045,6 +1046,13 @@ async function executeTurn(
             '[agent] could not post the turn failure'
           );
         });
+      if (!asUserAccount) {
+        await alertOwnerOfFailure({
+          error,
+          modelsFailed: noModelLeft,
+          threadId,
+        });
+      }
     }
   } finally {
     // A status update still waiting out the rate limit must not land after

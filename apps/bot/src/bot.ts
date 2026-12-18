@@ -439,7 +439,7 @@ async function answerMention({
       await thread
         .postEphemeral(
           message.author,
-          'Something went wrong on my side before I could start on that. Try again in a moment.',
+          '_something broke on my side before i could start on that. try again in a moment_',
           { fallbackToDM: false }
         )
         .catch(() => undefined);

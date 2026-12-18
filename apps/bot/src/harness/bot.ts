@@ -827,7 +827,7 @@ export class KytoBot {
         firstBlock
           ? {
               errors: {
-                [firstBlock]: 'Something went wrong saving this. Try again.',
+                [firstBlock]: "that didn't save, try again.",
               },
               response_action: 'errors',
             }
