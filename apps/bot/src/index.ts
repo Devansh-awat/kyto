@@ -1,9 +1,11 @@
+import { setDeadProviderCheck } from '@repo/ai';
 import { bot } from '@/bot';
 import { env } from '@/env';
 import { startChannelPairing } from '@/features/channel-pairing';
 import { setOutboundFilter } from '@/harness/outbound';
 import { runTurn, stopAllTurns } from '@/lib/agent';
 import { startSummaryReaper } from '@/lib/agent/compaction';
+import { cachedDeadness } from '@/lib/agent/fallback-cache';
 import {
   markShuttingDown,
   startResumingOrphanedTurns,
@@ -124,6 +126,10 @@ try {
   startRevisionReaper();
   startTimingsReaper();
   startSpendLedger();
+  // Background model calls start past a provider the turns found dead (#357).
+  setDeadProviderCheck((provider) =>
+    cachedDeadness().providers.includes(provider)
+  );
   startDebugSnapshotReaper();
   startKevinton();
   startMemoryCuration();

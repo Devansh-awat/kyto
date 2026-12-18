@@ -18,18 +18,14 @@
 // code tool calls are refused and kyto says code work is unavailable for now.
 
 import { z } from 'zod';
-import { env } from '@/env';
 import type { ThreadHandle } from '@/harness/thread';
 import type { Message } from '@/harness/types';
 import { withoutFlags } from '@/lib/flags';
+import { askJev } from '@/lib/jev';
 import logger from '@/lib/logger';
-import { recordJevSpend } from '@/lib/spend';
-import { toLogError } from '@/lib/utils/error';
 import { CODING_THRESHOLD, isCodingWork } from './decide';
 import { isNotCodingCall } from './not-coding';
 import { type CodingAction, renderCodingState } from './state';
-
-const JEV_URL = 'https://ai.hackclub.com/proxy/v1/jev/systemone';
 
 // Jev answers in a few hundred ms. Past this the turn goes ahead unscored rather
 // than making every message wait on a slow classifier.
@@ -98,45 +94,29 @@ async function scoreCodingRequest(text: string): Promise<number | null> {
   if (!state) {
     return null;
   }
-  try {
-    const response = await fetch(JEV_URL, {
-      body: JSON.stringify({ questions: QUESTIONS, state }),
-      headers: {
-        Authorization: `Bearer ${env.HACKCLUB_API_KEY}`,
-        'Content-Type': 'application/json',
-      },
-      method: 'POST',
-      signal: AbortSignal.timeout(JEV_TIMEOUT_MS),
-    });
-    if (!response.ok) {
-      logger.warn(
-        {
-          body: (await response.text().catch(() => '')).slice(0, 300),
-          status: response.status,
-        },
-        '[anti-coding] jev refused; letting the turn through'
-      );
-      return null;
-    }
-    const body: unknown = await response.json();
-    recordJevSpend({ body, source: 'jev-anti-coding' });
-    const parsed = jevResponseSchema.safeParse(body);
-    if (!parsed.success) {
-      logger.warn(
-        { issues: parsed.error.issues },
-        '[anti-coding] unexpected jev response; letting the turn through'
-      );
-      return null;
-    }
-    const { request, work } = parsed.data.answers;
-    return Math.max(request.noul, work.noul);
-  } catch (error) {
+  const answer = await askJev({
+    questions: QUESTIONS,
+    source: 'jev-anti-coding',
+    state,
+    timeoutMs: JEV_TIMEOUT_MS,
+  });
+  if ('refused' in answer) {
     logger.warn(
-      toLogError(error),
-      '[anti-coding] jev call failed; letting the turn through'
+      { reason: answer.refused },
+      '[anti-coding] jev unavailable; letting the turn through'
     );
     return null;
   }
+  const parsed = jevResponseSchema.safeParse(answer.body);
+  if (!parsed.success) {
+    logger.warn(
+      { issues: parsed.error.issues },
+      '[anti-coding] unexpected jev response; letting the turn through'
+    );
+    return null;
+  }
+  const { request, work } = parsed.data.answers;
+  return Math.max(request.noul, work.noul);
 }
 
 /** Turn-scoped anti-coding state: the context Jev is shown and what the turn

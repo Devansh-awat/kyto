@@ -1,10 +1,8 @@
 import { z } from 'zod';
-import { env } from '@/env';
 import type { Message } from '@/harness/types';
 import { nameField } from '@/lib/agent/mentions';
+import { askJev } from '@/lib/jev';
 import logger from '@/lib/logger';
-import { recordJevSpend } from '@/lib/spend';
-import { toLogError } from '@/lib/utils/error';
 
 // Whether a message that lands while kyto is mid-turn is meant for kyto at all
 // (owner's ask, issue #27). Every human message in a followed thread used to
@@ -13,7 +11,6 @@ import { toLogError } from '@/lib/utils/error';
 // skipped, because the newest message was not for kyto. Jev is asked only for a
 // message that does not ping kyto; a ping or a DM always interrupts.
 
-const JEV_URL = 'https://ai.hackclub.com/proxy/v1/jev/systemone';
 const JEV_TIMEOUT_MS = 3000;
 // Low on purpose: a wrong "yes" is only the old behaviour (the message folds
 // into the running turn, or restarts it), while a wrong "no" makes the person
@@ -57,43 +54,30 @@ export function addressedState({
 
 /** True unless Jev is fairly sure the latest message is not for kyto; fails OPEN. */
 export async function isAddressedToKyto(state: string): Promise<boolean> {
-  try {
-    const response = await fetch(JEV_URL, {
-      body: JSON.stringify({
-        questions: {
-          addressed: {
-            instructions:
-              'kyto is an AI assistant in this Slack thread, which other people and bots also talk in. kyto is busy answering an earlier message. Is the LATEST message meant for kyto (addressed to it, a follow-up or correction to what kyto is working on, or something kyto is expected to respond to) rather than meant only for another person or bot?',
-            type: 'noul',
-          },
-        },
-        state,
-      }),
-      headers: {
-        Authorization: `Bearer ${env.HACKCLUB_API_KEY}`,
-        'Content-Type': 'application/json',
+  const answer = await askJev({
+    questions: {
+      addressed: {
+        instructions:
+          'kyto is an AI assistant in this Slack thread, which other people and bots also talk in. kyto is busy answering an earlier message. Is the LATEST message meant for kyto (addressed to it, a follow-up or correction to what kyto is working on, or something kyto is expected to respond to) rather than meant only for another person or bot?',
+        type: 'noul',
       },
-      method: 'POST',
-      signal: AbortSignal.timeout(JEV_TIMEOUT_MS),
-    });
-    if (!response.ok) {
-      logger.warn(
-        { status: response.status },
-        '[addressed] jev refused; interrupting'
-      );
-      return true;
-    }
-    const body: unknown = await response.json();
-    recordJevSpend({ body, source: 'jev-addressed' });
-    const parsed = responseSchema.safeParse(body);
-    if (!parsed.success) {
-      return true;
-    }
-    const probability = parsed.data.answers.addressed.noul;
-    logger.info({ probability }, '[addressed] jev scored the new message');
-    return probability >= ADDRESSED_THRESHOLD;
-  } catch (error) {
-    logger.warn(toLogError(error), '[addressed] jev call failed; interrupting');
+    },
+    source: 'jev-addressed',
+    state,
+    timeoutMs: JEV_TIMEOUT_MS,
+  });
+  if ('refused' in answer) {
+    logger.warn(
+      { reason: answer.refused },
+      '[addressed] jev unavailable; interrupting'
+    );
     return true;
   }
+  const parsed = responseSchema.safeParse(answer.body);
+  if (!parsed.success) {
+    return true;
+  }
+  const probability = parsed.data.answers.addressed.noul;
+  logger.info({ probability }, '[addressed] jev scored the new message');
+  return probability >= ADDRESSED_THRESHOLD;
 }

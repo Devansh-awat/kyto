@@ -277,12 +277,26 @@ export const subagentAttempts: ModelAttempt[] = [
  * the primary's Hack Club call failed. It was a random haiku/luna order for
  * the model experiment, which ended 2026-11-26.
  */
+// Which providers the bot remembers as dead right now (its fallback cache).
+// Without it every digest, thinking summary and subagent walk led with a
+// Hack Club attempt that 402'd for the 30 minutes the cap was spent (#357).
+let providerIsDead: (provider: string) => boolean = () => false;
+
+export function setDeadProviderCheck(
+  check: (provider: string) => boolean
+): void {
+  providerIsDead = check;
+}
+
 export function drawnAttempts(): ModelAttempt[] {
-  return [
+  const all = [
     PRIMARY_ATTEMPT,
     ...(gatewayAttempt ? [gatewayAttempt] : []),
     ...geminiAttempts,
   ];
+  const live = all.filter((attempt) => !providerIsDead(attempt.provider));
+  // Never strand a call: with every provider dead, walk them all anyway.
+  return live.length > 0 ? live : all;
 }
 
 /** The subagent's primary model; undefined = no subagent model configured. */

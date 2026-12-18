@@ -1,8 +1,6 @@
 import { z } from 'zod';
-import { env } from '@/env';
+import { askJev } from '@/lib/jev';
 import logger from '@/lib/logger';
-import { recordJevSpend } from '@/lib/spend';
-import { toLogError } from '@/lib/utils/error';
 
 // Jev decides, once at the start of a turn, which DEFERRED tools it will need,
 // and they are loaded before the first step (owner's ask, 2026-09-29, after
@@ -13,7 +11,6 @@ import { toLogError } from '@/lib/utils/error';
 // call away, and a failure or a slow answer just means nothing is preloaded.
 // Runs in parallel with the anti-coding check, so it adds no wait of its own.
 
-const JEV_URL = 'https://ai.hackclub.com/proxy/v1/jev/systemone';
 const JEV_TIMEOUT_MS = 3000;
 // Coolton's threshold: a coin-flip "maybe" is worth a schema in the prompt,
 // since the alternative is a round trip.
@@ -291,50 +288,37 @@ export async function pickPreloadTools({
       type: 'choice',
     };
   }
-  try {
-    const response = await fetch(JEV_URL, {
-      body: JSON.stringify({ questions, state }),
-      headers: {
-        Authorization: `Bearer ${env.HACKCLUB_API_KEY}`,
-        'Content-Type': 'application/json',
-      },
-      method: 'POST',
-      signal: AbortSignal.timeout(JEV_TIMEOUT_MS),
-    });
-    if (!response.ok) {
-      logger.warn(
-        { status: response.status },
-        '[tool-preload] jev refused; preloading nothing'
-      );
-      return none;
-    }
-    const body: unknown = await response.json();
-    recordJevSpend({ body, source: 'jev-preload' });
-    const parsed = responseSchema.safeParse(body);
-    if (!parsed.success) {
-      return none;
-    }
-    const { answers } = parsed.data;
-    const noul = (id: string) =>
-      answerSchema.safeParse(answers[id]).data?.noul ?? 0;
-    const picked = (Object.keys(GROUPS) as GroupId[]).filter(
-      (id) => noul(id) >= PRELOAD_THRESHOLD || linked.includes(id)
-    );
-    let effort: EffortPicks | undefined;
-    const pick = choiceSchema.safeParse(answers.effort).data;
-    if (askEffort && pick && isEffort(pick.choice)) {
-      effort = { effort: pick.choice, probabilities: pick.probabilities };
-    }
-    logger.info({ effort, picked }, '[tool-preload] jev picked tool groups');
-    return {
-      ...(effort ? { effort } : {}),
-      tools: picked.flatMap((id) => [...GROUPS[id].tools]),
-    };
-  } catch (error) {
+  const answer = await askJev({
+    questions,
+    source: 'jev-preload',
+    state,
+    timeoutMs: JEV_TIMEOUT_MS,
+  });
+  if ('refused' in answer) {
     logger.warn(
-      toLogError(error),
-      '[tool-preload] jev call failed; preloading nothing'
+      { reason: answer.refused },
+      '[tool-preload] jev unavailable; preloading only linked canvases'
     );
     return none;
   }
+  const parsed = responseSchema.safeParse(answer.body);
+  if (!parsed.success) {
+    return none;
+  }
+  const { answers } = parsed.data;
+  const noul = (id: string) =>
+    answerSchema.safeParse(answers[id]).data?.noul ?? 0;
+  const picked = (Object.keys(GROUPS) as GroupId[]).filter(
+    (id) => noul(id) >= PRELOAD_THRESHOLD || linked.includes(id)
+  );
+  let effort: EffortPicks | undefined;
+  const pick = choiceSchema.safeParse(answers.effort).data;
+  if (askEffort && pick && isEffort(pick.choice)) {
+    effort = { effort: pick.choice, probabilities: pick.probabilities };
+  }
+  logger.info({ effort, picked }, '[tool-preload] jev picked tool groups');
+  return {
+    ...(effort ? { effort } : {}),
+    tools: picked.flatMap((id) => [...GROUPS[id].tools]),
+  };
 }
