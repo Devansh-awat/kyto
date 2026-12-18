@@ -352,6 +352,13 @@ export class KytoBot {
           this.handleSlashCommand(envelope);
           return;
         default:
+          // Field names only: Slack's agent Tasks tab may hand a run over in
+          // an envelope kind kyto doesn't route, and this was the last place
+          // one could vanish without a trace.
+          this.slackLogger.info(
+            { envelopeType: envelope.type, keys: Object.keys(envelope.body) },
+            '[harness] unhandled envelope type'
+          );
           envelope.ack().catch(() => undefined);
           return;
       }
@@ -588,6 +595,14 @@ export class KytoBot {
           typeof event.username === 'string' ? event.username : event.bot_id,
       };
     } else {
+      // A DM message with no human or bot author is dropped; log its shape
+      // in case it is a Tasks tab run.
+      if (event.channel.startsWith('D')) {
+        this.slackLogger.info(
+          { keys: Object.keys(event), subtype: event.subtype },
+          '[harness] dropped authorless DM message'
+        );
+      }
       return;
     }
     if (event.bot_id && event.bot_id === this.harness.botId) {
@@ -690,6 +705,13 @@ export class KytoBot {
       this.handleMessageShortcut(body).catch((error: unknown) => {
         this.slackLogger.error({ err: error }, '[harness] shortcut failed');
       });
+      return;
+    }
+    if (body.type !== 'block_actions') {
+      this.slackLogger.info(
+        { keys: Object.keys(body), type: body.type },
+        '[harness] unhandled interactive payload'
+      );
     }
   }
 
