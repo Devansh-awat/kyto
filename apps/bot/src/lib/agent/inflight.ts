@@ -125,8 +125,17 @@ function hashInput(input: unknown): string {
   return createHash('sha256').update(text).digest('hex');
 }
 
-// Asking again for the same picture or speech is a fair "another one".
-const REPEATABLE_EFFECTS = new Set(['generateImage', 'textToSpeech', 'wait']);
+// Asking again for the same picture or speech is a fair "another one". A
+// deploy names a DIRECTORY, not its contents: the same input after the files
+// changed is a real redeploy, and refusing it ("It is done") left the patched
+// site unpublished and sent kyto copying to throwaway dirs that leaked into a
+// public repo (#312). Re-publishing unchanged files is harmless.
+const REPEATABLE_EFFECTS = new Set([
+  'deploySite',
+  'generateImage',
+  'textToSpeech',
+  'wait',
+]);
 
 /**
  * The turn's LAST outward action, done, with the same tool and the SAME input
