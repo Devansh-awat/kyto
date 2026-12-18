@@ -128,8 +128,8 @@ describe('streamed reply text', () => {
       type: 'task_update' as const,
     }));
     async function* chunks() {
-      for await (const card of cards) {
-        yield card;
+      for await (const part of ['some reply text\n', ...cards]) {
+        yield part;
       }
     }
     await harness.stream('slack:C1:1.000', chunks(), {
@@ -139,6 +139,33 @@ describe('streamed reply text', () => {
     });
     expect(messages.size).toBeGreaterThan(1);
     expect(stopped.length).toBeGreaterThan(1);
+  });
+
+  test('a card-only message is cut by card count, not size', async () => {
+    const { harness } = fakeSlack({ limit: 12_000 });
+    const stopped: unknown[] = [];
+    spyOn(harness.webClient.chat, 'stopStream').mockImplementation((args) => {
+      stopped.push(args);
+      return Promise.resolve({ ok: true });
+    });
+    async function* chunks() {
+      for await (const index of Array.from({ length: 50 }, (_, i) => i)) {
+        yield {
+          id: `card-${index}`,
+          output: 'x'.repeat(1500),
+          status: 'complete' as const,
+          title: `Card ${index}`,
+          type: 'task_update' as const,
+        };
+      }
+    }
+    await harness.stream('slack:C1:1.000', chunks(), {
+      onRotate: () => [],
+      recipientTeamId: 'T1',
+      recipientUserId: 'U1',
+    });
+    // 50 cards: one cut at 45, not one every ~7 cards.
+    expect(stopped.length).toBe(2);
   });
 
   test('no blank line is left beside a card, but paragraphs survive', async () => {

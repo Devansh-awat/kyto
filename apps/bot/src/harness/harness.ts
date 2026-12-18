@@ -147,6 +147,9 @@ const MESSAGE_FULL = 'msg_too_long';
 // between releases, so one long run with no newline went out as a single 32k
 // append and failed the turn after its text had started (#106).
 const MESSAGE_TEXT_CHARS = 11_000;
+// Slack keeps the first 50 unique cards of a streamed message and drops the
+// rest; a card-only message moves on a little before that.
+const MESSAGE_MAX_CARDS = 45;
 const SHRUNK_TITLE_CHARS = 200;
 const SHRUNK_BODY_CHARS = 1500;
 
@@ -1276,6 +1279,8 @@ export class SlackHarness {
     // message that filled up refuses the stop that would close its cards, so
     // it was left drawn as "Something went wrong" (#30, #20).
     let currentCardChars = 0;
+    // Distinct cards in the current message, against MESSAGE_MAX_CARDS.
+    const currentCardIds = new Set<string>();
     let rotating = false;
     // Reply text the current streamer holds but Slack has not taken: a failed
     // flush stays in the buffer of a streamer that is about to be dropped, so
@@ -1388,6 +1393,7 @@ export class SlackHarness {
       currentHasContent = false;
       currentTextChars = 0;
       currentCardChars = 0;
+      currentCardIds.clear();
       if (carried) {
         await sendReplyText(carried);
       }
@@ -1427,16 +1433,26 @@ export class SlackHarness {
           ? { ...incoming, status: 'complete' }
           : incoming;
       // Rotate while the message still has room to be closed, rather than
-      // when Slack says it is full.
+      // when Slack says it is full. Card size only counts once the message
+      // holds reply text: measured 2026-12-18, Slack took 48 cards of ~3k
+      // chars each (144k) in a card-only message, but refused text plus three
+      // of them (~12k). Counting cards alone split one long tool run into
+      // three card-only messages.
       const size = JSON.stringify(chunk).length;
+      const newCard = 'id' in chunk && !currentCardIds.has(chunk.id);
       if (
         !rotating &&
         currentHasContent &&
-        currentTextChars + currentCardChars + size > MESSAGE_TEXT_CHARS
+        ((currentTextChars > 0 &&
+          currentTextChars + currentCardChars + size > MESSAGE_TEXT_CHARS) ||
+          (newCard && currentCardIds.size >= MESSAGE_MAX_CARDS))
       ) {
         await rotate();
       }
       currentCardChars += size;
+      if ('id' in chunk) {
+        currentCardIds.add(chunk.id);
+      }
       const send = async (sent: StreamChunk = chunk) => {
         await streamer.append({
           chunks: [filterOutboundDeep(sent)] as never,
