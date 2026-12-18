@@ -34,9 +34,22 @@ const readSchema = z.object({
     .describe(
       'A Slack message link (https://….slack.com/archives/C…/p…), pasted whole. Reads the thread that message is in; channelId and threadTs are then not needed. Prefer this to converting a link by hand.'
     ),
-  channelId: z.string().optional(),
-  threadId: z.string().optional(),
-  threadTs: z.string().optional(),
+  channelId: z
+    .string()
+    .optional()
+    .describe('The channel or DM id (C…, G…, D…).'),
+  threadId: z
+    .string()
+    .optional()
+    .describe(
+      "kyto's thread id (`slack:C…:1791695940.351679`), or just the thread's ts."
+    ),
+  threadTs: z
+    .string()
+    .optional()
+    .describe(
+      "The thread's parent message ts, like 1791695940.351679. Omit to read the channel itself."
+    ),
   limit: z
     .number()
     .int()
@@ -105,9 +118,26 @@ export function readConversationHistoryTool({
       );
     }
     // gpt-6-luna fills every optional field, so an unused one arrives as "".
-    const decodedThread = threadId?.startsWith('slack:')
-      ? slack.decodeThreadId(threadId)
+    const rawThreadId = threadId?.trim() || undefined;
+    const decodedThread = rawThreadId?.startsWith('slack:')
+      ? slack.decodeThreadId(rawThreadId)
       : undefined;
+    // A bare ts in `threadId` was ignored, so the read fell through to the
+    // CHANNEL's newest 40 messages and the model answered from unrelated
+    // posts with no error (#367). A ts means that thread; anything else is
+    // refused rather than guessed.
+    const bareThreadTs =
+      rawThreadId && MESSAGE_TS.test(rawThreadId) ? rawThreadId : undefined;
+    if (rawThreadId && !(decodedThread || bareThreadTs)) {
+      throw new Error(
+        `threadId must be kyto's thread id (slack:C…:1791695940.351679) or a message ts, not ${rawThreadId}. For a link, pass it whole as permalink.`
+      );
+    }
+    if (threadTs?.trim() && !MESSAGE_TS.test(threadTs.trim())) {
+      throw new Error(
+        `threadTs must be a message ts like 1791695940.351679, not ${threadTs.trim()}. For a link, pass it whole as permalink.`
+      );
+    }
     // The model sent only {limit, after} twice in one turn, the thread it
     // meant in context but never named (#56): nothing named means THIS
     // thread (or, with just a threadTs, this channel).
@@ -120,7 +150,8 @@ export function readConversationHistoryTool({
       `slack:${current.channel}`;
     const resolvedThreadTs =
       link?.threadTs ||
-      threadTs ||
+      threadTs?.trim() ||
+      bareThreadTs ||
       decodedThread?.threadTs ||
       (named || since ? undefined : current.threadTs) ||
       undefined;
