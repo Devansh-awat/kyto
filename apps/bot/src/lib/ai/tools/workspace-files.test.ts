@@ -167,6 +167,37 @@ describe('read before write', () => {
     await call(write, { content: 'c', path: 'n.txt' });
     expect(readFileSync(nodePath.join(dir, 'n.txt'), 'utf8')).toBe('c');
   });
+
+  test('parallel edits to one file all land (#362)', async () => {
+    const { context, dir } = localSandbox();
+    // A slow sandbox read that snapshots first, so unserialized edits would all
+    // read the original.
+    const read = context.session.readBinaryFile.bind(context.session);
+    const slow = {
+      ...context,
+      session: {
+        ...context.session,
+        readBinaryFile: async (input: { path: string }) => {
+          const bytes = await read(input);
+          await Bun.sleep(20);
+          return bytes;
+        },
+      },
+    } as unknown as SandboxContext;
+    const path = nodePath.join(dir, 'p.txt');
+    writeFileSync(path, 'one\ntwo\nthree\n');
+    const reads = createFileReads();
+    await call(readFileTool({ getSandboxContext: () => slow, reads }), {
+      path: 'p.txt',
+    });
+    const edit = editFileTool({ getSandboxContext: () => slow, reads });
+    await Promise.all([
+      call(edit, { newString: 'ONE', oldString: 'one', path: 'p.txt' }),
+      call(edit, { newString: 'TWO', oldString: 'two', path: 'p.txt' }),
+      call(edit, { newString: 'THREE', oldString: 'three', path: 'p.txt' }),
+    ]);
+    expect(readFileSync(path, 'utf8')).toBe('ONE\nTWO\nTHREE\n');
+  });
 });
 
 describe('grep', () => {

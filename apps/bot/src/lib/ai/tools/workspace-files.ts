@@ -30,7 +30,27 @@ export function shellQuote(value: string): string {
  */
 export function createFileReads() {
   const seen = new Map<string, number>();
+  const queues = new Map<string, Promise<unknown>>();
   return {
+    /**
+     * Run `fn` only after every earlier read or change of this path has
+     * finished. Calls batched into one step run in parallel, and an edit is
+     * read → check → write: two edits to one file both read the original, both
+     * passed the check, and the later write silently dropped the earlier one
+     * while each reported `replaced:1` (#313, #362).
+     */
+    exclusive<T>(path: string, fn: () => Promise<T>): Promise<T> {
+      const prior = queues.get(path) ?? Promise.resolve();
+      const run = prior.then(fn, fn);
+      const tail = run.catch(() => undefined);
+      queues.set(path, tail);
+      tail.then(() => {
+        if (queues.get(path) === tail) {
+          queues.delete(path);
+        }
+      });
+      return run;
+    },
     record(path: string, text: string): void {
       seen.set(path, Bun.hash(text) as number);
     },
@@ -92,12 +112,19 @@ export function readFileTool({
     execute: async ({ column = 0, endLine, path, startLine = 1 }) => {
       const context = getSandboxContext();
       const resolved = resolvePath(context, path);
-      const bytes = await context.session.readBinaryFile({ path: resolved });
-      if (!bytes) {
+      const load = async () => {
+        const bytes = await context.session.readBinaryFile({ path: resolved });
+        if (!bytes) {
+          return;
+        }
+        const read = new TextDecoder().decode(bytes);
+        reads?.record(resolved, read);
+        return read;
+      };
+      const text = reads ? await reads.exclusive(resolved, load) : await load();
+      if (text === undefined) {
         return { content: null, found: false };
       }
-      const text = new TextDecoder().decode(bytes);
-      reads?.record(resolved, text);
       const lines = text.split('\n');
       if (text.endsWith('\n')) {
         lines.pop();
@@ -162,27 +189,39 @@ export function writeFileTool({
     execute: async ({ append, content, path }, { abortSignal }) => {
       const context = getSandboxContext();
       const resolved = resolvePath(context, path);
-      const existing = await context.session.readBinaryFile({
-        path: resolved,
-      });
-      const before = existing ? new TextDecoder().decode(existing) : undefined;
-      // Overwriting unseen content is the one write that loses work. An
-      // append keeps everything, and a chunked write's later appends follow
-      // a first write this tool recorded.
-      const refusal =
-        before !== undefined && !append
-          ? reads?.check(resolved, before)
+      const write = async () => {
+        const existing = await context.session.readBinaryFile({
+          path: resolved,
+        });
+        const before = existing
+          ? new TextDecoder().decode(existing)
           : undefined;
-      if (refusal) {
-        return { error: refusal, written: false };
+        // Overwriting unseen content is the one write that loses work. An
+        // append keeps everything, and a chunked write's later appends follow
+        // a first write this tool recorded.
+        const refusal =
+          before !== undefined && !append
+            ? reads?.check(resolved, before)
+            : undefined;
+        if (refusal) {
+          return { error: refusal, written: false };
+        }
+        const next =
+          append && before !== undefined ? `${before}${content}` : content;
+        await context.session.writeBinaryFile({
+          content: new TextEncoder().encode(next),
+          path: resolved,
+        });
+        reads?.record(resolved, next);
+        return { next };
+      };
+      const written = reads
+        ? await reads.exclusive(resolved, write)
+        : await write();
+      if ('error' in written) {
+        return written;
       }
-      const next =
-        append && before !== undefined ? `${before}${content}` : content;
-      await context.session.writeBinaryFile({
-        content: new TextEncoder().encode(next),
-        path: resolved,
-      });
-      reads?.record(resolved, next);
+      const { next } = written;
       // An append is a PARTIAL file by construction — checking it would report
       // "unexpected end of file" on every chunk but the last, which trains the
       // model to ignore diagnostics. Only whole-file writes are checked.
@@ -248,35 +287,41 @@ export function editFileTool({
     ) => {
       const context = getSandboxContext();
       const resolved = resolvePath(context, path);
-      const bytes = await context.session.readBinaryFile({ path: resolved });
-      if (!bytes) {
-        throw new Error(`File not found: ${resolved}`);
-      }
-      const text = new TextDecoder().decode(bytes);
-      const refusal = reads?.check(resolved, text);
-      if (refusal) {
-        throw new Error(refusal);
-      }
-      const occurrences = text.split(oldString).length - 1;
-      if (occurrences === 0) {
-        throw new Error(noMatchReason(text, oldString));
-      }
-      if (occurrences > 1 && !replaceAll) {
-        throw new Error(
-          `oldString matches ${occurrences} times in ${resolved}, so this edit is ambiguous and was NOT applied. Include more surrounding lines to make it unique, or set replaceAll:true if you really mean all ${occurrences}.`
-        );
-      }
-      // A replacer FUNCTION, not the string: as a string, `$&`, `$$`, `$'` and
-      // `` $` `` in newString are replacement patterns, which mangled shell and
-      // regex code (`$$` became `$`).
-      const updated = replaceAll
-        ? text.replaceAll(oldString, () => newString)
-        : text.replace(oldString, () => newString);
-      await context.session.writeBinaryFile({
-        content: new TextEncoder().encode(updated),
-        path: resolved,
-      });
-      reads?.record(resolved, updated);
+      const edit = async () => {
+        const bytes = await context.session.readBinaryFile({ path: resolved });
+        if (!bytes) {
+          throw new Error(`File not found: ${resolved}`);
+        }
+        const text = new TextDecoder().decode(bytes);
+        const refusal = reads?.check(resolved, text);
+        if (refusal) {
+          throw new Error(refusal);
+        }
+        const occurrences = text.split(oldString).length - 1;
+        if (occurrences === 0) {
+          throw new Error(noMatchReason(text, oldString));
+        }
+        if (occurrences > 1 && !replaceAll) {
+          throw new Error(
+            `oldString matches ${occurrences} times in ${resolved}, so this edit is ambiguous and was NOT applied. Include more surrounding lines to make it unique, or set replaceAll:true if you really mean all ${occurrences}.`
+          );
+        }
+        // A replacer FUNCTION, not the string: as a string, `$&`, `$$`, `$'` and
+        // `` $` `` in newString are replacement patterns, which mangled shell and
+        // regex code (`$$` became `$`).
+        const updated = replaceAll
+          ? text.replaceAll(oldString, () => newString)
+          : text.replace(oldString, () => newString);
+        await context.session.writeBinaryFile({
+          content: new TextEncoder().encode(updated),
+          path: resolved,
+        });
+        reads?.record(resolved, updated);
+        return occurrences;
+      };
+      const occurrences = reads
+        ? await reads.exclusive(resolved, edit)
+        : await edit();
       const diagnostics = await fileDiagnostics({
         abortSignal,
         context,
