@@ -2601,10 +2601,15 @@ async function executeTurn(
               `Model ${currentAttempt.model} was refused by its provider's safety filter: ${holder.refusal}`
             );
           }
+          // A provider error is the reason when there was one: a free-tier 429
+          // read as "truncated synthesis step" and sent the reader the wrong
+          // way (#302).
           throw new Error(
-            attemptToolActivity
-              ? `Model ${currentAttempt.model} ran tools but ended without a reply (truncated synthesis step).`
-              : `Model ${currentAttempt.model} returned an empty response.`
+            attemptStreamError
+              ? `Model ${currentAttempt.model} ended without a reply after a provider error (${attemptStreamError.status ?? 'stream error'}): ${attemptStreamError.message}`
+              : attemptToolActivity
+                ? `Model ${currentAttempt.model} ran tools but ended without a reply (truncated synthesis step).`
+                : `Model ${currentAttempt.model} returned an empty response.`
           );
         }
         handledSteps = holder.calls;

@@ -16,6 +16,27 @@ function fakeFetch(statuses: number[]) {
 const noSleep = () => Promise.resolve();
 
 describe('fetchWithGatewayRetry', () => {
+  test('a replay that never answers ends as a 504 instead of hanging (#302)', async () => {
+    let calls = 0;
+    const send = (_input: string | URL | Request, init?: RequestInit) => {
+      calls += 1;
+      if (calls === 1) {
+        return Promise.resolve(new Response('busy', { status: 503 }));
+      }
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () =>
+          reject(init.signal?.reason)
+        );
+      });
+    };
+    const response = await fetchWithGatewayRetry(
+      'https://proxy/v1',
+      { body: '{}', method: 'POST' },
+      { fetchImpl: send, replayTimeoutMs: 20, sleep: noSleep }
+    );
+    expect(response.status).toBe(504);
+  });
+
   test('returns a good response without retrying', async () => {
     const { calls, send } = fakeFetch([200]);
     const response = await fetchWithGatewayRetry(

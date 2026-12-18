@@ -75,6 +75,8 @@ export interface GatewayRetryOptions {
    * invocations bounds the backoffs to RATE_LIMIT_RETRY_DELAY_MS.length total.
    */
   poolBudget?: { used: number };
+  /** How long a replay may wait for response headers; injectable for tests. */
+  replayTimeoutMs?: number;
   /** Injectable for tests; a real abort-aware timer otherwise. */
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
 }
@@ -143,6 +145,8 @@ const defaultSleep = (ms: number, signal?: AbortSignal): Promise<void> => {
   });
 };
 
+const REPLAY_HEADERS_TIMEOUT_MS = 45_000;
+
 /**
  * `fetch`, with gateway failures replayed. Returns the last response either way
  * — an exhausted retry is indistinguishable to the caller from the single
@@ -156,6 +160,37 @@ export async function fetchWithGatewayRetry(
 ): Promise<Response> {
   const send = options.fetchImpl ?? (fetch as FetchLike);
   const sleep = options.sleep ?? defaultSleep;
+  // A REPLAY goes to an upstream that just failed, so it gets a deadline for
+  // its response headers (not its body: the timer is cleared once they
+  // arrive). Unbounded, two 503s followed by a send that never answered held
+  // a one-line question for the attempt's whole 5-minute watchdog (#302). The
+  // first send stays unbounded: a big prefill legitimately takes a while.
+  const replayTimeoutMs = options.replayTimeoutMs ?? REPLAY_HEADERS_TIMEOUT_MS;
+  const replay = async (): Promise<Response> => {
+    const deadline = new AbortController();
+    const timer = setTimeout(
+      () => deadline.abort(new Error('gateway replay timed out')),
+      replayTimeoutMs
+    );
+    try {
+      return await send(input, {
+        ...init,
+        signal: init?.signal
+          ? AbortSignal.any([init.signal, deadline.signal])
+          : deadline.signal,
+      });
+    } catch (error) {
+      if (deadline.signal.aborted && !init?.signal?.aborted) {
+        return new Response(null, {
+          status: 504,
+          statusText: `no response within ${replayTimeoutMs / 1000}s on a replay`,
+        });
+      }
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
   let response = await send(input, init);
   if (!isReplayableRequest(input, init)) {
     return response;
@@ -187,7 +222,7 @@ export async function fetchWithGatewayRetry(
       ...(pool ? { rateLimited: true } : {}),
     });
     await sleep(delayMs, init?.signal ?? undefined);
-    response = await send(input, init);
+    response = await replay();
   }
   return response;
 }
