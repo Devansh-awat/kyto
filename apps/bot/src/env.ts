@@ -76,7 +76,7 @@ export const env = createEnv({
     // Public host used to build the public site URL returned to the agent.
     // Sites are served at the host root, e.g. https://<host>/<name>/<page>/. The
     // URL is always https:// (Nest terminates TLS).
-    SITES_PUBLIC_HOST: z.string().default('kyto.devansh.hackclub.app'),
+    SITES_PUBLIC_HOST: z.string().default('kyto.devanshx.com'),
 
     // Owner dashboard, mounted on the same host as the sites server at
     // /_dashboard (see lib/dashboard). This password is the ONLY thing standing

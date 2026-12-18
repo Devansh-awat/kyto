@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import type { ThreadHandle } from '@/harness/thread';
 import { LIVE_EMBED_PREFIX, publishEmbed, thumbnailUrl } from '@/lib/embeds';
+import logger from '@/lib/logger';
 
 // The live view, playing INSIDE the Slack message (owner's ask, 2026-10-02:
 // "like whiteboards can it not render in slack?"). Slack's video block frames
@@ -64,10 +65,16 @@ export async function postLiveView({
       fallbackText: `${title}: ${url}`,
     })
     .catch(async (error: unknown) => {
-      // The user account can be in a channel the app is not.
-      if (!asUserAccount) {
-        throw error;
-      }
-      await thread.post({ fromUserAccount: true, markdown });
+      // A refused video block left no view at all and only a swallowed warn
+      // (#349: Slack refused every one with "Domain is not a valid unfurl
+      // domain claimed by your app" while the live app's manifest lagged the
+      // repo's). The link still works, so post it whatever the reason.
+      logger.warn(
+        { err: error, videoUrl: pageUrl },
+        '[browser] live view player refused; posting the link instead'
+      );
+      await thread.post(
+        asUserAccount ? { fromUserAccount: true, markdown } : { markdown }
+      );
     });
 }
