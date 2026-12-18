@@ -276,3 +276,10 @@ failure note no longer claims a "reply above" that may not exist.
   how you ping the wrong person or a whole group nobody asked for.
 
 - **"Compacting context" card** (`compaction-card.ts`, `side-chunks.ts`): the main turn's and a subagent's mid-turn compaction (`@repo/ai/context-trim.ts`) shows a card with the measured saving, pushed from inside `prepareStep` through the side-chunk queue the plan renderer drains. Kevinton only logs it.
+
+## Cards (rich output, 2026-12-18)
+
+- The model may end a reply with ONE ` ```spec ` fence holding a JSON card (`Card`, `Section`, `Text`, `Fields`/`Field`, `Table`, `Chart`, `Image`, `Divider`, `Actions` with `Button`/`LinkButton`; the format is taught in `prompts/slack.ts`). `createCardExtractor` (`lib/cards.ts`) takes the fence out of the streamed text as it arrives, so it never shows; `renderCard` validates it with Zod and builds Slack's native blocks (`table`, `data_visualization` for charts, so nothing is drawn outside Slack). The card is posted under the reply once the turn ends. An invalid card is logged and dropped.
+- Slack's limits are clamped, not refused: one table per message (≤100 rows, ≤20 columns), ≤2 charts, ≤20 categories, ≤12 series, labels ≤20 chars; a series short of a category gets 0 there (Slack refuses a chart whose series miss a label).
+- A `Button` is a follow-up: clicking it posts "*name:* label" as kyto and runs the label as a ping FROM THE CLICKER through `answerMention`, so every gate (ban, opt-in, focus, rule tags) applies. The button's value is exactly the visible (clipped) label, so a click can't ask anything the clicker didn't read. Not posted under the clicker's name or face: identity override stays owner-only.
+- `!secret` and user-account turns drop the fence: a card is public, and the account speaks as a person.

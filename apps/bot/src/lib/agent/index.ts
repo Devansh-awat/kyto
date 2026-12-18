@@ -136,6 +136,7 @@ import {
   createCodingMonitor,
 } from '@/lib/anti-coding';
 import { recordByokOutcome, resolveUserRouting } from '@/lib/byok';
+import { createCardExtractor, renderCard } from '@/lib/cards';
 import { bot, slack } from '@/lib/chat';
 import { recordChatgptOutcome } from '@/lib/chatgpt';
 import {
@@ -2935,14 +2936,17 @@ async function executeTurn(
     thread: ThreadHandle;
   }): Promise<void> {
     let answer = '';
+    // A card would be public; a secret answer is text only, fence dropped.
+    const cardText = createCardExtractor();
     for await (const part of renderTurn({
       message: turnMessage,
       thread: turnThread,
     })) {
       if (typeof part === 'string') {
-        answer += part;
+        answer += cardText.push(part);
       }
     }
+    answer += cardText.flush();
     const text = restoreAnnotatedMentions(answer).trim();
     if (!text) {
       return;
@@ -3028,14 +3032,17 @@ async function executeTurn(
           );
       }
     };
+    const accountCards = createCardExtractor();
     try {
       for await (const part of renderTurn({
         message: turnMessage,
         thread: turnThread,
       })) {
         if (typeof part === 'string') {
-          reply?.append(part);
-          sinceFlush += part;
+          // The account speaks as a person: no card, the fence is dropped.
+          const visible = accountCards.push(part);
+          reply?.append(visible);
+          sinceFlush += visible;
           // Past the length a bare `skip` (backticks, parens and all) can
           // reach, so a skip streamed a few letters at a time never starts it.
           if (sinceFlush.trim().length > BARE_SKIP_MAX_CHARS) {
@@ -3072,6 +3079,7 @@ async function executeTurn(
           sinceFlush = '';
         }
       }
+      reply?.append(accountCards.flush());
       // A skip that said nothing shows nothing, its thinking included.
       if (!turnSkipped || reply?.hasPosted()) {
         await postThoughts();
@@ -3148,6 +3156,8 @@ async function executeTurn(
     // The rule for where each item goes lives in lib/agent/segmentation, where
     // it has tests: text opens a message, the cards after it join it.
     const segmenter = createSegmenter();
+    // ```spec fences come out of the reply text here and go up as cards.
+    const cardText = createCardExtractor();
     let pending = await nextRendered();
     while (!pending.done) {
       segmenter.newMessage();
@@ -3185,7 +3195,7 @@ async function executeTurn(
             continue;
           }
           if (typeof value === 'string') {
-            reply?.append(value);
+            reply?.append(cardText.push(value));
             const text = reply?.release({ force: false }) ?? '';
             pending = await nextRendered();
             if (hasBroadcastToken(text)) {
@@ -3220,6 +3230,7 @@ async function executeTurn(
         // The stream ended inside this message; renderStream has already
         // yielded its own closers. A bare `skip` was dropped from the buffer
         // before the stream ended, so what is left here is real reply text.
+        reply?.append(cardText.flush());
         const rest = reply?.release({ force: true }) ?? '';
         if (hasBroadcastToken(rest)) {
           broadcast = rest;
@@ -3282,6 +3293,21 @@ async function executeTurn(
             );
           });
       }
+    }
+    for (const spec of cardText.specs) {
+      const card = renderCard(spec);
+      if (!card) {
+        logger.warn(
+          { spec: spec.slice(0, 500), threadId },
+          '[agent] a spec fence was not a valid card; dropped'
+        );
+        continue;
+      }
+      await turnThread
+        .post({ blocks: card.blocks, markdown: card.fallback })
+        .catch((error: unknown) => {
+          logger.warn({ err: error, threadId }, '[agent] card post failed');
+        });
     }
 
     function* closeMessage(): Generator<StreamChunk | string> {

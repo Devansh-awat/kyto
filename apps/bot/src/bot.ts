@@ -12,6 +12,7 @@ import {
   MAX_BOT_TURNS_IN_A_ROW,
   noteHumanMessage,
 } from '@/lib/bot-pings';
+import { FOLLOW_UP_ACTIONS } from '@/lib/cards';
 import { bot, slack, userBot } from '@/lib/chat';
 import {
   enableCodeChannel,
@@ -67,6 +68,53 @@ listen(bot);
 if (userBot) {
   listen(userBot);
 }
+
+// A double-click (or Slack's retry) must not ask the same question twice.
+const FOLLOW_UP_SEEN_LIMIT = 500;
+const followUpsSeen = new Set<string>();
+
+// A card's follow-up button asks kyto its label as the person who clicked. The
+// label goes up as a visible line so the thread still reads as a conversation,
+// then runs through every gate a ping does (bans, opt-in, focus, rule tags).
+bot.onAction(FOLLOW_UP_ACTIONS, async (event) => {
+  const { thread } = event;
+  const label = event.value?.trim();
+  if (!(thread && label) || event.user.isBot === true) {
+    return;
+  }
+  const key = `${event.messageId}|${event.actionId}|${event.user.userId}`;
+  if (followUpsSeen.has(key)) {
+    return;
+  }
+  if (followUpsSeen.size >= FOLLOW_UP_SEEN_LIMIT) {
+    followUpsSeen.clear();
+  }
+  followUpsSeen.add(key);
+  try {
+    const name = event.user.fullName || event.user.userName;
+    const posted = await thread.post({ markdown: `*${name}:* ${label}` });
+    const { channel } = slack.decodeThreadId(thread.id);
+    await answerMention({
+      asUserAccount: false,
+      message: {
+        attachments: [],
+        author: event.user,
+        id: posted.id,
+        isMention: true,
+        metadata: { dateSent: new Date() },
+        raw: { channel, text: label, ts: posted.id, user: event.user.userId },
+        text: label,
+        threadId: thread.id,
+      },
+      thread,
+    });
+  } catch (error) {
+    logger.warn(
+      { ...toLogError(error), threadId: thread.id },
+      '[cards] a follow-up click failed'
+    );
+  }
+});
 
 // Messages the ACCOUNT has already taken, from either connection: a channel
 // message can reach it through both, and must be answered once.
