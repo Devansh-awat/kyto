@@ -51,6 +51,8 @@ block landed in a message of its own (#78).
   a row Slack renders as failed.
 - The attempt's **Thinking card completes at first visible reply text**, inside
   its own message.
+- **No blank line beside a card** (`harness.stream` `pushText`/`pushCard`): a model ends a paragraph with `"\n\n"` before a tool call, and Slack drew it as an empty line between text and card. Trailing line breaks are held until more text follows and dropped when a card or the end comes instead; blank lines opening text after a card, or opening a message cut from a long one, are dropped too.
+- **The status line names the running step** (`showWorkingOn`, `lib/agent/utils.ts`; owner's call 2026-12-18, replacing rotating joke lines): each tool card that starts sets `assistant.threads.setStatus` to "is <card title, first letter lowercased>…", capped at Slack's 50 chars, at most every 1.5s (the newest wins), cleared at turn end.
 - **The footer rides on the LAST message** (`finalBlocks` → `chat.stopStream`
   `blocks`, like coolton), with the "shaped by this user's instructions" note
   above it. Posted on its own only when that message had no content.

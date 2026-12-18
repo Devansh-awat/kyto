@@ -101,7 +101,11 @@ import {
   setTurn,
   USER_ACCOUNT_TURN_SUFFIX,
 } from '@/lib/agent/turns';
-import { startThinking } from '@/lib/agent/utils';
+import {
+  forgetWorkingOn,
+  showWorkingOn,
+  startThinking,
+} from '@/lib/agent/utils';
 import { promptWithAttachments, seedAttachments } from '@/lib/ai/attachments';
 import { hackclubOutage } from '@/lib/ai/hackclub-status';
 import { requestHints } from '@/lib/ai/hints';
@@ -1043,6 +1047,9 @@ async function executeTurn(
         });
     }
   } finally {
+    // A status update still waiting out the rate limit must not land after
+    // the turn, where nothing would clear it.
+    forgetWorkingOn({ thread });
     // cleanup() (which pauses the sandbox) has already run on both paths above.
     releaseSandbox();
     // Slack's "Working…" in a native code channel (set by startThinking) stays
@@ -3146,6 +3153,13 @@ async function executeTurn(
       const segment = async function* (): AsyncGenerator<string | StreamChunk> {
         while (!pending.done) {
           const value = pending.value;
+          if (
+            typeof value !== 'string' &&
+            value.type === 'task_update' &&
+            value.status === 'in_progress'
+          ) {
+            showWorkingOn({ thread: turnThread, title: value.title });
+          }
           // Under `outputOnly` no card is shown, so none may count as one.
           const action =
             outputOnly && typeof value !== 'string'

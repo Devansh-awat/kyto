@@ -5,46 +5,25 @@ import logger from '@/lib/logger';
 import { setSessionStatus } from '@/lib/slack/code-channel-api';
 import { errorMessage } from '@/lib/utils/error';
 
-const loadingMessages = [
-  'is reading the room',
-  'is checking the thread',
-  'is sorting context',
-  'is warming up the sandbox',
-  'is lining things up',
-  'is thinking suspiciously hard',
-  'is flexing on Gorkie',
-  'is consulting its own genius',
-  'is doing what Coolton never could',
-  'is being the best agent in the world',
-  'is pretending the other bots exist',
-  'is overthinking this on purpose',
-  'is rolling its eyes at the question',
-  'is summoning bravado',
-  'is loading 200% confidence',
-  'is checking if anyone can match it (nope)',
-  'is sharpening a comeback',
-  'is winning, as usual',
-  'is cooking something up',
-  'is taking a nap',
-  'is stretching its circuits',
-  'is pretending to read the docs',
-  'is googling itself',
-  'is brewing a hot take',
-  'is untangling its thoughts',
-  'is buffering on purpose',
-  'is procrastinating productively',
-  'is dramatically pausing',
-  'is consulting the vibes',
-];
+// Slack caps the assistant status at 50 characters, "is " and "…" included.
+const STATUS_MAX_CHARS = 50;
+// setStatus is rate-limited; a burst of short tool calls would trip it.
+const STATUS_MIN_INTERVAL_MS = 1500;
+const statuses = new Map<
+  string,
+  {
+    at: number;
+    sent: string;
+    timer?: ReturnType<typeof setTimeout>;
+    wanted?: string;
+  }
+>();
 
-// Slack's assistant status accepts at most 10 loading messages, so sample a
-// random subset of the catalog each turn — keeps the full list for variety.
-const MAX_LOADING_MESSAGES = 10;
-
-function sampleLoadingMessages(): string[] {
-  return [...loadingMessages]
-    .sort(() => Math.random() - 0.5)
-    .slice(0, MAX_LOADING_MESSAGES);
+function statusText(title: string): string {
+  const phase = title.replace(/\s+/g, ' ').trim();
+  const lowered = phase.charAt(0).toLowerCase() + phase.slice(1);
+  const room = STATUS_MAX_CHARS - 'is …'.length;
+  return `is ${lowered.length > room ? lowered.slice(0, room).trimEnd() : lowered}…`;
 }
 
 export async function startThinking({
@@ -65,16 +44,66 @@ export async function startThinking({
   }
 
   await slack
-    .setAssistantStatus(
-      channel,
-      threadTs,
-      'is thinking',
-      sampleLoadingMessages()
-    )
+    .setAssistantStatus(channel, threadTs, 'is thinking…')
     .catch((error: unknown) => {
       logger.warn(
         { err: errorMessage(error), threadId: thread.id },
         '[agent] failed to set thinking status'
       );
     });
+}
+
+/**
+ * The status line names what kyto is doing right now, taken from the card
+ * that just started ("Searching the web" → "is searching the web…"), so it
+ * reads as real progress rather than a rotating joke.
+ */
+export function showWorkingOn({
+  thread,
+  title,
+}: {
+  thread: Thread;
+  title: string;
+}): void {
+  const { channel, threadTs } = slack.decodeThreadId(thread.id);
+  if (!threadTs) {
+    return;
+  }
+  const text = statusText(title);
+  const entry = statuses.get(thread.id) ?? { at: 0, sent: '' };
+  statuses.set(thread.id, entry);
+  entry.wanted = text;
+  if (entry.timer || entry.sent === text) {
+    return;
+  }
+  const send = () => {
+    entry.timer = undefined;
+    const wanted = entry.wanted;
+    if (!wanted || wanted === entry.sent) {
+      return;
+    }
+    entry.at = Date.now();
+    entry.sent = wanted;
+    slack
+      .setAssistantStatus(channel, threadTs, wanted)
+      .catch((error: unknown) => {
+        logger.warn(
+          { err: errorMessage(error), threadId: thread.id },
+          '[agent] failed to set working status'
+        );
+      });
+  };
+  const wait = STATUS_MIN_INTERVAL_MS - (Date.now() - entry.at);
+  if (wait <= 0) {
+    send();
+    return;
+  }
+  // The newest phase wins once the rate limit allows: a burst of short calls
+  // ends on the one still running, not the first.
+  entry.timer = setTimeout(send, wait);
+}
+
+export function forgetWorkingOn({ thread }: { thread: Thread }): void {
+  clearTimeout(statuses.get(thread.id)?.timer);
+  statuses.delete(thread.id);
 }
