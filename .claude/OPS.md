@@ -84,6 +84,10 @@ One anchored poll/survey per channel (TOOLS.md). Applied from the pod as the app
 CREATE TABLE IF NOT EXISTS channel_anchors (channel_id text PRIMARY KEY, kind text NOT NULL, message_ts text NOT NULL, survey_id integer, created_by text NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
 ```
 
+## App Home layout (2026-12-18)
+
+`buildHomeView` (`features/customizations/views.ts`) opens with what kyto can do, then FIVE groups, each a `divider` + `header` (`groupHeader`): **you** (instructions, reply footer), **models** (ChatGPT, keys, mode; only with BYOK on), **connections** (Slack account, MCP servers, channel groups), **channels & reminders**, **your data**, plus **owner** (identity) for the owner. A final filter drops every divider that doesn't open a group, so a section added anywhere inherits the grouping; put it in the group it belongs to rather than adding a new one (`home-shape.test.ts` pins the outline).
+
 ## Owner dashboard
 
 `lib/dashboard/`, mounted on the **sites** Bun.serve at **`/_dashboard`** (shares `SITES_PUBLIC_HOST`; the sites name regex can't produce `_dashboard`, so no collision). Server-rendered HTML, no client framework or external assets.

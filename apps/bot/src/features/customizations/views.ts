@@ -601,14 +601,22 @@ export function buildHomeView({
     : '_No custom instructions set._';
 
   const blocks: SlackBlock[] = [
-    { text: plainText('Kyto'), type: 'header' },
+    { text: plainText('kyto'), type: 'header' },
+    {
+      text: mrkdwn(
+        "*hey, i'm kyto.* ping me in any channel, or DM me. i dig through slack and the web, drive a real browser, run code in my own linux box, work on github, and make images, charts, sites and reminders."
+      ),
+      type: 'section',
+    },
     {
       elements: [
-        mrkdwn('Customize how Kyto behaves across your Slack conversations.'),
+        mrkdwn(
+          'this page sets me up for you: what i should know about you, which models answer you, what i can reach, and what i keep. type `!help` in any thread for every command.'
+        ),
       ],
       type: 'context',
     },
-    { type: 'divider' },
+    ...groupHeader('you'),
     {
       accessory: {
         action_id: 'home_edit_prompt',
@@ -657,12 +665,14 @@ export function buildHomeView({
   );
 
   if (byokEnabled) {
+    blocks.push(...groupHeader('models'));
     blocks.push(...chatgptBlocks(chatgptAccount));
     blocks.push(...modelKeyBlocks(modelCredentials));
     if (modelCredentials.length > 0 || chatgptAccount) {
       blocks.push(...modelModeBlocks(modelMode));
     }
   }
+  blocks.push(...groupHeader('connections'));
   if (slackOauthEnabled) {
     blocks.push(...slackGrantBlocks(slackGrant));
   }
@@ -824,6 +834,7 @@ export function buildHomeView({
 
   // Channel instructions: a channel's standing setup, applied to every turn in
   // it. Its creator (or the owner) saves them; they apply at once (owner's call).
+  blocks.push(...groupHeader('channels & reminders'));
   blocks.push(
     { type: 'divider' },
     {
@@ -972,10 +983,12 @@ export function buildHomeView({
     );
   }
 
+  blocks.push(...groupHeader('your data'));
   blocks.push(...privacyBlocks(privacy));
 
   // Owner-only: how kyto presents itself per message type (name suffix + icon).
   if (isOwner) {
+    blocks.push(...groupHeader('owner'));
     blocks.push(
       { type: 'divider' },
       {
@@ -1002,7 +1015,20 @@ export function buildHomeView({
     }
   }
 
-  return { blocks, type: 'home' };
+  // Twelve sections each behind its own divider read as one long list. Only
+  // the dividers that open a group stay; the ones between sections inside a
+  // group go.
+  return {
+    blocks: blocks.filter(
+      (block, index) =>
+        block.type !== 'divider' || blocks[index + 1]?.type === 'header'
+    ),
+    type: 'home',
+  };
+}
+
+function groupHeader(title: string): SlackBlock[] {
+  return [{ type: 'divider' }, { text: plainText(title), type: 'header' }];
 }
 
 /**
