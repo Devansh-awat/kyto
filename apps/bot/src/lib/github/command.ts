@@ -13,7 +13,11 @@ const TOKENS = /"([^"]*)"|'([^']*)'|(\S+)/g;
 // A gh/git invocation anywhere in the text, up to the next shell separator.
 const INVOCATION = /(?:^|[\s;&|"'`($])((?:gh|git)\s+[^;&|\n]*)/g;
 const ENV_ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
-const WRITE_METHOD = /\b(?:POST|PUT|PATCH|DELETE)\b/i;
+// An HTTP write verb as a curl/httpie argument. The leading `(?<![./])` stops a
+// `.patch`/`.diff`-style file extension or a `/patch` URL path segment from
+// reading as a PATCH request — downloading `…/commit/<sha>.patch` is a read, and
+// used to trip the ownership gate for repos kyto doesn't own.
+const WRITE_METHOD = /(?<![./])\b(?:POST|PUT|PATCH|DELETE)\b/i;
 
 // gh subcommands that only READ. Anything outside this map — including a
 // subcommand we've never heard of — counts as mutating.

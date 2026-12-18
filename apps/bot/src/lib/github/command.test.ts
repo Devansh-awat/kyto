@@ -12,6 +12,10 @@ describe('parseGithubCommand', () => {
       'gh api --method=GET repos/owner/name/issues -f state=open',
       'gh search repos kyto',
       'git clone https://github.com/owner/name.git && cd name && git log',
+      // A `.patch`/`.diff` download is a read — the file extension must not read
+      // as a PATCH request against a repo kyto doesn't own.
+      'curl -sL -o /tmp/fix.patch https://github.com/v8/v8/commit/c00d450.patch',
+      'curl -sL https://github.com/owner/name/pull/3.diff | git apply',
     ]) {
       expect(parseGithubCommand(command).mutating).toBe(false);
     }
