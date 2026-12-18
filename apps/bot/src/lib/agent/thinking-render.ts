@@ -1,9 +1,6 @@
-// The pure half of the thinking cache: which of the oldest turns are folded
-// into a summary, and how it is rendered into the prompt. Split out of
-// thinking.ts (which owns the Postgres IO, the token measurement and the model
-// call) so these rules can be tested — they decide real money, because this
-// block rides in EVERY turn's prompt. How MUCH is folded is decided from the
-// provider's measured token count (compactThinking), never a char budget.
+// The pure half of the thinking cache: how it is rendered into the prompt.
+// Split out of thinking.ts (which owns the Postgres IO) so it can be tested.
+// Its size is held by the one compaction (compaction.ts), not here.
 
 // Per-turn ceiling on the reasoning at the moment a turn is STORED, so one
 // pathological turn can't take over the block.
@@ -24,50 +21,14 @@ export function tail(text: string, max: number): string {
 /** A recalled turn: its reasoning and tool results, or a folded summary. */
 export interface RecalledTurn {
   reasoning: string;
-  /** A summary of turns folded away by compaction, not one turn. */
+  /** A summary of turns folded away by the old separate fold, not one turn. */
   summary?: boolean;
   tools?: string;
-}
-
-/** The fields compaction looks at on a stored turn. */
-export interface CompactableTurn {
-  privateTo?: string;
-  summary?: boolean;
-  text: string;
-  tools?: string;
-}
-
-const turnChars = (turn: { text: string; tools?: string }): number =>
-  turn.text.length + (turn.tools?.length ?? 0);
-
-/**
- * Which stored turns to fold into a summary so that at least `foldChars`
- * leave the block: the OLDEST first. The newest turn is never folded — it is
- * what "pick up where you left off" means — and a summary is never folded as
- * a turn (it is rewritten with the fold). Returns indexes into `turns`.
- */
-export function planThinkingCompaction(
-  turns: CompactableTurn[],
-  foldChars: number
-): number[] {
-  const live = turns
-    .map((turn, index) => ({ index, turn }))
-    .filter(({ turn }) => !turn.summary);
-  const folded: number[] = [];
-  let removed = 0;
-  for (const { index, turn } of live.slice(0, -1)) {
-    if (removed >= foldChars) {
-      break;
-    }
-    folded.push(index);
-    removed += turnChars(turn);
-  }
-  return folded;
 }
 
 /**
  * The block buildPrompt injects: summaries first, then every kept turn whole,
- * oldest first. Its size is held by the measured token limit (the fold), not
+ * oldest first. Its size is held by the one compaction (compaction.ts), not
  * here. Framed hard, because the failure mode of showing a model its own past
  * reasoning is that it narrates or re-litigates it.
  */
@@ -99,7 +60,7 @@ export function renderThinking(turns: (string | RecalledTurn)[]): string {
   return [
     '<your_previous_thinking>',
     'Your own private reasoning AND what your tools returned in earlier turns in THIS thread, oldest first. Nobody in Slack can see it: Slack only kept what you said out loud, so this is the only way you still have your train of thought and the facts your tools uncovered (a value you computed, a file you wrote, a captcha you decoded) but never typed into a message.',
-    'Every turn keeps its tool calls and results; the oldest turns are folded into a summary once this grows long. A summary or a cut tool result is abbreviated: if you need detail it dropped, re-run the tool or re-read the file rather than guessing at it.',
+    'Every turn since the thread was last compacted keeps its tool calls and results; anything older is in the summary at the top of the thread. A summary or a cut tool result is abbreviated: if you need detail it dropped, re-run the tool or re-read the file rather than guessing at it.',
     'Use it to pick up where you left off: what you already tried, ruled out, were part-way through, or found. Do NOT narrate it, quote it, or apologise for it: it is a memory, not something the user said.',
     '',
     ...rendered,

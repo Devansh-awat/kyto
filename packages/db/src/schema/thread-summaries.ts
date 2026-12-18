@@ -26,11 +26,10 @@ export const threadSummaries = pgTable('thread_summaries', {
 
 export type ThreadSummary = typeof threadSummaries.$inferSelect;
 
-// What the last turn's first request in a thread REALLY cost, as the provider
-// reported it, and how many characters that request was. buildPrompt compacts
-// from this, never from an estimate (owner's call, 2026-10-14): only when the
-// real count reached its threshold, and only as many of the oldest messages as
-// the measured tokens-per-character says will bring it back down.
+// The thread's LAST request as the provider counted it (input + output), so
+// the next turn knows its first request is past the compaction limit and
+// compacts at step 0 (owner's call 2026-10-14: measured, never estimated).
+// The other columns belonged to the old turn-start fold and are unused.
 export const threadPromptSizes = pgTable('thread_prompt_sizes', {
   // The first message replayed in that request, so a window that has already
   // been cut since is not cut again on the same (now stale) measurement.

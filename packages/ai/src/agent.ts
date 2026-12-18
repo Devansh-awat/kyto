@@ -784,6 +784,7 @@ export function streamAttempt({
                 estimatedAfter,
                 phase: 'done',
                 step: stepNumber,
+                ...(summary ? { summary } : {}),
                 summarized: summary !== undefined,
               });
               pendingMeasure = {

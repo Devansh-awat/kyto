@@ -1,4 +1,4 @@
-import { eq, lt } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import { db } from '../client';
 import { threadPromptSizes, threadSummaries } from '../schema';
 import { threadsInChannel } from './thread-ids';
@@ -6,13 +6,12 @@ import { threadsInChannel } from './thread-ids';
 export type { ThreadSummary } from '../schema';
 
 /**
- * A thread's compacted history, or undefined if there is none or the row has
- * aged past the retention window (a stale summary is worse context than none —
- * it would describe a conversation the thread has since moved on from).
+ * A thread's compacted history, or undefined if there is none. Kept for good:
+ * the thread's messages before it are no longer replayed, so it is the only
+ * record of them kyto has.
  */
 export async function getThreadSummary(
-  threadId: string,
-  maxAgeMs: number
+  threadId: string
 ): Promise<
   | { coveredCount: number; summary: string; throughMessageId: string }
   | undefined
@@ -23,9 +22,6 @@ export async function getThreadSummary(
     .where(eq(threadSummaries.threadId, threadId))
     .limit(1);
   if (!row) {
-    return;
-  }
-  if (Date.now() - row.updatedAt.getTime() > maxAgeMs) {
     return;
   }
   return {
@@ -69,61 +65,31 @@ export async function clearThreadSummary(threadId: string): Promise<void> {
     .where(eq(threadPromptSizes.threadId, threadId));
 }
 
-/** The last measured first request of a thread (see threadPromptSizes). */
-export async function getThreadPromptSize(threadId: string): Promise<
-  | {
-      firstReplayedId: string | null;
-      inputTokens: number;
-      requestChars: number;
-      thinkingChars: number;
-    }
-  | undefined
-> {
+/** The thread's last measured request (see threadPromptSizes). */
+export async function getThreadPromptSize(
+  threadId: string
+): Promise<{ inputTokens: number } | undefined> {
   const [row] = await db
-    .select()
+    .select({ inputTokens: threadPromptSizes.inputTokens })
     .from(threadPromptSizes)
     .where(eq(threadPromptSizes.threadId, threadId))
     .limit(1);
-  return row
-    ? {
-        firstReplayedId: row.firstReplayedId,
-        inputTokens: row.inputTokens,
-        requestChars: row.requestChars,
-        thinkingChars: row.thinkingChars,
-      }
-    : undefined;
+  return row;
 }
 
 export async function saveThreadPromptSize({
-  firstReplayedId,
   inputTokens,
-  requestChars,
-  thinkingChars,
   threadId,
 }: {
-  firstReplayedId: string | null;
   inputTokens: number;
-  requestChars: number;
-  thinkingChars: number;
   threadId: string;
 }): Promise<void> {
+  // The char columns belonged to the old turn-start fold; kept, unused.
   await db
     .insert(threadPromptSizes)
-    .values({
-      firstReplayedId,
-      inputTokens,
-      requestChars,
-      thinkingChars,
-      threadId,
-    })
+    .values({ inputTokens, requestChars: 0, threadId })
     .onConflictDoUpdate({
-      set: {
-        firstReplayedId,
-        inputTokens,
-        requestChars,
-        thinkingChars,
-        updatedAt: new Date(),
-      },
+      set: { inputTokens, updatedAt: new Date() },
       target: threadPromptSizes.threadId,
     });
 }
@@ -143,14 +109,4 @@ export async function deleteSummariesForChannel(
     .where(threadsInChannel(threadSummaries.threadId, channelId))
     .returning({ threadId: threadSummaries.threadId });
   return removed.length;
-}
-
-/** Reap summaries older than the retention window. */
-export async function pruneThreadSummaries(olderThan: Date): Promise<void> {
-  await db
-    .delete(threadSummaries)
-    .where(lt(threadSummaries.updatedAt, olderThan));
-  await db
-    .delete(threadPromptSizes)
-    .where(lt(threadPromptSizes.updatedAt, olderThan));
 }

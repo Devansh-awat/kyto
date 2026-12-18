@@ -1,20 +1,18 @@
 import { jsonb, pgTable, text, timestamp } from 'drizzle-orm/pg-core';
 
-// A thread's private reasoning and tool results, persisted so it survives a bot
-// restart. Slack only records what kyto SAID; the reasoning behind it lived in
-// the plan's Thinking cards and was otherwise gone, so a new turn re-derived the
-// previous turn's conclusions and dead ends. Kept for good; once it outgrows its
-// budget the oldest turns are folded into a `summary` turn (lib/agent/thinking).
+// A thread's reasoning and tool results since its last compaction, persisted
+// so it survives a bot restart. Slack only records what kyto SAID; the
+// reasoning behind it lived in the plan's Thinking cards and was otherwise
+// gone, so a new turn re-derived the previous turn's conclusions and dead
+// ends. A saved compaction (lib/agent/compaction) empties it.
 /**
- * One turn's reasoning and tool observations. A turn that read someone's
- * private data (their DMs, private channels, email, their MCP servers) carries
- * `privateTo`: it is replayed in full only on that person's own turns. Plain
- * strings are rows written before that existed, treated as not private.
+ * One turn's reasoning and tool observations. `actions`, `privateTo` and
+ * `summary` were written by the old separate fold and private replay (gone
+ * 2026-12-18); old rows may still carry them. Plain strings are older rows.
  */
 export type StoredThinkingTurn =
   | string
   | {
-      /** What kyto DID that turn (tool calls, one line each), for compaction. */
       actions?: string;
       /** The Slack message the turn answered. */
       messageTs?: string;

@@ -41,7 +41,7 @@ export async function createDebugSnapshot({
       threadId,
     }),
     getThreadThinking(threadId),
-    getThreadSummary(threadId, MONTH_MS),
+    getThreadSummary(threadId),
     listThreadRevisions({
       channel,
       since: new Date(Date.now() - MONTH_MS),

@@ -1,9 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import {
-  planThinkingCompaction,
-  renderThinking,
-  tail,
-} from './thinking-render';
+import { renderThinking, tail } from './thinking-render';
 
 const big = (label: string, size: number) => `${label}${'x'.repeat(size)}END`;
 
@@ -19,36 +15,6 @@ describe('tail', () => {
   test('says so when it truncated, and stays silent when it did not', () => {
     expect(tail('short', 100)).toBe('short');
     expect(tail('abcdefghij', 4)).toContain('dropped');
-  });
-});
-
-describe('planThinkingCompaction', () => {
-  test('nothing is folded when nothing has to go', () => {
-    expect(planThinkingCompaction([{ text: 'a' }, { text: 'b' }], 0)).toEqual(
-      []
-    );
-  });
-
-  test('folds the oldest until enough chars leave, tool results counted', () => {
-    const turns = [
-      { text: 'a', tools: 'x'.repeat(59) },
-      { text: 'b', tools: 'x'.repeat(59) },
-      { text: 'c', tools: 'x'.repeat(59) },
-    ];
-    expect(planThinkingCompaction(turns, 60)).toEqual([0]);
-    expect(planThinkingCompaction(turns, 61)).toEqual([0, 1]);
-  });
-
-  test('never the newest turn, never a summary', () => {
-    const turns = [
-      { summary: true, text: 'x'.repeat(40) },
-      { text: 'x'.repeat(40) },
-      { text: 'x'.repeat(40) },
-    ];
-    expect(planThinkingCompaction(turns, 1000)).toEqual([1]);
-    expect(planThinkingCompaction([{ text: big('only', 500) }], 1000)).toEqual(
-      []
-    );
   });
 });
 
@@ -84,7 +50,7 @@ describe('renderThinking', () => {
     expect(block).toContain('[summary of your earlier turns here]');
   });
 
-  test('nothing is cut at render time: the fold holds the size', () => {
+  test('nothing is cut at render time: compaction holds the size', () => {
     const block = renderThinking([
       { reasoning: big('OLD', 80_000) },
       { reasoning: big('NEW', 80_000) },

@@ -183,7 +183,7 @@ In `apps/bot/src/lib/ai/tools/`, registered in `lib/ai/toolset.ts`; `TOOLS.md` i
 
 ## Sandbox, memory, compaction
 
-- **Memory = the Slack thread** (derived text only: `thread_thinking`, `thread_summaries`, `memories`); a private turn is replayed only on its speaker's turns. Logs, E2B, thread cache, revisions, compaction: `rules/memory-context.md`.
+- **Memory = the Slack thread** (derived text only: `thread_thinking`, `thread_summaries`, `memories`); ONE compaction — the mid-turn summary, saved as the thread's — and everyone in a thread sees its stored work, private reads included (owner's call 2026-12-18). Logs, E2B, thread cache, revisions, compaction: `rules/memory-context.md`.
 
 ## Operations — in [`OPS.md`](./OPS.md)
 

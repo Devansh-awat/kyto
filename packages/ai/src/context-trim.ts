@@ -33,6 +33,8 @@ export type CompactionEvent =
       estimatedAfter: number;
       phase: 'done';
       step: number;
+      /** The summary that replaced the context, when there was one. */
+      summary?: string;
       /** False → the summary failed and old tool results were cut instead. */
       summarized: boolean;
     }

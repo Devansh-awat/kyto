@@ -74,9 +74,9 @@ Moved verbatim from CLAUDE.md on 2026-09-29 to keep that file inside its budget.
 - **A private channel, DM or group DM is readable from ANOTHER conversation only for a member of it** (`lib/slack/channel-access.ts` `mayReadChannel`, owner's call 2026-10-03; owner included). Applied in `assertReadableChannel` (readConversationHistory, summarizeThread, listThreads, getChannelInfo) AND in the sandbox Slack proxy (any `channel`/`channel_id` arg; `conversations.list`/`users.conversations`/`reactions.list` results are filtered) — the proxy token carries the asker and the turn's channel. The turn's own conversation is always readable. Fails closed; verdicts cached 5 min.
 
 
-## Private turns in `thread_thinking` (2026-10-11)
+## Stored work is shared by the thread (2026-12-18, was private turns 2026-10-11)
 
-`thread_thinking` replays each turn's reasoning and tool calls/results into the next turns of the thread (the oldest folded into summaries, a private turn only into its speaker's own summary); its per-call `actions` lines feed the thread digest, masked for a private turn. A turn whose results carried private data (see `isPrivateObservation` in `apps/bot/src/lib/agent/carryover.ts` — fails closed) is stored with `privateTo: <speaker>` and rendered in full only when that same person speaks; any other speaker sees a stub. Without it, asking kyto to read your DMs in a shared thread handed the next speaker raw snippets of those DMs. Rows written before this are plain strings and are treated as not private.
+`thread_thinking` replays each turn's reasoning and tool calls/results into the later turns of the thread until the next compaction, and the thread's saved summary covers everything before it. Both are shown to EVERYONE in the thread, a turn that read someone's DMs, email, memories or MCP servers included (owner's call 2026-12-18: "you asked kyto to see personal data in public turn, now anyone can ask kyto about it"). Until then such a turn was stored with `privateTo` and shown only on its speaker's turns. What still holds: `!secret` turns store nothing; `isPrivateObservation` still keeps private tool results out of an interrupt handed to someone ELSE's follow-up; a `##` message is replayed to Kevinton only and never saved into the summary (Kevinton saves none).
 
 ## The user-account persona's typing indicator
 

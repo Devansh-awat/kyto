@@ -3,10 +3,9 @@ import { z } from 'zod';
 import { mrkdwnToMarkdown } from '@/harness/markdown';
 import type { ThreadHandle as Thread } from '@/harness/thread';
 import type { Message } from '@/harness/types';
-import { compactOverflow, loadThreadSummary } from '@/lib/agent/compaction';
+import { loadThreadSummary } from '@/lib/agent/compaction';
 import {
-  COMPACT_AT_TOKENS,
-  COMPACT_TO_TOKENS,
+  renderCompactedBlock,
   renderUnreadableBlock,
 } from '@/lib/agent/compaction-plan';
 import { isFocusAllowed } from '@/lib/agent/focus';
@@ -29,34 +28,17 @@ import {
 } from '@/lib/utils/message';
 
 // We never persist a session, so the whole Slack thread is the agent's only
-// memory, and all of it is replayed VERBATIM until the provider says the
-// request got big (owner's call, 2026-10-14: measured, never estimated). After
-// every turn the first request's REAL input tokens are stored
-// (thread_prompt_sizes); once they reach COMPACT_AT_TOKENS, the next turn folds
-// just enough of the oldest messages into the digest to come back to about
-// COMPACT_TO_TOKENS, sized by that same request's measured tokens per
-// character. Haiku bills the whole request ~5x past 100k, so 90k leaves room
-// for the new message and the turn's own tool steps; folding to 60k means it
-// happens every ~30k tokens of conversation, not every turn (each fold is a
-// summary call and a cache break). A 100-message cap used to fold a
-// 449-message working thread at a fraction of this, and its user said kyto had
-// "lost a lot of context".
-// Only for a thread no turn has measured yet (kyto pulled into a huge thread):
-// a ceiling so its FIRST request can't overflow the model's context window
-// and fail before anything is measured. The next turn has a real count.
-const UNMEASURED_MAX_CHARS = 300_000;
-// Absolute ceiling on the verbatim replay window for ANY thread, measured or
-// not. The measured fold-math lags one turn behind the content, so this is the
-// net that stops a single overshoot from shipping at the long-context rate.
-// Higher than UNMEASURED_MAX_CHARS so it never tightens that first-request cap;
-// ~120k tokens at the measured ~4 chars/token, just past haiku's 100k step.
-const MAX_WINDOW_CHARS = 480_000;
-// How far back we look beyond that cap. Everything between this and the verbatim
-// window is compacted into a summary (see lib/agent/compaction) instead of being
-// dropped on the floor, which is what used to happen: the model was handed the
-// tail of a conversation with no indication it had a beginning, and cheerfully
-// contradicted decisions made earlier in the same thread.
+// memory. It is replayed VERBATIM from the thread's last compaction on: the
+// summary the model wrote mid-turn once a request passed the limit
+// (compaction.ts), then every message after the one that turn answered. There
+// is no fold at the start of a turn any more (owner's call 2026-12-18): it was
+// a second model call awaited before the reply, 30-110s when it timed out.
 //
+// A ceiling on that verbatim window, for a thread kyto is pulled into with
+// thousands of messages and no summary yet: its first request must fit the
+// model's window. Past it the oldest are only counted (the turn's own
+// compaction then summarizes what it does see). ~250-330k tokens.
+const MAX_WINDOW_CHARS = 1_000_000;
 // The whole thread, up to a ceiling. It used to be 400 — four times the replay
 // window — which meant a 1,500-message thread had ~1,100 messages that were not
 // summarized and not counted, just absent. They are only read ONCE: after the
@@ -257,10 +239,13 @@ export async function buildPrompt(
     thread?: Thread;
   } = {}
 ): Promise<{
-  /** The first message replayed verbatim, stored with the request's size. */
-  firstReplayedId?: string;
-  /** Chars of the <your_previous_thinking> block, stored with the request's size. */
-  thinkingChars: number;
+  /**
+   * How many messages a summary written this turn covers: everything before
+   * the replay, the replay and the new message.
+   */
+  coveredCount: number;
+  /** The thread's last request size, measured (step-0 compaction). */
+  lastRequestTokens?: number;
   history: string[];
   /**
    * The thread as Jev judges it (lib/ai/tool-preload): what kyto sees, minus
@@ -292,10 +277,7 @@ export async function buildPrompt(
     // above only records what it said, so without this each turn re-derives
     // the reasoning (and the dead ends) of the one before it.
     thread && !memoriesOff
-      ? recallThinking({
-          speakerId: message.author.userId,
-          threadId: thread.id,
-        }).then(renderThinking)
+      ? recallThinking(thread.id).then(renderThinking)
       : '',
     // The user account reads the global notebook too; the app, only the
     // channel's (lib/notebooks.ts). A failed read costs the notes, not the turn.
@@ -373,9 +355,11 @@ export async function buildPrompt(
   let compacted = '';
   let pulledInLater = false;
   let previousMessageId: string | undefined;
-  let firstReplayedId: string | undefined;
+  let coveredCount = 1;
+  let lastRequestTokens: number | undefined;
   if (thread && threadRead) {
     const [focusState, { measured, stored, fetched: firstRead }] = threadRead;
+    lastRequestTokens = measured?.inputTokens;
     let fetched = firstRead;
     // A cursor left over means the walk ran out of budget BEFORE the end of the
     // thread — so what we hold is a middle slice, and replaying its last 100
@@ -447,61 +431,28 @@ export async function buildPrompt(
       root.author.userId !== selfId &&
       !(rawSlackText(root) ?? '').includes(`<@${selfId}>`);
     previousMessageId = prior.findLast((entry) => entry.id < message.id)?.id;
-    // Split AFTER filtering, so a focused thread's budget is spent on messages
-    // kyto may actually see, not on hidden ones.
-    // Past whatever the digest already covers, the replay starts at the
-    // oldest message — further on only when the last turn's measured request
-    // says so (see COMPACT_AT_TOKENS).
-    // Never earlier than the last measured window either: a fold bigger than
-    // one pass is digested in the background, and until it is stored, the
-    // digest's boundary still sits behind it.
+    // Everything after the message the last compaction covered is replayed.
     const digested = Number(stored?.throughMessageId ?? 0);
-    const measuredFrom = Number(measured?.firstReplayedId ?? 0);
-    let start = prior.findIndex(
-      (entry) => Number(entry.id) > digested && Number(entry.id) >= measuredFrom
-    );
-    start = start === -1 ? Math.max(prior.length - 1, 0) : start;
+    let start = prior.findIndex((entry) => Number(entry.id) > digested);
+    start = start === -1 ? prior.length : start;
     const sizes = prior.map(
       (entry) => (rawSlackText(entry) || entry.text).length
     );
-    let toFold = 0;
-    if (!measured) {
-      const total = sizes.slice(start).reduce((sum, size) => sum + size, 0);
-      toFold = total - UNMEASURED_MAX_CHARS;
-    } else if (
-      measured.inputTokens >= COMPACT_AT_TOKENS &&
-      // A window already cut since that measurement is not cut again on it:
-      // the turn that cut it may have failed before measuring its own request.
-      (measured.firstReplayedId === null ||
-        Number(prior[start]?.id ?? 0) <= Number(measured.firstReplayedId))
-    ) {
-      // The thinking block's share of the excess is folded by
-      // compactThinking after that turn; history gives up only the rest.
-      const historyShare =
-        1 - Math.min(measured.thinkingChars / measured.requestChars, 1);
-      toFold =
-        (((measured.inputTokens - COMPACT_TO_TOKENS) * measured.requestChars) /
-          measured.inputTokens) *
-        historyShare;
-    }
-    // Absolute backstop. The measured branch sizes the fold from the PREVIOUS
-    // turn's measurement, so a sharp jump in recent content would otherwise
-    // assemble and ship ONCE, un-folded, before the next turn re-measures and
-    // folds it — a turn on haiku pays the 5x-over-100k rate for that one
-    // request. Clamp the verbatim window to a hard ceiling regardless of what
-    // the fold-math decided; `max` so this never loosens the unmeasured cap.
-    const windowChars = sizes.slice(start).reduce((sum, size) => sum + size, 0);
-    toFold = Math.max(toFold, windowChars - MAX_WINDOW_CHARS);
+    let toFold =
+      sizes.slice(start).reduce((sum, size) => sum + size, 0) -
+      MAX_WINDOW_CHARS;
     while (toFold > 0 && start < prior.length - 1) {
       toFold -= sizes[start] ?? 0;
       start += 1;
     }
     const overflow = prior.slice(0, start);
-    // The `##` messages ride along only inside the replay window, never into
-    // `overflow`: the digest it feeds is shared with every later turn, and a
-    // hidden message folded into it would reach kyto after all.
+    // Earlier than the window but not in the summary: cut by the ceiling.
+    const uncovered = overflow.filter(
+      (entry) => Number(entry.id) > digested
+    ).length;
+    const earlier = (stored?.coveredCount ?? 0) + uncovered;
+    coveredCount = earlier + (prior.length - start) + 1;
     const firstReplayed = prior[start]?.id;
-    firstReplayedId = firstReplayed;
     const inWindow = new Set(prior.slice(start));
     const replayed = includeHidden
       ? (fetched?.messages ?? []).filter(
@@ -517,24 +468,10 @@ export async function buildPrompt(
       compacted = renderUnreadableBlock({
         summary: stored?.summary,
       });
-    } else if (overflow.length > 0 || stored) {
-      const rendered = await Promise.all(
-        overflow.map(async (entry) => ({
-          id: entry.id,
-          // Never the current text of a message edited into a `##` one: the
-          // digest is shared by every later turn.
-          rendered: await renderWithRevisions({
-            entry,
-            hidden: isHiddenFromBot(entry),
-            includeHidden: false,
-            revisions: revisions.get(entry.id) ?? [],
-          }),
-        }))
-      );
-      compacted = await compactOverflow({
-        overflow: rendered,
-        threadId: thread.id,
-        ...(stored ? { stored } : {}),
+    } else if (earlier > 0 || stored) {
+      compacted = renderCompactedBlock({
+        count: earlier,
+        ...(stored ? { summary: stored.summary } : {}),
       });
     }
     // Deleted messages are gone from the read, so they are put back at their
@@ -660,8 +597,8 @@ export async function buildPrompt(
   //   user_instructions   changes only when the user edits them
   //   notebooks           changes when kevinton edits one — ~30 min after a
   //                       turn, by which time the 30-min cache has lapsed anyway
-  //   compacted           changes only when a measured request was too big
-  //   history             append-only until the thread passes MAX_REPLAY_TOKENS
+  //   compacted           changes only when a turn compacts (compaction.ts)
+  //   history             append-only until the thread is next compacted
   //   --- tail (one message, rewritten every turn) ---
   //   thinking            CHANGES EVERY TURN (last turn's reasoning is appended)
   //   nowLine + current   the clock, the message id, and the new message
@@ -673,7 +610,8 @@ export async function buildPrompt(
   // entry differently from one turn to the next.
   return {
     compactedTail: [nowLine, latest].filter(Boolean).join('\n\n'),
-    firstReplayedId,
+    coveredCount,
+    lastRequestTokens,
     history: [
       channelInstructions
         ? [
@@ -697,7 +635,6 @@ export async function buildPrompt(
       .filter(Boolean)
       .join('\n\n'),
     tail: [thinking, nowLine, latest, canvases].filter(Boolean).join('\n\n'),
-    thinkingChars: thinking.length,
   };
 }
 

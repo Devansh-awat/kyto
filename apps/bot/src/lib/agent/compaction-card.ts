@@ -30,7 +30,10 @@ export function createCompactionReporter({
   const visible = () => show && (budget?.isVisible(id) ?? true);
 
   const onCompaction = (event: CompactionEvent): void => {
-    logger.info({ ...context, ...event }, `[agent] compaction ${event.phase}`);
+    // Never the summary itself: it is the whole thread, private reads included.
+    const logged =
+      event.phase === 'done' ? { ...event, summary: undefined } : event;
+    logger.info({ ...context, ...logged }, `[agent] compaction ${event.phase}`);
     if (event.phase === 'start') {
       count += 1;
       id = `compact-${count}-${event.step}`;

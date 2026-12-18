@@ -6,7 +6,6 @@ import {
   type GatheredResult,
   isPrivateObservation,
   OBSERVATION_TURN_MAX,
-  renderActions,
   renderCarryover,
   renderContinuation,
   renderObservations,
@@ -101,26 +100,14 @@ describe('renderObservations', () => {
   test('keeps the most recent when over the turn cap, and says so', () => {
     const big = Array.from({ length: 20 }, (_, index) => ({
       input: { n: index },
-      output: 'x'.repeat(5000),
+      output: 'x'.repeat(50_000),
       toolName: `tool${index}`,
     }));
     const block = renderObservations(big);
-    expect(block.length).toBeLessThan(OBSERVATION_TURN_MAX + 6000);
+    expect(block.length).toBeLessThan(OBSERVATION_TURN_MAX + 60_000);
     expect(block).toContain('tool19(');
     expect(block).not.toContain('tool0(');
     expect(block).toContain('earlier tool calls this turn not kept');
-  });
-});
-
-describe('renderActions', () => {
-  test('one short line per call', () => {
-    const lines = renderActions([
-      { input: { command: 'ls' }, output: 'a\nb', toolName: 'bash' },
-      { input: { query: 'x' }, output: 'y'.repeat(900), toolName: 'searchWeb' },
-    ]).split('\n');
-    expect(lines).toHaveLength(2);
-    expect(lines[0]).toBe('bash({"command":"ls"}) → a b');
-    expect((lines[1] ?? '').length).toBeLessThan(400);
   });
 });
 

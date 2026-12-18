@@ -120,8 +120,8 @@ content:
 
 | Store | What | Retention |
 | --- | --- | --- |
-| `thread_thinking` | Kyto's own reasoning and tool observations from a thread's turns (oldest summarized) | Kept for good; DM threads erased by "Your data", any thread by the owner's clean-up |
-| `thread_summaries` | Kyto's own compacted digest of the part of a thread too old to fit in its prompt | ~30 days, daily reaper |
+| `thread_thinking` | Kyto's own reasoning and tool observations from a thread's turns since its last compaction, shown to everyone in the thread | Kept for good; DM threads erased by "Your data", any thread by the owner's clean-up |
+| `thread_summaries` | Kyto's own compacted digest of the part of a thread too old to fit in its prompt | Kept; replaced at each compaction |
 | `message_origins` | Why kyto posted each message: whose request, which reminder (and what fired it), or kyto on its own. Never the message text. Shown to anyone by the "Get info" shortcut | 1 year, daily reaper; NOT erased by "Your data" (it is the accountability record) and the erase summary says so |
 | `message_revisions` | What a message said before its author edited it, and the text of a deleted one — verbatim (token shapes and kyto's own secrets redacted), any human author, only in threads kyto is part of, never `##`, never a `<>` message that didn't ping kyto, never `!secret` | 30 days, daily reaper; erased by the author's "Your data" |
 | `memories` | Notes Kyto wrote after solving something | Until deleted |
@@ -162,8 +162,8 @@ Alongside that, Kyto relies on:
   reminders or hosted sites — those are live things other people may rely on, and
   they are already individually deletable on the same screen. Every erase DMs a
   receipt itemising exactly what went, and a failed one says "assume nothing was
-  removed" rather than failing silently. Independently, `thread_thinking` and
-  `thread_summaries` still expire on their own within ~30 days.
+  removed" rather than failing silently. `thread_thinking` is emptied at each
+  compaction; `thread_summaries` is replaced by the next one.
 
 **Two things a self-serve erase deliberately does not reach**, both stated in the
 receipt rather than glossed over:
@@ -172,8 +172,8 @@ receipt rather than glossed over:
   `thread_summaries` are keyed by thread, not by person, and a channel thread's
   reasoning and digest are derived from everyone who was in it. One member asking
   to be forgotten must not delete the rest of it, so only their own DM channel
-  with Kyto is erased. Channel-derived text ages out on the normal ~30-day
-  window.
+  with Kyto is erased. Channel-derived text is kept until the owner's thread
+  clean-up removes it; the stored work is emptied at each compaction.
 - **A memory that was promoted workspace-wide.** Promotion transfers custody to
   the owner — that is what stops "get it promoted, then rewrite the body" — so the
   original author can no longer delete it. Those are listed back **by title** so

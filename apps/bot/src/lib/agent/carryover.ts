@@ -34,19 +34,17 @@ const CARRIED_TOTAL_MAX = 60_000;
 const CARRIED_RESULT_MAX = 8000;
 
 // Bounds on the tool calls and results persisted into the thinking store and
-// replayed while the turn is one of the last three (owner's call 2026-10-16).
-// Every call is kept, each result cut to OBSERVATION_OUTPUT_MAX, and the turn
-// to OBSERVATION_TURN_MAX, most recent first: three tool-heavy turns must not
-// push the next request past the long-context price step.
+// replayed on later turns until the thread is next compacted. They used to be
+// 6k per result and 30k per turn, for Haiku's 5x price past 100k tokens; the
+// one compaction (compaction.ts) now holds the size, so a page or an output
+// comes back whole on the next turn (owner's call 2026-12-18). These only stop
+// one pathological call or turn: the same 60k per result a restart checkpoint
+// keeps, and a turn total well inside the model's window.
 const EMAIL_RESULT =
   /^(?:checkInbox|readEmail|replyEmail|sendEmail|mcp_agentmail)/;
-const OBSERVATION_OUTPUT_MAX = 6000;
-const OBSERVATION_INPUT_MAX = 1000;
-export const OBSERVATION_TURN_MAX = 30_000;
-// One line per call for the thread digest (#2): what was done, not the data.
-const ACTION_INPUT_MAX = 160;
-const ACTION_OUTPUT_MAX = 160;
-const ACTIONS_TURN_MAX = 3000;
+const OBSERVATION_OUTPUT_MAX = 60_000;
+const OBSERVATION_INPUT_MAX = 20_000;
+export const OBSERVATION_TURN_MAX = 600_000;
 
 /** A stable string for a tool input, used both for rendering and for dedupe. */
 export function stableInput(input: unknown): string {
@@ -89,7 +87,7 @@ function storedOutput(result: GatheredResult, max: number): string {
 
 /**
  * What this turn's tools were called with and returned, persisted alongside
- * the reasoning so the next three turns can use a fact kyto observed but never
+ * the reasoning so later turns can use a fact kyto observed but never
  * typed into Slack (a decoded captcha, an id, a computed value). Most recent
  * first when over the turn's cap. Empty string when the turn ran no tools.
  */
@@ -108,28 +106,6 @@ export function renderObservations(results: GatheredResult[]): string {
     used += block.length + 2;
   }
   return blocks.reverse().join('\n\n');
-}
-
-/**
- * One short line per tool call: what kyto DID this turn, for the thread digest
- * (compaction), which otherwise only knows what was said.
- */
-export function renderActions(results: GatheredResult[]): string {
-  const lines = results.map(
-    (result) =>
-      `${result.toolName}(${toCompactText(result.input, ACTION_INPUT_MAX)}) → ${storedOutput(result, ACTION_OUTPUT_MAX).replaceAll('\n', ' ')}`
-  );
-  const kept: string[] = [];
-  let used = 0;
-  for (const line of lines.reverse()) {
-    if (used + line.length > ACTIONS_TURN_MAX) {
-      kept.push(`(${lines.length - kept.length} earlier calls)`);
-      break;
-    }
-    kept.push(line);
-    used += line.length + 1;
-  }
-  return kept.reverse().join('\n');
 }
 
 /**

@@ -44,11 +44,11 @@ import {
   carriedMessages,
   type GatheredResult,
   isPrivateObservation,
-  renderActions,
   renderContinuation,
   renderObservations,
   stableInput,
 } from '@/lib/agent/carryover';
+import { saveCompaction } from '@/lib/agent/compaction';
 import { createCompactionReporter } from '@/lib/agent/compaction-card';
 import {
   createRepetitionGuard,
@@ -99,7 +99,7 @@ import {
   steerTurn,
   takeSteering,
 } from '@/lib/agent/steering';
-import { compactThinking, rememberThinking } from '@/lib/agent/thinking';
+import { rememberThinking } from '@/lib/agent/thinking';
 import {
   clearTurn,
   getTurn,
@@ -1265,11 +1265,11 @@ async function executeTurn(
     const promptStart = Date.now();
     const {
       compactedTail,
-      firstReplayedId,
+      coveredCount,
       history,
       jevConversation,
+      lastRequestTokens,
       tail,
-      thinkingChars,
     } = await buildPrompt(turnMessage, {
       codeChannel,
       asUserAccount,
@@ -1411,7 +1411,15 @@ async function executeTurn(
     );
     // The last request's size as the provider counted it (input + output), so
     // a fallback carrying those results compacts its first request if needed.
-    let lastMeasuredSize: number | undefined;
+    // It starts as the thread's LAST request on its previous turn: a turn that
+    // ended past the limit without a step left to compact in (it answered in
+    // one) gets its compaction at step 0 of this one.
+    let lastMeasuredSize: number | undefined = lastRequestTokens;
+    // Where the turn's work starts after its last saved compaction: the
+    // summary covers everything before, so only the rest is stored for later
+    // turns (thinking.ts). Reasoning is per attempt, so its index is too.
+    let resultsAfterCompaction = 0;
+    let savingCompaction: Promise<void> | undefined;
     // The last request an attempt actually sent: a fallback is handed exactly
     // that (owner's call 2026-10-27), not a rebuild from `gatheredResults`,
     // which resurrected everything the failed model's own compaction had
@@ -1715,9 +1723,7 @@ async function executeTurn(
       // takes its thinking down with it — only the attempt that ANSWERS gets to
       // leave its train of thought behind for the next turn (see thinking.ts).
       const attemptThinking: string[] = [];
-      // This attempt's first request, in characters: stored with its real
-      // token count so the next turn compacts from a measurement.
-      let firstRequestChars = 0;
+      let thinkingAfterCompaction = 0;
       // Exactly what THIS attempt wrote as reply text, so a reply that turns out
       // to be nothing but a bare `skip` can be recognised and dropped once the
       // stream ends (see isBareSkipText). Kept whole rather than capped: it is
@@ -1880,6 +1886,10 @@ async function executeTurn(
             }),
             priorInputTokens: lastMeasuredSize,
           };
+        } else if (lastRequestTokens) {
+          // A fresh start: the prompt is about where the thread's last
+          // request ended, so past the limit it compacts at step 0.
+          carried = { priorInputTokens: lastRequestTokens };
         }
         const result = streamAttempt({
           abortSignal: sdkAbort.signal,
@@ -1895,7 +1905,26 @@ async function executeTurn(
           // An image the SDK's schema would reject is dropped rather than
           // allowed to invalidate the whole prompt. Log it: silently ignoring
           // someone's screenshot is confusing enough to be worth a line.
-          onCompaction: compaction.onCompaction,
+          onCompaction: (event) => {
+            compaction.onCompaction(event);
+            // The summary covers the thread and all the work so far: it is
+            // the thread's from now on (compaction.ts). Never a `!secret`
+            // turn's, which must leave nothing kyto can read back.
+            if (event.phase === 'done' && event.summary && !secret) {
+              resultsAfterCompaction = gatheredResults.length;
+              thinkingAfterCompaction = attemptThinking.length;
+              const previous = savingCompaction ?? Promise.resolve();
+              const summary = event.summary;
+              savingCompaction = previous.then(() =>
+                saveCompaction({
+                  coveredCount,
+                  summary,
+                  threadId,
+                  throughMessageId: message.id,
+                })
+              );
+            }
+          },
           onDroppedImages: (dropped) => {
             logger.warn(
               {
@@ -1927,10 +1956,6 @@ async function executeTurn(
           // succeeds either way and only the invoice differs — so log where it
           // broke, and what share of the request could still be cached.
           onFirstRequest: (units) => {
-            firstRequestChars = units.reduce(
-              (sum, unit) => sum + unit.chars,
-              0
-            );
             const previous = turnPrefixes.get(threadId);
             turnPrefixes.delete(threadId);
             turnPrefixes.set(threadId, {
@@ -2677,14 +2702,15 @@ async function executeTurn(
         // persisting it here would let anyone in the thread ask "what did you
         // just say?" and get the private answer.
         if (!secret) {
+          // A summary still being saved empties the store when it lands, so
+          // it has to land first.
+          await savingCompaction;
           await rememberThinking({
-            actions: renderActions(gatheredResults),
-            blocks: attemptThinking,
+            blocks: attemptThinking.slice(thinkingAfterCompaction),
             messageTs: message.id,
-            observations: renderObservations(gatheredResults),
-            ...(gatheredResults.some(isPrivateObservation)
-              ? { privateTo: message.author.userId }
-              : {}),
+            observations: renderObservations(
+              gatheredResults.slice(resultsAfterCompaction)
+            ),
             threadId,
           });
         }
@@ -2733,29 +2759,17 @@ async function executeTurn(
             ]),
             outputTokens: usage?.outputTokens ?? usage?.totalTokens,
           };
-          // What the provider says this turn's first request REALLY was;
-          // buildPrompt compacts from it on the next turn.
-          const firstInput = steps[0]?.usage.inputTokens;
-          if (!secret && firstInput && firstRequestChars > 0) {
+          // The turn's last request as the provider counted it: the next
+          // turn starts about there, and compacts at step 0 past the limit.
+          if (!secret && lastMeasuredSize) {
             await saveThreadPromptSize({
-              firstReplayedId: firstReplayedId ?? null,
-              inputTokens: firstInput,
-              requestChars: firstRequestChars,
-              thinkingChars,
+              inputTokens: lastMeasuredSize,
               threadId,
             }).catch((error: unknown) => {
               logger.warn(
                 { ...toLogError(error), threadId },
                 '[agent] could not store the request size'
               );
-            });
-            // Its share of a request past the token limit is folded now, in
-            // the background, from the same measurement.
-            compactThinking({
-              inputTokens: firstInput,
-              requestChars: firstRequestChars,
-              thinkingChars,
-              threadId,
             });
           }
         }
@@ -2938,16 +2952,13 @@ async function executeTurn(
               text: streamedText,
               threadId,
             });
+            await savingCompaction;
             await rememberThinking({
               blocks: [
-                ...attemptThinking,
+                ...attemptThinking.slice(thinkingAfterCompaction),
                 'kyto restarted before this turn finished. Its tool calls and results are carried into the resumed turn; sandbox files from them are still there.',
               ],
-              actions: renderActions(gatheredResults),
               messageTs: message.id,
-              ...(gatheredResults.some(isPrivateObservation)
-                ? { privateTo: message.author.userId }
-                : {}),
               threadId,
             });
           }

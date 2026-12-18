@@ -4,7 +4,6 @@ import { env } from '@/env';
 import { startChannelPairing } from '@/features/channel-pairing';
 import { setOutboundFilter } from '@/harness/outbound';
 import { runTurn, stopAllTurns } from '@/lib/agent';
-import { startSummaryReaper } from '@/lib/agent/compaction';
 import { cachedDeadness } from '@/lib/agent/fallback-cache';
 import {
   markShuttingDown,
@@ -138,7 +137,6 @@ try {
   startThreadLogs();
   startMemoryLog(slack.threadCache);
   // Compacted thread history is re-derivable from Slack: reaped after 30 days.
-  startSummaryReaper();
   // Warm the channel name→id index so the FIRST reply after a restart can
   // already turn `#some-channel` into a real link (see lib/slack/channel-links).
   bot.onChannelChange((event) =>
