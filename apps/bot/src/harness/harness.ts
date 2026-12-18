@@ -289,6 +289,8 @@ export function reactionName(name: string): string {
 
 // ChatStreamer's text buffer size: fewer appendStream calls for the same text.
 const STREAM_BUFFER_CHARS = 256;
+const LEADING_BLANK_LINES = /^(?:[ \t]*\n)+/;
+const TRAILING_WHITESPACE = /\s+$/;
 // The plain-text twin of a refused stream's fallback post, for notifications.
 const NOTIFICATION_TEXT_CHARS = 3000;
 const startedStreamSchema = z.looseObject({ ts: z.string() });
@@ -1378,7 +1380,8 @@ export class SlackHarness {
       markContent();
     };
     const restartStreamer = async (): Promise<void> => {
-      const carried = unflushedText;
+      // A new message never opens on an empty line (the break it was cut at).
+      const carried = unflushedText.replace(LEADING_BLANK_LINES, '');
       unflushedText = '';
       streamer = startStreamer();
       streamStartedAt = Date.now();
@@ -1804,9 +1807,42 @@ export class SlackHarness {
           rest = rest.slice(cut);
         }
         await rotate();
+        rest = rest.replace(LEADING_BLANK_LINES, '');
       }
     };
     const filterReply = createStreamFilter();
+    // Blank lines beside a card: the model ends a paragraph with "\n\n" before
+    // calling a tool, and Slack drew that as an empty line between the text and
+    // the card under it (and the same again above text that follows a card).
+    // A text's trailing line breaks are held until more text follows, and
+    // dropped when a card (or the end) comes instead; blank lines leading text
+    // that follows a card are dropped too.
+    let heldBreaks = '';
+    let afterCard = true;
+    const pushText = async (text: string): Promise<void> => {
+      let body = heldBreaks + text;
+      heldBreaks = '';
+      if (afterCard) {
+        body = body.replace(LEADING_BLANK_LINES, '');
+        if (!body) {
+          return;
+        }
+        afterCard = false;
+      }
+      const trailing = TRAILING_WHITESPACE.exec(body)?.[0] ?? '';
+      if (trailing.includes('\n')) {
+        heldBreaks = trailing;
+        body = body.slice(0, -trailing.length);
+      }
+      if (body) {
+        await appendText(body);
+      }
+    };
+    const pushCard = async (card: StreamChunk): Promise<void> => {
+      heldBreaks = '';
+      afterCard = true;
+      await appendChunk(card);
+    };
     const iterator = chunks[Symbol.asyncIterator]();
     // Unset while a chunk is being handled, so the producer is never run ahead
     // of the appends (its card budget and onRotate must see them in order).
@@ -1848,20 +1884,20 @@ export class SlackHarness {
           if (text && hasUnderline(text) && structuredSupported) {
             for (const part of splitUnderlines(text)) {
               if ('block' in part) {
-                await appendChunk({ blocks: [part.block], type: 'blocks' });
+                await pushCard({ blocks: [part.block], type: 'blocks' });
               } else if (part.markdown) {
-                await appendText(filterReply.push(`${part.markdown}\n`));
+                await pushText(filterReply.push(`${part.markdown}\n`));
               }
             }
             markContent();
             continue;
           }
           if (text) {
-            await appendText(filterReply.push(text));
+            await pushText(filterReply.push(text));
           }
           continue;
         }
-        await appendChunk(chunk);
+        await pushCard(chunk);
       }
     } catch (error) {
       // What for-await did on a throw: let the producer run its finally.
@@ -1878,7 +1914,7 @@ export class SlackHarness {
       // A block that never closed gives back the reply it held (#223).
       const unclosed = cutShort ? '' : filterReply.flush();
       if (unclosed.trim()) {
-        await appendText(unclosed).catch((error: unknown) => {
+        await pushText(unclosed).catch((error: unknown) => {
           this.logger.warn(
             { err: error },
             '[harness] reply tail not streamed; posting it plainly'

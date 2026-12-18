@@ -69,7 +69,9 @@ describe('streamed reply text', () => {
     );
     await stream(harness, parts);
     expect(messages.size).toBeGreaterThan(1);
-    expect([...messages.values()].join('')).toBe(parts.join(''));
+    // The line break a message is cut at goes with neither half: a message
+    // never opens or closes on an empty line.
+    expect([...messages.values()].join('\n')).toBe(parts.join('').trimEnd());
   });
 
   test('a full message refusing its stop still settles its open cards (#30)', async () => {
@@ -137,5 +139,25 @@ describe('streamed reply text', () => {
     });
     expect(messages.size).toBeGreaterThan(1);
     expect(stopped.length).toBeGreaterThan(1);
+  });
+
+  test('no blank line is left beside a card, but paragraphs survive', async () => {
+    const { harness, messages } = fakeSlack({ limit: 12_000 });
+    const card = {
+      id: 'card-0',
+      status: 'complete' as const,
+      title: 'Searching the web',
+      type: 'task_update' as const,
+    };
+    async function* chunks() {
+      for await (const part of ['one\n\n', 'two\n\n', card, '\n\nthree\n']) {
+        yield part;
+      }
+    }
+    await harness.stream('slack:C1:1.000', chunks(), {
+      recipientTeamId: 'T1',
+      recipientUserId: 'U1',
+    });
+    expect([...messages.values()].join('')).toBe('one\n\ntwothree');
   });
 });
