@@ -51,6 +51,8 @@ async function clipStream(
 const MAX_TIMEOUT_SECONDS = 600;
 const MS_PER_SECOND = 1000;
 
+const WAYBACK = /web\.archive\.org/i;
+
 export function bashTool({
   background,
   extendAttemptDeadline,
@@ -77,7 +79,7 @@ export function bashTool({
 }) {
   return tool({
     description:
-      'Run a bash command in your isolated Linux sandbox (network access, common CLIs, bun/node/python preinstalled). The workspace PERSISTS across turns in this thread (files you write and packages you install are still there next time). Without `timeout`, a command still running after ~1 minute is moved to the background and you get a handle to poll with getProcessOutput. Set `timeout` BEFORE a command you know is slow (an install, a build, a test suite) and you wait for it up to that long instead; past it the command is killed. For something you want to keep running (a server, a watcher), use runBackgroundProcess. Prefer grep and glob over `grep`/`find` here, and readFile over `cat`.',
+      'Run a bash command in your isolated Linux sandbox (network access, common CLIs, bun/node/python preinstalled). The workspace PERSISTS across turns in this thread (files you write and packages you install are still there next time). Without `timeout`, a command still running after ~1 minute is moved to the background and you get a handle to poll with getProcessOutput. Set `timeout` BEFORE a command you know is slow (an install, a build, a test suite) and you wait for it up to that long instead; past it the command is killed. For something you want to keep running (a server, a watcher), use runBackgroundProcess. Prefer grep and glob over `grep`/`find` here, and readFile over `cat`. Fetching a page, archive capture or dataset: save it to a file ONCE (`curl -sL -o data/<name>.html <url>`) and have every later script parse that file; never re-download the same URL in each script.',
     inputSchema: z.object({
       command: z.string().describe('The bash command to run.'),
       timeout: z
@@ -169,6 +171,13 @@ export function bashTool({
       });
       return {
         exitCode: result.exitCode,
+        // One capture was downloaded four times and the CDX list twice in one
+        // turn that never opened the skill written for exactly this (#315).
+        ...(WAYBACK.test(command)
+          ? {
+              note: "Wayback work: loadSkill('wayback-history') has the method (list captures once, save each capture to disk once, one script per table).",
+            }
+          : {}),
         // git/gh reject a revoked brokered token in ways that look like a
         // private repo or a broken environment; name the real cause.
         hint: githubAuthHint({
