@@ -208,12 +208,15 @@ function listen(target: KytoBot): void {
     if (await refuseBanned(thread, message)) {
       return;
     }
+    const answer = async () => {
+      await thread.subscribe();
+      await runCommandOrTurn({ asUserAccount, message, thread });
+    };
     if (!(await isUserAllowed(message.author.userId))) {
-      await offerOptInAs({ asUserAccount, message, thread });
+      await offerOptInAs({ asUserAccount, message, replay: answer, thread });
       return;
     }
-    await thread.subscribe();
-    await runCommandOrTurn({ asUserAccount, message, thread });
+    await answer();
   });
   target.onSubscribedMessage(async (thread, message) => {
     if (asUserAccount) {
@@ -406,7 +409,13 @@ async function answerMention({
     // A bot cannot click "i accept", so the opt-in gate is a person's; a bot is
     // still subject to bans, and to the loop guard above.
     if (!(fromBot || (await isUserAllowed(message.author.userId)))) {
-      await offerOptInAs({ asUserAccount, message, thread });
+      await offerOptInAs({
+        asUserAccount,
+        message,
+        // Accepting re-runs this whole path, every gate included.
+        replay: () => answerMention({ asUserAccount, message, thread }),
+        thread,
+      });
       return;
     }
     // Pinged on the thread's ROOT, stay for the replies (RFC i); pinged in a
@@ -546,14 +555,16 @@ async function answerThreadMessage({
 async function offerOptInAs({
   asUserAccount,
   message,
+  replay,
   thread,
 }: {
   asUserAccount: boolean;
   message: Message;
+  replay: () => Promise<void>;
   thread: Thread;
 }): Promise<void> {
   if (!asUserAccount) {
-    await offerOptIn(thread, message.author);
+    await offerOptIn({ replay, thread, user: message.author });
     return;
   }
   if (!env.OPT_IN_CHANNEL) {

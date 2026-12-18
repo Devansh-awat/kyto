@@ -19,6 +19,16 @@ import { toLogError } from '@/lib/utils/error';
 export const OPT_IN_ACCEPT_ACTION = 'opt_in_accept';
 export const OPT_IN_NO_JOIN_ACTION = 'opt_in_accept_no_join';
 
+// The message that got someone the opt-in card, answered once they accept:
+// "you're all set, ask me anything" made them type the same question twice.
+// In memory, so a restart in between loses it and they're told to ask again.
+const PENDING_ASK_MS = 60 * 60_000;
+const pendingAsks = new Map<
+  string,
+  { at: number; replay: () => Promise<void> }
+>();
+const askKey = (userId: string, threadId: string) => `${userId}|${threadId}`;
+
 const slackErrorSchema = z.looseObject({
   data: z
     .looseObject({
@@ -27,13 +37,26 @@ const slackErrorSchema = z.looseObject({
     .optional(),
 });
 
-export async function offerOptIn(
-  thread: ThreadHandle,
-  user: Author
-): Promise<void> {
+export async function offerOptIn({
+  replay,
+  thread,
+  user,
+}: {
+  /** Runs the message that was gated, once they accept. */
+  replay: () => Promise<void>;
+  thread: ThreadHandle;
+  user: Author;
+}): Promise<void> {
   if (!env.OPT_IN_CHANNEL) {
     return;
   }
+  const now = Date.now();
+  for (const [key, ask] of pendingAsks) {
+    if (now - ask.at > PENDING_ASK_MS) {
+      pendingAsks.delete(key);
+    }
+  }
+  pendingAsks.set(askKey(user.userId, thread.id), { at: now, replay });
   try {
     // Posted as a visible in-thread reply (not ephemeral): an un-opted-in user
     // should clearly see the prompt — and so should others in the thread, the
@@ -52,7 +75,7 @@ export async function offerOptIn(
         },
         {
           text: mrkdwn(
-            'tap below to opt in. i can add you to the terms channel, or you can opt in without joining it.'
+            "tap below to opt in and i'll answer what you just asked. i can add you to the terms channel, or you can opt in without joining it."
           ),
           type: 'section',
         },
@@ -113,10 +136,18 @@ export async function acceptOptIn(event: ActionEvent): Promise<void> {
     await addAllowedUser(userId);
     await inviteToOptInChannel(userId);
   }
+  // The button carries the thread it was offered in (the card's own thread
+  // id can differ in a DM).
+  const key = askKey(userId, event.value ?? event.threadId);
+  const ask = pendingAsks.get(key);
+  pendingAsks.delete(key);
+  const pending = ask && Date.now() - ask.at <= PENDING_ASK_MS;
   await event.thread
     ?.postEphemeral(
       event.user,
-      "you're all set, welcome to kyto. ask me anything.",
+      pending
+        ? "you're all set, welcome to kyto. on it."
+        : "you're all set, welcome to kyto. ask me anything.",
       { fallbackToDM: true }
     )
     .catch((error: unknown) => {
@@ -125,6 +156,14 @@ export async function acceptOptIn(event: ActionEvent): Promise<void> {
         '[onboarding] failed to confirm opt-in'
       );
     });
+  if (pending) {
+    await ask.replay().catch((error: unknown) => {
+      logger.warn(
+        { ...toLogError(error), userId },
+        '[onboarding] could not answer the question asked before opting in'
+      );
+    });
+  }
 }
 
 async function inviteToOptInChannel(userId: string): Promise<void> {
