@@ -31,6 +31,12 @@ export type McpRule = (typeof MCP_RULES)[number];
 
 export interface McpServerRules {
   read: McpRule;
+  /**
+   * Let kyto's reviewer (Jev) decide a CATEGORY `ask`: a call it judges both
+   * part of what the asker asked for and safe runs with no prompt (owner's call
+   * 2026-12-19). A per-tool `ask` pin always goes to the person.
+   */
+  review: boolean;
   sensitive: McpRule;
   /** Per-tool overrides, keyed by the server's OWN tool name (`get_logs`). */
   tools: Record<string, McpRule>;
@@ -46,6 +52,7 @@ export interface McpServerRules {
  */
 export const DEFAULT_MCP_RULES: McpServerRules = {
   read: 'allow',
+  review: true,
   sensitive: 'ask',
   tools: {},
   unknown: 'ask',
@@ -61,6 +68,7 @@ const ruleSchema = z.enum(MCP_RULES);
 
 const rulesSchema = z.object({
   read: ruleSchema.catch(DEFAULT_MCP_RULES.read),
+  review: z.boolean().catch(DEFAULT_MCP_RULES.review),
   sensitive: ruleSchema.catch(DEFAULT_MCP_RULES.sensitive),
   tools: z.record(z.string(), ruleSchema).catch({}),
   unknown: ruleSchema.catch(DEFAULT_MCP_RULES.unknown),
@@ -185,9 +193,10 @@ export function formatMcpRules(rules: McpServerRules): string {
     (category) => `${category} ${rules[category]}`
   ).join(' · ');
   const pinned = Object.keys(rules.tools).length;
+  const review = rules.review ? ' · reviewer on' : ' · reviewer off';
   return pinned === 0
-    ? categories
-    : `${categories} · ${pinned} pinned tool${pinned === 1 ? '' : 's'}`;
+    ? `${categories}${review}`
+    : `${categories} · ${pinned} pinned tool${pinned === 1 ? '' : 's'}${review}`;
 }
 
 /** Round-trip the per-tool pins into the edit modal's textarea. */

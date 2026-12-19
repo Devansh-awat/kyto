@@ -826,6 +826,10 @@ function readMcpRules(event: ModalSubmitEvent):
     );
     rules[category] = chosen ?? DEFAULT_MCP_RULES[category];
   }
+  // Absent (a modal opened by an older build) keeps the default.
+  const review = event.values.mcp_review;
+  rules.review =
+    review === undefined ? DEFAULT_MCP_RULES.review : review === 'on';
   return { rules };
 }
 

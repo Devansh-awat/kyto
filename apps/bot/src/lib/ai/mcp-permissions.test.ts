@@ -130,6 +130,12 @@ describe('parseMcpRules', () => {
     expect(parsed.tools).toEqual({});
   });
 
+  it('keeps the reviewer setting, defaulting a row from before it existed', () => {
+    expect(parseMcpRules({ read: 'allow' }).review).toBe(true);
+    expect(parseMcpRules({ review: false }).review).toBe(false);
+    expect(parseMcpRules({ review: 'no' }).review).toBe(true);
+  });
+
   it('never lets a malformed row open a gate', () => {
     expect(parseMcpRules('nonsense')).toEqual(DEFAULT_MCP_RULES);
     expect(parseMcpRules(42)).toEqual(DEFAULT_MCP_RULES);

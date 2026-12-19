@@ -1353,6 +1353,7 @@ export function buildMcpModal({
       type: 'context',
     },
     ...MCP_CATEGORIES.map((category) => ruleSelect(category, rules[category])),
+    reviewSelect(rules.review),
     {
       block_id: 'mcp_tool_rules',
       element: {
@@ -1400,6 +1401,29 @@ function tokenActionOption(action: 'clear' | 'keep') {
       action === 'keep' ? 'Keep the saved token' : 'Remove the saved token'
     ),
     value: action,
+  };
+}
+
+function reviewSelect(review: boolean): SlackBlock {
+  const option = (on: boolean) => ({
+    text: plainText(
+      on ? 'Let Kyto decide related, low-risk calls' : 'Always ask me'
+    ),
+    value: on ? 'on' : 'off',
+  });
+  return {
+    block_id: 'mcp_review',
+    element: {
+      action_id: 'review',
+      initial_option: option(review),
+      options: [option(true), option(false)],
+      type: 'static_select',
+    },
+    hint: plainText(
+      'For "Ask me first" categories: a reviewer reads your own messages in the thread and runs a call with no prompt only when it is clearly what you asked for and cannot delete, stop, roll back, change access or reveal secrets. Anything else still asks. Tools you pin to "ask" below always ask.'
+    ),
+    label: plainText('Ask me first — reviewer'),
+    type: 'input',
   };
 }
 

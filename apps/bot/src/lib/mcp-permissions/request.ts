@@ -9,6 +9,7 @@ import {
   resolveMcpRule,
 } from '@/lib/ai/mcp-permissions';
 import logger from '@/lib/logger';
+import { reviewMcpCall } from '@/lib/mcp-permissions/review';
 import { toLogError } from '@/lib/utils/error';
 
 // The in-thread permission prompt for one MCP tool call.
@@ -99,28 +100,33 @@ export function settleSiblingPrompts({
  * The rule as it stands NOW. The toolset is built once at turn start, so the
  * gate's own `rule` is a snapshot: a standing rule saved mid-turn (a click on an
  * earlier prompt, or App Home) would otherwise keep asking for the rest of the
- * turn. A missing row or a read failure keeps the snapshot (`ask`), never opens.
+ * turn. A missing row or a read failure keeps the snapshot and no reviewer —
+ * never opens. `review` is false for a per-tool `ask` pin: someone singled that
+ * tool out to be asked about, so the person decides, not Jev.
  */
-async function currentRule(gate: McpToolGate): Promise<McpRule> {
+async function currentRule(
+  gate: McpToolGate
+): Promise<{ review: boolean; rule: McpRule }> {
+  const snapshot = { review: false, rule: gate.rule };
   if (gate.serverId.startsWith('builtin:')) {
-    return gate.rule;
+    return snapshot;
   }
   try {
     const server = await getMcpServerById(gate.serverId);
     if (!server) {
-      return gate.rule;
+      return snapshot;
     }
-    return resolveMcpRule({
-      category: gate.category,
-      rules: parseMcpRules(server.rules),
-      tool: gate.tool,
-    });
+    const rules = parseMcpRules(server.rules);
+    return {
+      review: rules.review && rules.tools[gate.tool] === undefined,
+      rule: resolveMcpRule({ category: gate.category, rules, tool: gate.tool }),
+    };
   } catch (error) {
     logger.warn(
       { ...toLogError(error), server: gate.server, tool: gate.tool },
       '[mcp] could not re-read the tool rule'
     );
-    return gate.rule;
+    return snapshot;
   }
 }
 
@@ -266,7 +272,7 @@ export async function requestMcpPermission({
   gate: McpToolGate;
   thread: ThreadHandle;
 }): Promise<{ allowed: boolean; detail: string }> {
-  const rule = await currentRule(gate);
+  const { review, rule } = await currentRule(gate);
   if (rule === 'allow') {
     return { allowed: true, detail: 'Allowed by a standing rule.' };
   }
@@ -274,6 +280,13 @@ export async function requestMcpPermission({
     return {
       allowed: false,
       detail: `Not run. \`${gate.tool}\` on \`${gate.server}\` is set to NEVER run — don't try it again.`,
+    };
+  }
+  if (review && (await reviewMcpCall({ approverUserId, args, gate, thread }))) {
+    return {
+      allowed: true,
+      detail:
+        'Allowed by the reviewer (it matches what was asked and is low-risk); no prompt was shown.',
     };
   }
   sweep();

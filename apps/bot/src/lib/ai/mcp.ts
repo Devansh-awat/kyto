@@ -38,6 +38,8 @@ const LIST_CACHE_TTL_MS = 10 * 60 * 1000;
 // is assembled — so one dead entry used to add that to EVERY turn of that
 // user's, forever, silently.
 const FAILURE_TTL_MS = 60 * 1000;
+// How much of a tool's description the permission reviewer sees.
+const MAX_REVIEW_DESCRIPTION = 600;
 // A rejected credential stays rejected until someone edits the entry, which
 // clears the failure (`forgetMcpFailure`) — retrying it every minute only
 // added its round trip to the owner's turns.
@@ -802,6 +804,8 @@ async function readSseResponse(
 
 export interface McpToolGate {
   category: McpCategory;
+  /** The server's own description of the tool, for the reviewer. Untrusted. */
+  description?: string;
   /** The Slack user whose credential this server runs on. */
   ownerUserId: string;
   rule: McpRule;
@@ -927,6 +931,14 @@ export async function buildMcpTools({
           );
           gates[toolName] = {
             category,
+            ...(info.description
+              ? {
+                  description: info.description.slice(
+                    0,
+                    MAX_REVIEW_DESCRIPTION
+                  ),
+                }
+              : {}),
             ownerUserId: server.userId,
             rule,
             server: namespace,
@@ -956,6 +968,14 @@ export async function buildMcpTools({
                   abortSignal: options?.abortSignal,
                   args,
                   category,
+                  ...(info.description
+                    ? {
+                        description: info.description.slice(
+                          0,
+                          MAX_REVIEW_DESCRIPTION
+                        ),
+                      }
+                    : {}),
                   ownerUserId: server.userId,
                   rule,
                   server: namespace,
