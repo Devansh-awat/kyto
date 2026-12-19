@@ -1,7 +1,13 @@
 import { randomUUID } from 'node:crypto';
+import { getMcpServerById } from '@repo/db/queries';
 import type { ThreadHandle } from '@/harness/thread';
 import { mrkdwn, plainText } from '@/harness/views';
 import type { McpToolGate } from '@/lib/ai/mcp';
+import {
+  type McpRule,
+  parseMcpRules,
+  resolveMcpRule,
+} from '@/lib/ai/mcp-permissions';
 import logger from '@/lib/logger';
 import { toLogError } from '@/lib/utils/error';
 
@@ -61,6 +67,61 @@ export function peekMcpPermission(
   return entry
     ? { approverUserId: entry.approverUserId, gate: entry.gate }
     : undefined;
+}
+
+/**
+ * Settle every OTHER open prompt for the same tool on the same server once a
+ * standing rule is saved. The model often fires several calls of one tool in
+ * parallel, each with its own prompt; "Always allow" on one used to leave the
+ * rest asking, which read as the rule not having saved.
+ */
+export function settleSiblingPrompts({
+  outcome,
+  serverId,
+  tool,
+}: {
+  outcome: McpPermissionOutcome;
+  serverId: string;
+  tool: string;
+}): number {
+  let settled = 0;
+  for (const [id, entry] of pending) {
+    if (entry.gate.serverId === serverId && entry.gate.tool === tool) {
+      pending.delete(id);
+      entry.settle(outcome);
+      settled += 1;
+    }
+  }
+  return settled;
+}
+
+/**
+ * The rule as it stands NOW. The toolset is built once at turn start, so the
+ * gate's own `rule` is a snapshot: a standing rule saved mid-turn (a click on an
+ * earlier prompt, or App Home) would otherwise keep asking for the rest of the
+ * turn. A missing row or a read failure keeps the snapshot (`ask`), never opens.
+ */
+async function currentRule(gate: McpToolGate): Promise<McpRule> {
+  if (gate.serverId.startsWith('builtin:')) {
+    return gate.rule;
+  }
+  try {
+    const server = await getMcpServerById(gate.serverId);
+    if (!server) {
+      return gate.rule;
+    }
+    return resolveMcpRule({
+      category: gate.category,
+      rules: parseMcpRules(server.rules),
+      tool: gate.tool,
+    });
+  } catch (error) {
+    logger.warn(
+      { ...toLogError(error), server: gate.server, tool: gate.tool },
+      '[mcp] could not re-read the tool rule'
+    );
+    return gate.rule;
+  }
 }
 
 /** Claim a row. Deleting it here is what stops a double-click running twice. */
@@ -205,6 +266,16 @@ export async function requestMcpPermission({
   gate: McpToolGate;
   thread: ThreadHandle;
 }): Promise<{ allowed: boolean; detail: string }> {
+  const rule = await currentRule(gate);
+  if (rule === 'allow') {
+    return { allowed: true, detail: 'Allowed by a standing rule.' };
+  }
+  if (rule === 'never') {
+    return {
+      allowed: false,
+      detail: `Not run. \`${gate.tool}\` on \`${gate.server}\` is set to NEVER run — don't try it again.`,
+    };
+  }
   sweep();
   if (pending.size >= MAX_ENTRIES) {
     const oldest = pending.keys().next().value;

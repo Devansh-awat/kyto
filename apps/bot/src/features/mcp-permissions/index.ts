@@ -12,6 +12,7 @@ import {
   MCP_DENY_ALWAYS_ACTION,
   peekMcpPermission,
   replaceMcpPrompt,
+  settleSiblingPrompts,
   takeMcpPermission,
 } from '@/lib/mcp-permissions/request';
 import { toLogError } from '@/lib/utils/error';
@@ -118,6 +119,11 @@ function decide({
         return false;
       });
       if (saved) {
+        settleSiblingPrompts({
+          outcome: { decision, pin: true },
+          serverId: gate.serverId,
+          tool: gate.tool,
+        });
         await publishHome({ userId: event.user.userId }).catch(() => undefined);
       }
     }
