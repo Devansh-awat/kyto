@@ -342,8 +342,8 @@ export function runSubagentTool({
               message,
               thread,
               // A subagent runs inside the parent's turn and has no watchdog of
-              // its own to hold open, so an MCP tool set to ask permission refuses
-              // here instead of stalling the parent behind a button.
+              // its own to hold open, so an MCP `ask` goes to the reviewer alone
+              // (the asker's thread messages) instead of a button.
               unattended: true,
               maxToolCalls: MAX_SUBAGENT_TOOL_CALLS,
             });

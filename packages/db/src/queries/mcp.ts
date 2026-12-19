@@ -1,7 +1,11 @@
 import { and, eq, inArray, or } from 'drizzle-orm';
 import { db } from '../client';
 import type { McpServerShare, UserMcpServer } from '../schema/mcp';
-import { mcpServerShares, userMcpServers } from '../schema/mcp';
+import {
+  mcpServerShares,
+  mcpThreadGrants,
+  userMcpServers,
+} from '../schema/mcp';
 
 export type { McpServerShare, UserMcpServer } from '../schema/mcp';
 
@@ -134,6 +138,7 @@ export async function removeMcpServer(input: {
   // nobody can see, edit or revoke — deleting the server is exactly how someone
   // takes their credential back out of a room.
   await db.delete(mcpServerShares).where(eq(mcpServerShares.serverId, row.id));
+  await db.delete(mcpThreadGrants).where(eq(mcpThreadGrants.serverId, row.id));
   await db.delete(userMcpServers).where(eq(userMcpServers.id, row.id));
   return row.id;
 }
@@ -229,4 +234,41 @@ export async function removeMcpSharesForGroup(groupId: string): Promise<void> {
         eq(mcpServerShares.scopeId, groupId)
       )
     );
+}
+
+export async function hasMcpThreadGrant(input: {
+  serverId: string;
+  threadId: string;
+  userId: string;
+}): Promise<boolean> {
+  const [row] = await db
+    .select({ serverId: mcpThreadGrants.serverId })
+    .from(mcpThreadGrants)
+    .where(
+      and(
+        eq(mcpThreadGrants.threadId, input.threadId),
+        eq(mcpThreadGrants.serverId, input.serverId),
+        eq(mcpThreadGrants.userId, input.userId)
+      )
+    )
+    .limit(1);
+  return row !== undefined;
+}
+
+export async function addMcpThreadGrant(input: {
+  serverId: string;
+  threadId: string;
+  userId: string;
+}): Promise<void> {
+  await db.insert(mcpThreadGrants).values(input).onConflictDoNothing();
+}
+
+export async function deleteMcpThreadGrantsForUser(
+  userId: string
+): Promise<number> {
+  const rows = await db
+    .delete(mcpThreadGrants)
+    .where(eq(mcpThreadGrants.userId, userId))
+    .returning({ serverId: mcpThreadGrants.serverId });
+  return rows.length;
 }

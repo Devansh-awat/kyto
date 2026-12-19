@@ -1420,7 +1420,7 @@ function reviewSelect(review: boolean): SlackBlock {
       type: 'static_select',
     },
     hint: plainText(
-      'For "Ask me first" categories: a reviewer reads your own messages in the thread and runs a call with no prompt only when it is clearly what you asked for and cannot delete, stop, roll back, change access or reveal secrets. Anything else still asks. Tools you pin to "ask" below always ask.'
+      'For "Ask me first" categories. The first call in a thread asks you; click "Allow in this thread" and the rest of that thread\'s calls go to a reviewer that reads your own messages and runs only what is clearly what you asked for and either low-risk or something you asked for in so many words ("delete X"). Anything else still asks. Scheduled jobs use the same reviewer on their instructions, and refuse what it rejects. Tools you pin to "ask" below always ask.'
     ),
     label: plainText('Ask me first — reviewer'),
     type: 'input',

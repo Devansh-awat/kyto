@@ -3,6 +3,7 @@ import {
   clearUserCustomization,
   deleteChannelInstructionsSetBy,
   deleteChatgptAccount,
+  deleteMcpThreadGrantsForUser,
   deleteMemoryCurationsByAuthor,
   deleteNotebook,
   deleteNpsResponsesForUser,
@@ -369,6 +370,9 @@ async function eraseSettings(userId: string): Promise<{
   for (const server of servers) {
     await removeMcpServer({ name: server.name, userId }).catch(() => undefined);
   }
+  // Thread grants they clicked on OTHER people's shared servers; their own
+  // servers' grants went with the servers above.
+  await deleteMcpThreadGrantsForUser(userId).catch(() => undefined);
   for (const credential of credentials) {
     await deleteUserModelCredential({
       provider: credential.provider,

@@ -79,3 +79,29 @@ export const mcpServerShares = pgTable(
 );
 
 export type McpServerShare = typeof mcpServerShares.$inferSelect;
+
+// "Allow this server in this thread" (owner's call 2026-12-19): once the person
+// has said yes for a thread, that server's write, sensitive and unclassified
+// calls in it stop asking them and go to the reviewer (apps/bot
+// lib/mcp-permissions/review) instead, which still sends anything unrelated or
+// risky back to a prompt. Keyed to the person who clicked: someone else
+// speaking in the same thread is asked themselves. No expiry — a thread is the
+// unit the person approved. Deleted with the server and with "Your data".
+export const mcpThreadGrants = pgTable(
+  'mcp_thread_grants',
+  {
+    threadId: text('thread_id').notNull(),
+    serverId: text('server_id').notNull(),
+    userId: text('user_id').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    unique('mcp_thread_grants_unique').on(
+      table.threadId,
+      table.serverId,
+      table.userId
+    ),
+  ]
+);

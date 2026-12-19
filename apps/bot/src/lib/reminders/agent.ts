@@ -256,10 +256,11 @@ async function runAgent(
           channelId: reminder.channelId,
           id: reminder.id,
         },
+        // Nobody is watching, so an MCP `ask` goes to the reviewer alone,
+        // checked against the job's instructions (only its creator or the owner
+        // can change them) rather than posting a button nobody will click.
+        mcpIntent: reminder.text,
         thread,
-        // A reminder fires on a schedule with nobody watching, so an MCP tool
-        // set to ask permission refuses here rather than posting a button and
-        // blocking the run for ten minutes on a click that may never come.
         unattended: true,
       }),
       pickPreloadTools({ conversation: reminder.text }),

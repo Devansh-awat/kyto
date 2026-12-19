@@ -20,14 +20,18 @@ import type { Message } from '@/harness/types';
 import { repeatedEffect, startEffect } from '@/lib/agent/inflight';
 import { noteToolNames } from '@/lib/agent/leaked-tool-name';
 import { threadModelChoice } from '@/lib/agent/model-choice';
-import { buildMcpTools } from '@/lib/ai/mcp';
+import { buildMcpTools, type McpPermissionRequest } from '@/lib/ai/mcp';
 import { withBuiltinMcpServers } from '@/lib/ai/mcp-builtin';
 import { withMcpOauth } from '@/lib/ai/mcp-oauth';
 import { resolveTurnMcpServers } from '@/lib/ai/mcp-scope';
 import { slack } from '@/lib/chat';
 import { emojiUploadConfigured } from '@/lib/emoji-upload';
+import { KEVINTON_USER_ID } from '@/lib/kevinton/identity';
 import logger from '@/lib/logger';
-import { requestMcpPermission } from '@/lib/mcp-permissions/request';
+import {
+  requestMcpPermission,
+  reviewUnattendedMcpCall,
+} from '@/lib/mcp-permissions/request';
 import { redactSecrets, redactSecretsDeep } from '@/lib/redact';
 import { listSkills } from '@/lib/skills';
 import { slackBrowserAvailable } from '@/lib/slack-browser';
@@ -467,6 +471,7 @@ export async function buildTools({
   onOutputOnly,
   thread,
   maxToolCalls,
+  mcpIntent,
   secret = false,
   takeReminder,
   reminderJob,
@@ -507,6 +512,11 @@ export async function buildTools({
   /** A `!secret` turn: nothing may be posted publicly on its behalf. */
   secret?: boolean;
   /**
+   * What the MCP reviewer checks an unattended call against when there is no
+   * conversation to read: an agent reminder's instructions (creator-only).
+   */
+  mcpIntent?: string;
+  /**
    * Tool calls this run may make; past it each call is refused with "write
    * up what you have". A subagent's cap: nobody watches it to stop a loop.
    */
@@ -543,9 +553,9 @@ export async function buildTools({
   asUserAccount?: boolean;
   /**
    * Nobody is watching this run (a reminder firing, a subagent inside another
-   * turn). An MCP tool whose rule is `ask` then REFUSES instead of posting a
-   * button: there is no watchdog here to hold open for ten minutes while a person
-   * who may be asleep decides, and a silent stall is worse than a clear refusal.
+   * turn). An MCP tool whose rule is `ask` then goes to the reviewer alone
+   * instead of a button (no watchdog to hold open while a person who may be
+   * asleep decides): what it approves runs, the rest is refused.
    */
   unattended?: boolean;
   /**
@@ -1160,6 +1170,30 @@ export async function buildTools({
       }))
     )
   );
+  // An unattended run has nobody to click, so the reviewer alone decides
+  // (owner's call 2026-12-19): what it approves runs, the rest is refused.
+  // Kevinton gets neither: it never acts for anyone (GATING.md).
+  let requestPermission: McpPermissionRequest | undefined;
+  if (unattended && authorUserId !== KEVINTON_USER_ID) {
+    requestPermission = ({ abortSignal: _abortSignal, args, ...gate }) =>
+      reviewUnattendedMcpCall({
+        approverUserId: authorUserId,
+        args,
+        gate,
+        ...(mcpIntent === undefined ? {} : { intent: mcpIntent }),
+        thread,
+      });
+  } else if (!unattended) {
+    requestPermission = ({ abortSignal, args, ...gate }) =>
+      requestMcpPermission({
+        abortSignal,
+        approverUserId: authorUserId,
+        args,
+        extendAttemptDeadline,
+        gate,
+        thread,
+      });
+  }
   const mcp = await buildMcpTools({
     logger,
     redactEmail,
@@ -1168,19 +1202,7 @@ export async function buildTools({
     // write tool need ask, then person b can call kyto and for a write tool,
     // person b can also approve it". What person B cannot do is change person
     // A's standing rules; that check lives in features/mcp-permissions.
-    // Left undefined for an unattended run, which makes an `ask` tool refuse
-    // rather than hang on a button nobody is watching.
-    requestPermission: unattended
-      ? undefined
-      : ({ abortSignal, args, ...gate }) =>
-          requestMcpPermission({
-            abortSignal,
-            approverUserId: authorUserId,
-            args,
-            extendAttemptDeadline,
-            gate,
-            thread,
-          }),
+    requestPermission,
     servers,
   });
   for (const [name, mcpTool] of Object.entries(mcp.tools)) {

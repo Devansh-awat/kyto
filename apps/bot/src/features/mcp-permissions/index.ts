@@ -1,4 +1,8 @@
-import { getMcpServerById, updateMcpServer } from '@repo/db/queries';
+import {
+  addMcpThreadGrant,
+  getMcpServerById,
+  updateMcpServer,
+} from '@repo/db/queries';
 import { publishHome } from '@/features/customizations/service';
 import type { ActionEvent } from '@/harness/types';
 import { forgetMcpFailure, type McpToolGate } from '@/lib/ai/mcp';
@@ -8,10 +12,12 @@ import logger from '@/lib/logger';
 import {
   MCP_ALLOW_ALWAYS_ACTION,
   MCP_ALLOW_ONCE_ACTION,
+  MCP_ALLOW_THREAD_ACTION,
   MCP_DENY_ACTION,
   MCP_DENY_ALWAYS_ACTION,
   peekMcpPermission,
   replaceMcpPrompt,
+  reviewSiblingPrompts,
   settleSiblingPrompts,
   takeMcpPermission,
 } from '@/lib/mcp-permissions/request';
@@ -44,7 +50,9 @@ function claimIfAllowed(event: ActionEvent) {
     return { error: NOT_YOURS } as const;
   }
   const claimed = takeMcpPermission(id);
-  return claimed ? ({ claimed } as const) : ({ error: GONE } as const);
+  return claimed
+    ? ({ claimed, threadId: peeked.threadId } as const)
+    : ({ error: GONE } as const);
 }
 
 /**
@@ -173,3 +181,47 @@ decide({ action: MCP_ALLOW_ONCE_ACTION, decision: 'allow', pin: false });
 decide({ action: MCP_DENY_ACTION, decision: 'deny', pin: false });
 decide({ action: MCP_ALLOW_ALWAYS_ACTION, decision: 'allow', pin: true });
 decide({ action: MCP_DENY_ALWAYS_ACTION, decision: 'deny', pin: true });
+
+// "Allow in this thread": runs this call (the person just looked at it), and
+// saves the grant that hands the rest of the thread's calls on this server to
+// the reviewer. Settled before the write, like the others.
+bot.onAction(MCP_ALLOW_THREAD_ACTION, async (event) => {
+  const outcome = claimIfAllowed(event);
+  if (outcome.error) {
+    await replaceMcpPrompt(event.raw, outcome.error);
+    return;
+  }
+  const { gate, settle } = outcome.claimed;
+  settle({ decision: 'allow', pin: false });
+  const userId = event.user.userId;
+  const saved = await addMcpThreadGrant({
+    serverId: gate.serverId,
+    threadId: outcome.threadId,
+    userId,
+  })
+    .then(() => true)
+    .catch((error: unknown) => {
+      logger.warn(
+        { ...toLogError(error), server: gate.server, tool: gate.tool },
+        '[mcp] failed to save the thread grant'
+      );
+      return false;
+    });
+  logger.info(
+    { saved, server: gate.server, tool: gate.tool, userId },
+    '[mcp] thread grant'
+  );
+  await replaceMcpPrompt(
+    event.raw,
+    saved
+      ? `:white_check_mark: Allowed \`${gate.tool}\`, and \`${gate.server}\` for the rest of this thread: its calls here go to Kyto's reviewer, which asks you only about ones that look unrelated or risky.`
+      : `:white_check_mark: Allowed \`${gate.tool}\` this time. (I could not save the thread approval.)`
+  );
+  if (saved) {
+    await reviewSiblingPrompts({
+      serverId: gate.serverId,
+      threadId: outcome.threadId,
+      userId,
+    });
+  }
+});
