@@ -63,6 +63,11 @@ describe('createInlineReasoningSplitter', () => {
     expect(result.reasoning).toBe('');
   });
 
+  test('a quoted tag is text', () => {
+    const result = run(['split on "</think>" and \'<think>\' only', ' once']);
+    expect(result.text).toBe('split on "</think>" and \'<think>\' only once');
+  });
+
   test('a tag inside a code fence is text', () => {
     const result = run(['```\n', 're.sub("<think>.*</think>", "")\n```\nok']);
     expect(result.text).toBe('```\nre.sub("<think>.*</think>", "")\n```\nok');

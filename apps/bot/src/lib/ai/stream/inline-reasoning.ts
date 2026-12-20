@@ -18,8 +18,8 @@
 // tags, and text streamed live can't be taken back. So: once a step's reasoning
 // or text mentions a think tag, the rest of that step's text is HELD and judged
 // whole when the step ends — everything before the last real closing tag was
-// reasoning. A tag next to a backtick or inside a code fence is a mention
-// (`` `</think>` ``), never structure.
+// reasoning. A tag next to a backtick or quote, or inside a code fence, is a
+// mention (`` `</think>` ``, `"</think>"`), never structure.
 
 const TAG = /<(\/?)(think|thinking|reasoning)\s*>/gi;
 const HAS_TAG = /<\/?(think|thinking|reasoning)\s*>/i;
@@ -27,6 +27,12 @@ const HAS_TAG = /<\/?(think|thinking|reasoning)\s*>/i;
 // tag ever needs to be held back further than this.
 const MAX_TAG_LENGTH = 12;
 const FENCE = '```';
+// A tag right next to one of these is being quoted, not used. DeepSeek V4.1
+// writes a quoted `</think>` as the SAME special token as the real one, so no
+// server can tell them apart by token id; the quotes are the only evidence
+// (measured on sglang#48791: also skipping quote-wrapped tags cut reasoning
+// truncations from 55 to 4 of 185 without shortening answers).
+const QUOTES = new Set(['`', '"', "'"]);
 
 export interface SplitResult {
   /** Content that was inside a thinking tag. */
@@ -78,7 +84,11 @@ function structuralTags(text: string, fenceOpen: boolean): Tag[] {
     const index = match.index ?? 0;
     const end = index + match[0].length;
     const inFence = (countFences(text.slice(0, index)) % 2 === 1) !== fenceOpen;
-    if (inFence || text[index - 1] === '`' || text[end] === '`') {
+    if (
+      inFence ||
+      QUOTES.has(text[index - 1] ?? '') ||
+      QUOTES.has(text[end] ?? '')
+    ) {
       continue;
     }
     tags.push({ close: match[1] === '/', end, index });
