@@ -5,6 +5,7 @@ import { mrkdwn, plainText } from '@/harness/views';
 import type { McpToolGate } from '@/lib/ai/mcp';
 import {
   type McpRule,
+  type McpServerRules,
   parseMcpRules,
   resolveMcpRule,
 } from '@/lib/ai/mcp-permissions';
@@ -21,33 +22,51 @@ import { toLogError } from '@/lib/utils/error';
 // post an ephemeral into this thread then there is nobody to ask, which must fail
 // closed rather than quietly proceed.
 
-export const MCP_ALLOW_ONCE_ACTION = 'mcp_permission_allow_once';
+// Two buttons only (owner's call 2026-12-20: "just want accept and deny").
+// Standing per-tool rules live in App Home, not on the prompt.
+export const MCP_ACCEPT_ACTION = 'mcp_permission_accept';
 export const MCP_DENY_ACTION = 'mcp_permission_deny';
-export const MCP_ALLOW_ALWAYS_ACTION = 'mcp_permission_allow_always';
-export const MCP_DENY_ALWAYS_ACTION = 'mcp_permission_deny_always';
-export const MCP_ALLOW_THREAD_ACTION = 'mcp_permission_allow_thread';
 
 const MCP_PERMISSION_WAIT_MS = 10 * 60 * 1000;
 const MAX_ENTRIES = 200;
 const ARGS_PREVIEW_MAX = 400;
 
-/** `pin` persists the decision as a per-tool rule; otherwise it is one call only. */
 export interface McpPermissionOutcome {
   decision: 'allow' | 'deny';
-  pin: boolean;
 }
 
 interface Entry {
   approverUserId: string;
   expiresAt: number;
   gate: McpToolGate;
-  /** Put this call to the reviewer, for when a thread grant lands while it waits. */
-  review: () => Promise<boolean>;
   settle: (outcome: McpPermissionOutcome | null) => void;
+  /** Accept also approves the server for the rest of the thread. */
+  threadable: boolean;
   threadId: string;
 }
 
 const pending = new Map<string, Entry>();
+
+// The server-for-this-thread question that is on screen right now, per
+// approver. The model often fires several calls on one server at once; each
+// used to post its own prompt, so the person was asked twice for one decision.
+// A call that finds one open waits on it instead of asking again.
+const openServerPrompts = new Map<
+  string,
+  Promise<McpPermissionOutcome | null>
+>();
+
+function serverPromptKey({
+  approverUserId,
+  serverId,
+  threadId,
+}: {
+  approverUserId: string;
+  serverId: string;
+  threadId: string;
+}): string {
+  return `${serverId}|${threadId}|${approverUserId}`;
+}
 
 function sweep(): void {
   const now = Date.now();
@@ -64,9 +83,14 @@ function sweep(): void {
  * approver before it consumes the row (same reasoning as confirm-post: a stranger
  * must not be able to burn a prompt the real approver still has to answer).
  */
-export function peekMcpPermission(
-  id: string
-): { approverUserId: string; gate: McpToolGate; threadId: string } | undefined {
+export function peekMcpPermission(id: string):
+  | {
+      approverUserId: string;
+      gate: McpToolGate;
+      threadId: string;
+      threadable: boolean;
+    }
+  | undefined {
   sweep();
   const entry = pending.get(id);
   return entry
@@ -74,66 +98,9 @@ export function peekMcpPermission(
         approverUserId: entry.approverUserId,
         gate: entry.gate,
         threadId: entry.threadId,
+        threadable: entry.threadable,
       }
     : undefined;
-}
-
-/**
- * Settle every OTHER open prompt for the same tool on the same server once a
- * standing rule is saved. The model often fires several calls of one tool in
- * parallel, each with its own prompt; "Always allow" on one used to leave the
- * rest asking, which read as the rule not having saved.
- */
-export function settleSiblingPrompts({
-  outcome,
-  serverId,
-  tool,
-}: {
-  outcome: McpPermissionOutcome;
-  serverId: string;
-  tool: string;
-}): number {
-  let settled = 0;
-  for (const [id, entry] of pending) {
-    if (entry.gate.serverId === serverId && entry.gate.tool === tool) {
-      pending.delete(id);
-      entry.settle(outcome);
-      settled += 1;
-    }
-  }
-  return settled;
-}
-
-/**
- * A thread grant was just saved: the same person's other open prompts for that
- * server in that thread go to the reviewer, as their next call would. One it
- * passes runs; the rest keep waiting on the person.
- */
-export async function reviewSiblingPrompts({
-  serverId,
-  threadId,
-  userId,
-}: {
-  serverId: string;
-  threadId: string;
-  userId: string;
-}): Promise<void> {
-  const siblings = [...pending].filter(
-    ([, entry]) =>
-      entry.gate.serverId === serverId &&
-      entry.threadId === threadId &&
-      entry.approverUserId === userId
-  );
-  await Promise.all(
-    siblings.map(async ([id, entry]) => {
-      const approved = await entry.review().catch(() => false);
-      // Re-checked after the await: the person may have clicked it meanwhile.
-      if (approved && pending.get(id) === entry) {
-        pending.delete(id);
-        entry.settle({ decision: 'allow', pin: false });
-      }
-    })
-  );
 }
 
 /**
@@ -144,10 +111,12 @@ export async function reviewSiblingPrompts({
  * never opens. `review` is false for a per-tool `ask` pin: someone singled that
  * tool out to be asked about, so the person decides, not Jev.
  */
-async function currentRule(
-  gate: McpToolGate
-): Promise<{ review: boolean; rule: McpRule }> {
-  const snapshot = { review: false, rule: gate.rule };
+async function currentRule(gate: McpToolGate): Promise<{
+  rejects: McpServerRules['reviewRejects'];
+  review: boolean;
+  rule: McpRule;
+}> {
+  const snapshot = { rejects: 'ask' as const, review: false, rule: gate.rule };
   if (gate.serverId.startsWith('builtin:')) {
     return snapshot;
   }
@@ -158,6 +127,7 @@ async function currentRule(
     }
     const rules = parseMcpRules(server.rules);
     return {
+      rejects: rules.reviewRejects,
       review: rules.review && rules.tools[gate.tool] === undefined,
       rule: resolveMcpRule({ category: gate.category, rules, tool: gate.tool }),
     };
@@ -280,20 +250,20 @@ function promptBlocks({
   args: unknown;
   gate: McpToolGate;
   id: string;
-  /** The server lets the reviewer decide, so a thread grant means something. */
+  /** Accept approves the whole server for this thread, not just this call. */
   threadable: boolean;
 }): unknown[] {
   const preview = argsPreview(args);
   const tool = escapeSlackText(gate.tool);
   const server = escapeSlackText(gate.server);
-  // A shared server is not the clicker's, so it is not "your" server and they
-  // cannot set a standing rule on it — only the person whose credential it runs
-  // on can. Saying whose it is is the point: approving a call here spends
-  // somebody else's access, and the clicker should know that before they do.
-  const shared = gate.sharedBy !== undefined;
-  const headline = shared
-    ? `:lock: Kyto wants to run \`${tool}\` on the \`${server}\` MCP server <@${gate.sharedBy}> shared with this channel — ${CATEGORY_REASON[gate.category]}. It runs on their credential.`
-    : `:lock: Kyto wants to run \`${tool}\` on your \`${server}\` MCP server — ${CATEGORY_REASON[gate.category]}.`;
+  // Saying whose server it is is the point on a shared one: approving here
+  // spends somebody else's access, and the clicker should know that first.
+  const where = gate.sharedBy
+    ? `the \`${server}\` MCP server <@${gate.sharedBy}> shared with this channel (it runs on their credential)`
+    : `your \`${server}\` MCP server`;
+  const headline = threadable
+    ? `:lock: Kyto wants to use ${where} in this thread, starting with \`${tool}\` — ${CATEGORY_REASON[gate.category]}.`
+    : `:lock: Kyto wants to run \`${tool}\` on ${where} — ${CATEGORY_REASON[gate.category]}.`;
   return [
     {
       text: mrkdwn(
@@ -304,61 +274,27 @@ function promptBlocks({
     {
       elements: [
         {
-          action_id: MCP_ALLOW_ONCE_ACTION,
+          action_id: MCP_ACCEPT_ACTION,
           style: 'primary',
-          text: plainText('Allow once'),
+          text: plainText('Accept'),
           type: 'button',
           value: id,
         },
-        ...(threadable
-          ? [
-              {
-                action_id: MCP_ALLOW_THREAD_ACTION,
-                text: plainText('Allow in this thread'),
-                type: 'button',
-                value: id,
-              },
-            ]
-          : []),
         {
           action_id: MCP_DENY_ACTION,
           text: plainText('Deny'),
           type: 'button',
           value: id,
         },
-        ...(shared
-          ? []
-          : [
-              {
-                action_id: MCP_ALLOW_ALWAYS_ACTION,
-                text: plainText('Always allow this tool'),
-                type: 'button',
-                value: id,
-              },
-              {
-                action_id: MCP_DENY_ALWAYS_ACTION,
-                style: 'danger',
-                text: plainText('Never allow this tool'),
-                type: 'button',
-                value: id,
-              },
-            ]),
       ],
       type: 'actions',
     },
     {
       elements: [
-        ...(threadable
-          ? [
-              mrkdwn(
-                `"Allow in this thread": the rest of this thread's ${server} calls stop asking you and go to Kyto's reviewer, which runs only ones that match what you asked and are low-risk, or that you asked for in so many words — anything else still asks.`
-              ),
-            ]
-          : []),
         mrkdwn(
-          shared
-            ? 'Only the person who shared this server can set a standing rule for it, in their Kyto App Home.'
-            : '"Always" and "Never" are saved as a rule for this tool — change them any time in Kyto’s App Home.'
+          threadable
+            ? `Accept runs this call and hands the rest of this thread's ${server} calls to Kyto's reviewer: it runs only what matches what you asked and is low-risk, or what you asked for in so many words. Per-tool rules are in Kyto's App Home.`
+            : `Accept runs this one call. Per-tool rules are in Kyto's App Home.`
         ),
       ],
       type: 'context',
@@ -366,10 +302,19 @@ function promptBlocks({
   ];
 }
 
+/** What the model is told when the reviewer turns a call down. */
+function reviewerDenied(gate: McpToolGate): string {
+  return `Not run. The user approved the ${gate.server} MCP server for this thread, but Kyto's reviewer did not pass \`${gate.tool}\` with these arguments: it did not look clearly like what they asked for, or it looked risky (destructive, or returning secret values) without them asking for exactly this. Don't retry it as is and don't work around it with another tool. Tell the user plainly what you wanted to run, on what, and why; if they want it, they can say so explicitly (e.g. "yes, run ${gate.tool} on <target>") and it will pass.`;
+}
+
 /**
- * Ask the server's owner whether one call may go ahead, and BLOCK until they
- * answer (or the wait times out / the turn aborts). Returns the outcome as the
- * tool result text, so whatever happens the model reports the truth.
+ * Ask whether a call may go ahead, and BLOCK until the person answers (or the
+ * wait times out / the turn aborts). Returns the outcome as the tool result
+ * text, so whatever happens the model reports the truth.
+ *
+ * With the reviewer on, the person is asked ONCE per server per thread; after
+ * their Accept the reviewer decides each call, and what it rejects is denied
+ * (or, if they chose so, put to them).
  */
 export async function requestMcpPermission({
   abortSignal,
@@ -386,7 +331,7 @@ export async function requestMcpPermission({
   gate: McpToolGate;
   thread: ThreadHandle;
 }): Promise<{ allowed: boolean; detail: string }> {
-  const { review, rule } = await currentRule(gate);
+  const { rejects, review, rule } = await currentRule(gate);
   if (rule === 'allow') {
     return { allowed: true, detail: 'Allowed by a standing rule.' };
   }
@@ -396,10 +341,43 @@ export async function requestMcpPermission({
       detail: `Not run. \`${gate.tool}\` on \`${gate.server}\` is set to NEVER run — don't try it again.`,
     };
   }
-  const reviewThis = () =>
-    reviewMcpCall({ approverUserId, args, gate, thread });
-  // The reviewer only stands in for a person who has already said yes to this
-  // server in this thread; before that, the first call always asks them.
+  const reviewed = async (): Promise<{
+    allowed: boolean;
+    detail: string;
+  } | null> => {
+    if (await reviewMcpCall({ approverUserId, args, gate, thread })) {
+      return {
+        allowed: true,
+        detail:
+          'Allowed by the reviewer under the thread approval (it matches what was asked and is low-risk, or was asked for explicitly).',
+      };
+    }
+    return rejects === 'deny'
+      ? { allowed: false, detail: reviewerDenied(gate) }
+      : null;
+  };
+  const key = serverPromptKey({
+    approverUserId,
+    serverId: gate.serverId,
+    threadId: thread.id,
+  });
+  // Another call on this server is already asking: its answer is this one's.
+  const open = review ? openServerPrompts.get(key) : undefined;
+  if (open) {
+    const answer = await open;
+    if (answer?.decision !== 'allow') {
+      return {
+        allowed: false,
+        detail: answer
+          ? `Not run. The user denied Kyto the ${gate.server} MCP server in this thread.`
+          : `Not run. The request to use ${gate.server} in this thread went unanswered.`,
+      };
+    }
+    const verdict = await reviewed();
+    if (verdict) {
+      return verdict;
+    }
+  }
   const granted =
     review &&
     (await hasMcpThreadGrant({
@@ -407,13 +385,44 @@ export async function requestMcpPermission({
       threadId: thread.id,
       userId: approverUserId,
     }).catch(() => false));
-  if (granted && (await reviewThis())) {
-    return {
-      allowed: true,
-      detail:
-        'Allowed by the reviewer under the thread approval (it matches what was asked and is low-risk); no prompt was shown.',
-    };
+  if (granted && !open) {
+    const verdict = await reviewed();
+    if (verdict) {
+      return verdict;
+    }
   }
+  const threadable = review && !granted && !open;
+  return await askPerson({
+    abortSignal,
+    approverUserId,
+    args,
+    extendAttemptDeadline,
+    gate,
+    key: threadable ? key : undefined,
+    thread,
+    threadable,
+  });
+}
+
+async function askPerson({
+  abortSignal,
+  approverUserId,
+  args,
+  extendAttemptDeadline,
+  gate,
+  key,
+  thread,
+  threadable,
+}: {
+  abortSignal?: AbortSignal;
+  approverUserId: string;
+  args: unknown;
+  extendAttemptDeadline?: (extraMs: number) => () => void;
+  gate: McpToolGate;
+  key: string | undefined;
+  thread: ThreadHandle;
+  threadable: boolean;
+}): Promise<{ allowed: boolean; detail: string }> {
   sweep();
   if (pending.size >= MAX_ENTRIES) {
     const oldest = pending.keys().next().value;
@@ -423,39 +432,47 @@ export async function requestMcpPermission({
       entry?.settle(null);
     }
   }
-  let settle: (outcome: McpPermissionOutcome | null) => void = () => {
+  let resolveOutcome: (outcome: McpPermissionOutcome | null) => void = () => {
     // replaced synchronously below; the noop guards the type only.
   };
-  const wait = new Promise<McpPermissionOutcome | null>((resolve) => {
-    settle = resolve;
+  const outcomePromise = new Promise<McpPermissionOutcome | null>((resolve) => {
+    resolveOutcome = resolve;
   });
   const id = randomUUID();
+  let done = false;
+  const settle = (value: McpPermissionOutcome | null) => {
+    if (done) {
+      return;
+    }
+    done = true;
+    pending.delete(id);
+    if (key && openServerPrompts.get(key) === outcomePromise) {
+      openServerPrompts.delete(key);
+    }
+    resolveOutcome(value);
+  };
   pending.set(id, {
     approverUserId,
     expiresAt: Date.now() + MCP_PERMISSION_WAIT_MS,
     gate,
-    review: reviewThis,
     settle,
     threadId: thread.id,
+    threadable,
   });
+  if (key) {
+    openServerPrompts.set(key, outcomePromise);
+  }
 
   try {
     await thread.postEphemeral(
       approverUserId,
-      gate.sharedBy
-        ? `Allow Kyto to run ${gate.tool} on the shared ${gate.server} MCP server?`
-        : `Allow Kyto to run ${gate.tool} on your ${gate.server} MCP server?`,
-      {
-        blocks: promptBlocks({
-          args,
-          gate,
-          id,
-          threadable: review && !granted,
-        }),
-      }
+      threadable
+        ? `Allow Kyto to use the ${gate.server} MCP server in this thread?`
+        : `Allow Kyto to run ${gate.tool} on the ${gate.server} MCP server?`,
+      { blocks: promptBlocks({ args, gate, id, threadable }) }
     );
   } catch (error) {
-    pending.delete(id);
+    settle(null);
     logger.warn(
       { ...toLogError(error), server: gate.server, tool: gate.tool },
       '[mcp] could not ask for permission'
@@ -471,32 +488,14 @@ export async function requestMcpPermission({
   const releaseDeadline = extendAttemptDeadline?.(
     MCP_PERMISSION_WAIT_MS + 30_000
   );
-
-  const outcome = await new Promise<McpPermissionOutcome | null>((resolve) => {
-    let done = false;
-    const finish = (value: McpPermissionOutcome | null) => {
-      if (done) {
-        return;
-      }
-      done = true;
-      resolve(value);
-    };
-    const timer = setTimeout(() => {
-      pending.delete(id);
-      finish(null);
-    }, MCP_PERMISSION_WAIT_MS);
-    const onAbort = () => {
-      clearTimeout(timer);
-      pending.delete(id);
-      finish(null);
-    };
-    abortSignal?.addEventListener('abort', onAbort, { once: true });
-    wait.then((value) => {
-      clearTimeout(timer);
-      abortSignal?.removeEventListener('abort', onAbort);
-      finish(value);
-    });
-  }).finally(() => releaseDeadline?.());
+  const timer = setTimeout(() => settle(null), MCP_PERMISSION_WAIT_MS);
+  const onAbort = () => settle(null);
+  abortSignal?.addEventListener('abort', onAbort, { once: true });
+  const outcome = await outcomePromise.finally(() => {
+    clearTimeout(timer);
+    abortSignal?.removeEventListener('abort', onAbort);
+    releaseDeadline?.();
+  });
 
   if (!outcome) {
     return {
@@ -511,15 +510,15 @@ export async function requestMcpPermission({
   if (outcome.decision === 'deny') {
     return {
       allowed: false,
-      detail: outcome.pin
-        ? `Not run. The user set \`${gate.tool}\` on \`${gate.server}\` to NEVER run — it is blocked from now on, so don't try it again.`
+      detail: threadable
+        ? `Not run. The user denied Kyto the ${gate.server} MCP server in this thread.`
         : `Not run. The user declined \`${gate.tool}\` on \`${gate.server}\` this time.`,
     };
   }
   return {
     allowed: true,
-    detail: outcome.pin
-      ? `Allowed, and saved as a standing rule for ${gate.tool}.`
+    detail: threadable
+      ? `Allowed, and ${gate.server} is approved for the rest of this thread (the reviewer decides its calls from here).`
       : 'Allowed once.',
   };
 }

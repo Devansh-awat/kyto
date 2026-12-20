@@ -29,6 +29,7 @@ import {
   MCP_RULES,
   type McpCategory,
   type McpRule,
+  type McpServerRules,
   parseMcpRules,
 } from '@/lib/ai/mcp-permissions';
 import { IDENTITY_TYPES, type IdentityType } from '@/lib/identity';
@@ -1353,7 +1354,7 @@ export function buildMcpModal({
       type: 'context',
     },
     ...MCP_CATEGORIES.map((category) => ruleSelect(category, rules[category])),
-    reviewSelect(rules.review),
+    reviewSelect(rules),
     {
       block_id: 'mcp_tool_rules',
       element: {
@@ -1404,23 +1405,30 @@ function tokenActionOption(action: 'clear' | 'keep') {
   };
 }
 
-function reviewSelect(review: boolean): SlackBlock {
-  const option = (on: boolean) => ({
-    text: plainText(
-      on ? 'Let Kyto decide related, low-risk calls' : 'Always ask me'
-    ),
-    value: on ? 'on' : 'off',
+function reviewSelect(rules: McpServerRules): SlackBlock {
+  const labels = {
+    ask: 'Reviewer decides, asks me about what it rejects',
+    deny: 'Reviewer decides, denies what it rejects',
+    off: 'Always ask me',
+  } as const;
+  const option = (value: keyof typeof labels) => ({
+    text: plainText(labels[value]),
+    value,
   });
+  let current: keyof typeof labels = 'off';
+  if (rules.review) {
+    current = rules.reviewRejects;
+  }
   return {
     block_id: 'mcp_review',
     element: {
       action_id: 'review',
-      initial_option: option(review),
-      options: [option(true), option(false)],
+      initial_option: option(current),
+      options: [option('deny'), option('ask'), option('off')],
       type: 'static_select',
     },
     hint: plainText(
-      'For "Ask me first" categories. The first call in a thread asks you; click "Allow in this thread" and the rest of that thread\'s calls go to a reviewer that reads your own messages and runs only what is clearly what you asked for and either low-risk or something you asked for in so many words ("delete X"). Anything else still asks. Scheduled jobs use the same reviewer on their instructions, and refuse what it rejects. Tools you pin to "ask" below always ask.'
+      'For "Ask me first" categories. The first call on this server in a thread asks you once (Accept / Deny). After you accept, its calls in that thread go to a reviewer that reads only your own messages and runs what is clearly what you asked for and either low-risk or something you asked for in so many words ("delete X"). What it rejects is denied (Kyto tells you), or put to you, as chosen here. Scheduled jobs use the same reviewer on their instructions and refuse what it rejects. Tools you pin to "ask" below always ask.'
     ),
     label: plainText('Ask me first — reviewer'),
     type: 'input',

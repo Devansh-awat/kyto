@@ -37,6 +37,13 @@ export interface McpServerRules {
    * 2026-12-19). A per-tool `ask` pin always goes to the person.
    */
   review: boolean;
+  /**
+   * What happens to a call the reviewer turns down once the thread is approved:
+   * `deny` refuses it and tells the model why (the default, owner's call
+   * 2026-12-20: one question per server per thread, not one per rejected call);
+   * `ask` puts it to the person instead.
+   */
+  reviewRejects: 'ask' | 'deny';
   sensitive: McpRule;
   /** Per-tool overrides, keyed by the server's OWN tool name (`get_logs`). */
   tools: Record<string, McpRule>;
@@ -53,6 +60,7 @@ export interface McpServerRules {
 export const DEFAULT_MCP_RULES: McpServerRules = {
   read: 'allow',
   review: true,
+  reviewRejects: 'deny',
   sensitive: 'ask',
   tools: {},
   unknown: 'ask',
@@ -69,6 +77,7 @@ const ruleSchema = z.enum(MCP_RULES);
 const rulesSchema = z.object({
   read: ruleSchema.catch(DEFAULT_MCP_RULES.read),
   review: z.boolean().catch(DEFAULT_MCP_RULES.review),
+  reviewRejects: z.enum(['ask', 'deny']).catch(DEFAULT_MCP_RULES.reviewRejects),
   sensitive: ruleSchema.catch(DEFAULT_MCP_RULES.sensitive),
   tools: z.record(z.string(), ruleSchema).catch({}),
   unknown: ruleSchema.catch(DEFAULT_MCP_RULES.unknown),
@@ -193,7 +202,13 @@ export function formatMcpRules(rules: McpServerRules): string {
     (category) => `${category} ${rules[category]}`
   ).join(' · ');
   const pinned = Object.keys(rules.tools).length;
-  const review = rules.review ? ' · reviewer on' : ' · reviewer off';
+  let review = ' · reviewer off';
+  if (rules.review) {
+    review =
+      rules.reviewRejects === 'deny'
+        ? ' · reviewer on, denies what it rejects'
+        : ' · reviewer on, asks about what it rejects';
+  }
   return pinned === 0
     ? `${categories}${review}`
     : `${categories} · ${pinned} pinned tool${pinned === 1 ? '' : 's'}${review}`;

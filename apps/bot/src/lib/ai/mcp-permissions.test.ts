@@ -134,6 +134,8 @@ describe('parseMcpRules', () => {
     expect(parseMcpRules({ read: 'allow' }).review).toBe(true);
     expect(parseMcpRules({ review: false }).review).toBe(false);
     expect(parseMcpRules({ review: 'no' }).review).toBe(true);
+    expect(parseMcpRules({}).reviewRejects).toBe('deny');
+    expect(parseMcpRules({ reviewRejects: 'ask' }).reviewRejects).toBe('ask');
   });
 
   it('never lets a malformed row open a gate', () => {

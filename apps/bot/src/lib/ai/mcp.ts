@@ -39,7 +39,8 @@ const LIST_CACHE_TTL_MS = 10 * 60 * 1000;
 // user's, forever, silently.
 const FAILURE_TTL_MS = 60 * 1000;
 // How much of a tool's description the permission reviewer sees.
-const MAX_REVIEW_DESCRIPTION = 600;
+// Long enough for a server's "replaces the ENTIRE environment"-style warning.
+const MAX_REVIEW_DESCRIPTION = 1500;
 // A rejected credential stays rejected until someone edits the entry, which
 // clears the failure (`forgetMcpFailure`) — retrying it every minute only
 // added its round trip to the owner's turns.
