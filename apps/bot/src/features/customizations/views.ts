@@ -1428,7 +1428,7 @@ function reviewSelect(rules: McpServerRules): SlackBlock {
       type: 'static_select',
     },
     hint: plainText(
-      'For "Ask me first" categories. The first call on this server in a thread asks you once (Accept / Deny). After you accept, its calls in that thread go to a reviewer that reads only your own messages and runs what is clearly what you asked for and either low-risk or something you asked for in so many words ("delete X"). What it rejects is denied (Kyto tells you), or put to you, as chosen here. Scheduled jobs use the same reviewer on their instructions and refuse what it rejects. Tools you pin to "ask" below always ask.'
+      'For "Ask me first" categories. The first call on this server in a thread asks you once (Accept / Deny). After you accept, its reads (sensitive ones too) run, and each write in that thread goes to a reviewer that reads only your own messages and runs what is clearly what you asked for and either low-risk or something you asked for in so many words ("delete X"). What it rejects is denied (Kyto tells you), or put to you, as chosen here. Scheduled jobs use the same reviewer on their instructions and refuse what it rejects. Tools you pin to "ask" below always ask.'
     ),
     label: plainText('Ask me first — reviewer'),
     type: 'input',

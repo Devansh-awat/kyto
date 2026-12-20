@@ -261,16 +261,13 @@ function promptBlocks({
   const where = gate.sharedBy
     ? `the \`${server}\` MCP server <@${gate.sharedBy}> shared with this channel (it runs on their credential)`
     : `your \`${server}\` MCP server`;
-  const headline = threadable
-    ? `:lock: Kyto wants to use ${where} in this thread, starting with \`${tool}\` — ${CATEGORY_REASON[gate.category]}.`
-    : `:lock: Kyto wants to run \`${tool}\` on ${where} — ${CATEGORY_REASON[gate.category]}.`;
+  // The thread question is about the SERVER (owner's call 2026-12-20): which
+  // tool happened to come first is noise there. A per-call prompt shows the call.
+  const text = threadable
+    ? `:lock: Kyto wants to use ${where} in this thread.`
+    : `:lock: Kyto wants to run \`${tool}\` on ${where} — ${CATEGORY_REASON[gate.category]}.${preview ? `\n\`\`\`${escapeSlackText(preview)}\`\`\`` : ''}`;
   return [
-    {
-      text: mrkdwn(
-        `${headline}${preview ? `\n\`\`\`${escapeSlackText(preview)}\`\`\`` : ''}`
-      ),
-      type: 'section',
-    },
+    { text: mrkdwn(text), type: 'section' },
     {
       elements: [
         {
@@ -293,7 +290,7 @@ function promptBlocks({
       elements: [
         mrkdwn(
           threadable
-            ? `Accept runs this call and hands the rest of this thread's ${server} calls to Kyto's reviewer: it runs only what matches what you asked and is low-risk, or what you asked for in so many words. Per-tool rules are in Kyto's App Home.`
+            ? `Accept lets Kyto use ${server} here: reads, including sensitive ones like env vars and logs, just run; each write goes to Kyto's reviewer, which runs only what matches what you asked and is low-risk, or what you asked for in so many words. Per-tool rules are in Kyto's App Home.`
             : `Accept runs this one call. Per-tool rules are in Kyto's App Home.`
         ),
       ],
@@ -304,7 +301,7 @@ function promptBlocks({
 
 /** What the model is told when the reviewer turns a call down. */
 function reviewerDenied(gate: McpToolGate): string {
-  return `Not run. The user approved the ${gate.server} MCP server for this thread, but Kyto's reviewer did not pass \`${gate.tool}\` with these arguments: it did not look clearly like what they asked for, or it looked risky (destructive, or returning secret values) without them asking for exactly this. Don't retry it as is and don't work around it with another tool. Tell the user plainly what you wanted to run, on what, and why; if they want it, they can say so explicitly (e.g. "yes, run ${gate.tool} on <target>") and it will pass.`;
+  return `Not run. The user approved the ${gate.server} MCP server for this thread, but Kyto's reviewer did not pass \`${gate.tool}\` with these arguments: it did not look clearly like what they asked for, or it looked risky (destructive, or returning secret values) without them asking for exactly this. Don't retry the same call. If another tool does what the user asked more narrowly (e.g. one that merges or changes one thing instead of replacing everything), use that instead. Don't reach the same risky effect another way. If you still need this call, tell the user plainly what you wanted to run, on what, and why; they can say so explicitly (e.g. "yes, run ${gate.tool} on <target>") and it will pass.`;
 }
 
 /**
@@ -345,6 +342,17 @@ export async function requestMcpPermission({
     allowed: boolean;
     detail: string;
   } | null> => {
+    // Once the person has accepted the server here, its reads run, sensitive
+    // ones (env vars, logs) included (owner's call 2026-12-20): Jev's
+    // "returns secrets" caution kept turning down reads they had plainly
+    // asked for. Outward, secret values are still scrubbed (lib/redact).
+    if (gate.category === 'sensitive') {
+      return {
+        allowed: true,
+        detail:
+          'Allowed: a read on a server the user approved for this thread.',
+      };
+    }
     if (await reviewMcpCall({ approverUserId, args, gate, thread })) {
       return {
         allowed: true,
