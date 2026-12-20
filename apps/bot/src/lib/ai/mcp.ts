@@ -3,7 +3,7 @@ import type { Logger } from '@repo/logging/logger';
 import { jsonSchema, type Tool, tool } from 'ai';
 import { z } from 'zod';
 import type { McpServerForTurn } from '@/lib/ai/mcp-scope';
-import { emailRedactor, redactionNote } from '@/lib/email/redact';
+import { redactEmailResult, redactionNote } from '@/lib/email/redact';
 import { assertPublicHost } from '@/lib/public-url';
 import {
   classifyMcpTool,
@@ -872,7 +872,6 @@ export async function buildMcpTools({
   requestPermission?: McpPermissionRequest;
   servers: McpServerForTurn[];
 }): Promise<BuiltMcpTools> {
-  const redactEmailSecrets = emailRedactor(redactEmail);
   const connections: McpConnection[] = [];
   const tools: Record<string, Tool> = {};
   const gates: Record<string, McpToolGate> = {};
@@ -1007,7 +1006,7 @@ export async function buildMcpTools({
               if (server.id !== AGENTMAIL_BUILTIN_ID) {
                 return text;
               }
-              const clean = redactEmailSecrets(text);
+              const clean = redactEmailResult({ redact: redactEmail, text });
               const note = redactionNote(clean.redactions);
               return note ? `${clean.text}\n\n${note}` : clean.text;
             },

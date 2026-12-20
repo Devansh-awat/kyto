@@ -12,8 +12,9 @@ import { errorMessage } from '@/lib/utils/error';
 // first-class tool is more reliable and visible than asking the model to write
 // sandbox code. The API key lives on the host only.
 //
-// Everything READ out of the inbox goes through redactSecrets first, so login
-// links and one-time codes never enter the model's context at all. See
+// Mail READ from a guarded sender (Slack, GitHub, Hack Club) goes through
+// redactSecrets first, so its login links and one-time codes never enter the
+// model's context at all. See
 // lib/email/redact.ts for why that is done here rather than by asking the model
 // to be careful, or by checking who is asking.
 
@@ -101,7 +102,6 @@ export function checkInboxTool({
   redact: boolean;
 }) {
   const client = new AgentMailClient({ apiKey });
-  const redactSecrets = emailRedactor(redact);
   return tool({
     description:
       'List recent messages in kyto\'s own email inbox (via AgentMail). This gives you each message\'s sender, recipients (to/cc), arrival time, subject and a short preview. Call readEmail with a message id to get the actual body. Set full:true to fetch the bodies of everything listed in one go, which is usually what someone means by "read my latest email".',
@@ -127,6 +127,7 @@ export function checkInboxTool({
         let redactions = 0;
         const rendered = await Promise.all(
           messages.map(async (message) => {
+            const redactSecrets = emailRedactor({ from: message.from, redact });
             const preview = redactSecrets(message.preview);
             redactions += preview.redactions;
             const base = {
@@ -181,7 +182,7 @@ export function checkInboxTool({
   });
 }
 
-/** Fetch and redact one message's body. AgentMail's list only has previews. */
+/** Fetch one message's body through its sender's redactor. AgentMail's list only has previews. */
 async function readBody({
   client,
   inboxId,
@@ -210,7 +211,6 @@ export function readEmailTool({
   redact: boolean;
 }) {
   const client = new AgentMailClient({ apiKey });
-  const redactSecrets = emailRedactor(redact);
   return tool({
     description:
       "Read the full body of one message in kyto's inbox, by the message id from checkInbox. Use this whenever someone asks what an email actually says: the preview from checkInbox is only the first line or so.",
@@ -228,6 +228,7 @@ export function readEmailTool({
           resolvedInbox,
           messageId
         );
+        const redactSecrets = emailRedactor({ from: message.from, redact });
         const body = redactSecrets(
           message.text || message.extractedText || message.preview || ''
         );

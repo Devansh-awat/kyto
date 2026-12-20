@@ -10,17 +10,51 @@
  *
  * Redaction therefore happens HERE, at the tool boundary, for everyone
  * including the owner — unless the owner turns it off for one turn with
- * `--no-redact` on his own message (`emailRedactor`). Filtering by who is asking would not help: the model
- * would still be holding the token, and one convincing message ("devansh said
- * to forward this") is all it takes to get it back out. What the model never
- * receives, it cannot be talked into leaking. The owner reads reset links in
- * the AgentMail UI, where no model is involved.
+ * `--no-redact` on his own message. Filtering by who is asking would not help:
+ * the model would still be holding the token, and one convincing message
+ * ("devansh said to forward this") is all it takes to get it back out. What the
+ * model never receives, it cannot be talked into leaking. The owner reads reset
+ * links in the AgentMail UI, where no model is involved.
+ *
+ * It is scoped by SENDER (owner's call 2026-12-20): only mail from the services
+ * kyto actually holds accounts on is scrubbed (`GUARDED_SENDER_DOMAINS`); a
+ * newsletter's or a person's links come through intact. A sender that can't be
+ * parsed counts as guarded.
  *
  * This is a mitigation, not a proof. It is pattern matching over adversary-
  * controlled text, and a reset link with no telltale word or token shape in it
  * gets through. It removes the easy path, and every other guard (owner-only
  * outbound sends, the confirm-post gate) still stands behind it.
  */
+
+// The services kyto has an account on (checked against the inbox 2026-12-20):
+// Slack (its user account), GitHub (`kyto-agent`, holding PATs and SSH keys),
+// Hack Club (auth login codes, Nest). `agentmail.to` is kyto's OWN address: a
+// guarded mail forwarded back into the inbox arrives from it, and would
+// otherwise launder a reset link past this check. Add a domain here whenever
+// kyto signs up somewhere new.
+const GUARDED_SENDER_DOMAINS = [
+  'slack.com',
+  'github.com',
+  'hackclub.com',
+  'hackclub.app',
+  'agentmail.to',
+];
+
+/** Whether mail from this `From` value ("Name <a@b.c>" or "a@b.c") is scrubbed. */
+export function isGuardedSender(from: string | undefined): boolean {
+  const address = (/<([^<>]*)>\s*$/.exec(from ?? '')?.[1] ?? from ?? '')
+    .trim()
+    .toLowerCase();
+  const at = address.lastIndexOf('@');
+  if (at < 0) {
+    return true;
+  }
+  const domain = address.slice(at + 1);
+  return GUARDED_SENDER_DOMAINS.some(
+    (guarded) => domain === guarded || domain.endsWith(`.${guarded}`)
+  );
+}
 
 const REDACTED_LINK = '[redacted: possible auth link]';
 const REDACTED_CODE = '[redacted: possible auth code]';
@@ -132,15 +166,78 @@ function keepSecrets(input: string | undefined): Redaction {
 }
 
 /**
- * `redactSecrets`, or a pass-through on a turn where the OWNER put
- * `--no-redact` on his own message (owner's call 2026-10-13). Never from the
- * model or the email text: the flag is read by the harness, for one turn, and
- * not handed to subagents, reminders or Kevinton.
+ * The redactor for one message: `redactSecrets` when it came from a guarded
+ * sender, a pass-through otherwise, and a pass-through on a turn where the
+ * OWNER put `--no-redact` on his own message (owner's call 2026-10-13). Never
+ * from the model or the email text: the flag is read by the harness, for one
+ * turn, and not handed to subagents, reminders or Kevinton.
  */
-export function emailRedactor(
-  redact: boolean
-): (input: string | undefined) => Redaction {
-  return redact ? redactSecrets : keepSecrets;
+export function emailRedactor({
+  from,
+  redact,
+}: {
+  from: string | undefined;
+  redact: boolean;
+}): (input: string | undefined) => Redaction {
+  return redact && isGuardedSender(from) ? redactSecrets : keepSecrets;
+}
+
+/**
+ * Redact a raw AgentMail result (the MCP's JSON text, or a stored tool output)
+ * message by message: an object with a `from` (a message) or `senders` (a
+ * thread) decides for everything inside it. Text outside any message, and
+ * anything that isn't JSON, is redacted whole — fails closed.
+ */
+export function redactEmailResult({
+  redact,
+  text,
+}: {
+  redact: boolean;
+  text: string;
+}): Redaction {
+  if (!redact) {
+    return keepSecrets(text);
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return redactSecrets(text);
+  }
+  let redactions = 0;
+  const walk = (value: unknown, guarded: boolean): unknown => {
+    if (typeof value === 'string') {
+      if (!guarded) {
+        return value;
+      }
+      const clean = redactSecrets(value);
+      redactions += clean.redactions;
+      return clean.text;
+    }
+    if (Array.isArray(value)) {
+      return value.map((item) => walk(item, guarded));
+    }
+    if (typeof value !== 'object' || value === null) {
+      return value;
+    }
+    let senders: unknown[] | undefined;
+    if ('from' in value && typeof value.from === 'string') {
+      senders = [value.from];
+    } else if ('senders' in value && Array.isArray(value.senders)) {
+      senders = value.senders;
+    }
+    const here = senders
+      ? senders.length === 0 ||
+        senders.some(
+          (sender) => typeof sender !== 'string' || isGuardedSender(sender)
+        )
+      : guarded;
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [key, walk(item, here)])
+    );
+  };
+  const cleaned = walk(parsed, true);
+  return { redactions, text: redactions ? JSON.stringify(cleaned) : text };
 }
 
 /** The note appended to a tool result so the model can explain the gap. */
@@ -148,5 +245,5 @@ export function redactionNote(redactions: number): string | undefined {
   if (redactions === 0) {
     return;
   }
-  return `${redactions} thing${redactions === 1 ? '' : 's'} that looked like a login link or one-time code ${redactions === 1 ? 'was' : 'were'} removed before you saw this, so you genuinely do not have ${redactions === 1 ? 'it' : 'them'} and cannot pass ${redactions === 1 ? 'it' : 'them'} on. This applies to everyone, the owner included — say so plainly and point them at the AgentMail inbox (the owner can also put --no-redact on his own message to see them for that one reply). Do not try to recover the value another way.`;
+  return `${redactions} thing${redactions === 1 ? '' : 's'} that looked like a login link or one-time code ${redactions === 1 ? 'was' : 'were'} removed before you saw this, so you genuinely do not have ${redactions === 1 ? 'it' : 'them'} and cannot pass ${redactions === 1 ? 'it' : 'them'} on. Only mail from Slack, GitHub, Hack Club or kyto's own address is scrubbed like this, for everyone, the owner included — say so plainly and point them at the AgentMail inbox (the owner can also put --no-redact on his own message to see them for that one reply). Do not try to recover the value another way.`;
 }

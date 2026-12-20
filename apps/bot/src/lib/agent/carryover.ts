@@ -1,5 +1,5 @@
 import type { JSONValue, ModelMessage } from 'ai';
-import { redactSecrets } from '@/lib/email/redact';
+import { redactEmailResult } from '@/lib/email/redact';
 import { clamp } from '@/lib/utils/text';
 
 // What a fallback model is told about the work the previous attempt already did.
@@ -81,7 +81,7 @@ export function renderContinuation(streamedText: string): string {
 function storedOutput(result: GatheredResult, max: number): string {
   const output = toCompactText(result.output, max);
   return EMAIL_RESULT.test(result.toolName)
-    ? redactSecrets(output).text
+    ? redactEmailResult({ redact: true, text: output }).text
     : output;
 }
 

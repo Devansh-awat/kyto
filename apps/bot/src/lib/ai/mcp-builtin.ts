@@ -40,8 +40,8 @@ function context7(): UserMcpServer {
 
 // AgentMail's own MCP on kyto's inbox: ALL of its tools, for everyone (owner's
 // call, 2026-09-29 — "all 38 tools", after being told what that includes).
-// Every result still passes lib/email/redact, like readEmail — the email
-// invariant covers every read path. What the owner accepted with the rest:
+// Every result still passes lib/email/redact (`redactEmailResult`, per
+// message by sender), like readEmail — the email invariant covers every read path. What the owner accepted with the rest:
 // `forward_message` sends an ORIGINAL email on server-side, so a reset link in
 // it goes out unredacted, and the inbox/delete/account tools can reshape or
 // wipe kyto's mailbox. Narrow it again here, per tool, if that bites.
