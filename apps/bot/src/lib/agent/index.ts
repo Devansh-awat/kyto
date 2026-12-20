@@ -21,6 +21,7 @@ import {
   streamAttempt,
   systemPrompt,
   UPGRADE_ATTEMPTS,
+  VERCEL_PROVIDER,
 } from '@repo/ai';
 import { comparePrefix, type PrefixUnit } from '@repo/ai/cache-probe';
 import type { SentContext } from '@repo/ai/sent-context';
@@ -1812,7 +1813,14 @@ async function executeTurn(
               effort: byokEffort,
             };
           }
-        } else if (currentAttempt.provider === HACKCLUB_PROVIDER) {
+        } else if (
+          currentAttempt.provider === HACKCLUB_PROVIDER ||
+          // The gateway runs the SAME model, so it takes the same pick. Left
+          // out, every gateway turn (each coding turn, every turn while Hack
+          // Club is down) ignored Jev and `--reasoning`, ran the request
+          // default, and its card named no effort at all.
+          currentAttempt.provider === VERCEL_PROVIDER
+        ) {
           // `high` once ran at medium on haiku: its thinking filled the 8000
           // output tokens. A `high` attempt now gets a bigger cap
           // (HIGH_EFFORT_MAX_OUTPUT_TOKENS), so the choice stands.
