@@ -4,7 +4,10 @@ import logger from '@/lib/logger';
 import { deepErrorText, errorStatus } from '@/lib/utils/error';
 import { clamp } from '@/lib/utils/text';
 import { type CardBudget, createCardBudget } from './cards';
-import { createInlineReasoningSplitter } from './inline-reasoning';
+import {
+  createInlineReasoningSplitter,
+  type SplitResult,
+} from './inline-reasoning';
 import {
   type ClosedReasoning,
   createReasoningTracker,
@@ -252,6 +255,39 @@ export async function* renderStream({
     }
   }
 
+  /** Run one split of text through the reply filters and send what survives. */
+  async function* sendText(
+    split: SplitResult
+  ): AsyncGenerator<string | StreamChunk> {
+    if (split.reasoning) {
+      inlineReasoningText += split.reasoning;
+    }
+    // …and a model whose tool calls failed to be parsed writes its own call
+    // markup here instead. That is never a reply (tool-markup.ts).
+    const clean = toolMarkup.push(split.text);
+    droppedMarkup += clean.dropped;
+    let text = clean.text;
+    // …and on a NO-TOOLS call, a model told to just finish the prose sometimes
+    // narrates the missing toolset instead ("no tools loaded").
+    if (toolComplaints) {
+      const kept = toolComplaints.push(text);
+      droppedComplaints += kept.dropped;
+      text = kept.text;
+    }
+    // A skipped turn intentionally produces no reply, and some providers emit
+    // placeholder garbage (e.g. "(Empty response: ...)") in this slot when the
+    // model returned only a thinking block — never forward either.
+    if (text && !skipped && !isPlaceholderText(text)) {
+      tally.textChars += text.length;
+      await onTextDelta?.(text);
+      if (emitText) {
+        yield text;
+      }
+    } else if (text) {
+      droppedTextDeltas += 1;
+    }
+  }
+
   try {
     for await (const part of stream) {
       timer.observe(part);
@@ -268,6 +304,8 @@ export async function* renderStream({
       }
       if (part.type === 'finish-step') {
         onStepUsage?.(part.usage);
+        // A step's held text is judged when the step ends (inline-reasoning.ts).
+        yield* sendText(inlineReasoning.endStep());
       }
       if (part.type === 'finish-step' || part.type === 'finish') {
         const reason = (part as { finishReason?: string }).finishReason;
@@ -294,34 +332,7 @@ export async function* renderStream({
           // Route it to the thinking record instead of the reply — a public
           // thread once got several messages of raw deliberation before the
           // answer. See inline-reasoning.ts.
-          const split = inlineReasoning.push(part.text ?? '');
-          if (split.reasoning) {
-            inlineReasoningText += split.reasoning;
-          }
-          // …and a model whose tool calls failed to be parsed writes its own
-          // call markup here instead. That is never a reply (tool-markup.ts).
-          const clean = toolMarkup.push(split.text);
-          droppedMarkup += clean.dropped;
-          split.text = clean.text;
-          // …and on a NO-TOOLS call, a model told to just finish the prose
-          // sometimes narrates the missing toolset instead ("no tools loaded").
-          if (toolComplaints) {
-            const kept = toolComplaints.push(split.text);
-            droppedComplaints += kept.dropped;
-            split.text = kept.text;
-          }
-          // A skipped turn intentionally produces no reply, and some providers
-          // emit placeholder garbage (e.g. "(Empty response: ...)") in this slot
-          // when the model returned only a thinking block — never forward either.
-          if (split.text && !skipped && !isPlaceholderText(split.text)) {
-            tally.textChars += split.text.length;
-            await onTextDelta?.(split.text);
-            if (emitText) {
-              yield split.text;
-            }
-          } else if (split.text) {
-            droppedTextDeltas += 1;
-          }
+          yield* sendText(inlineReasoning.push(part.text ?? ''));
           break;
         }
         case 'reasoning-start': {
@@ -348,6 +359,7 @@ export async function* renderStream({
         }
         case 'reasoning-delta': {
           reasoningTracker.delta(part.id, part.text);
+          inlineReasoning.noteReasoning(part.text);
           break;
         }
         case 'reasoning-end': {
@@ -355,6 +367,9 @@ export async function* renderStream({
           break;
         }
         case 'tool-input-start': {
+          // Text held this step ends where its tool calls begin; settle it now so
+          // it lands before the tool card, not after.
+          yield* sendText(inlineReasoning.endStep());
           onToolInputStart?.();
           break;
         }

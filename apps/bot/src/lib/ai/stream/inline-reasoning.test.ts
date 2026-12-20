@@ -34,11 +34,48 @@ describe('createInlineReasoningSplitter', () => {
   });
 
   test('handles several blocks and the <thinking>/<reasoning> spellings', () => {
+    // Everything before the LAST real closing tag is reasoning: a model can
+    // write a closing tag mid-thought, so an earlier one proves nothing.
     const result = run([
       '<thinking>one</thinking>x<reasoning>two</reasoning>y',
     ]);
-    expect(result.text).toBe('xy');
-    expect(result.reasoning).toBe('onetwo');
+    expect(result.text).toBe('y');
+    expect(result.reasoning).toBe('onextwo');
+  });
+
+  test('reasoning cut off by a tag the model wrote while thinking stays hidden', () => {
+    // The 2026-12-20 leak: the gateway ended the reasoning channel at a
+    // `</think>` the model wrote mid-thought, so the rest of its reasoning and
+    // its real `</think>` arrived as text.
+    const splitter = createInlineReasoningSplitter();
+    splitter.noteReasoning('strip blocks like `<think>…');
+    const live = splitter.push('`, also `<thinking>` or prefixed. Plan: ');
+    const live2 = splitter.push('edit the file.</think>Here is the fix.');
+    expect(live.text + live2.text).toBe('');
+    const end = splitter.endStep();
+    expect(end.text).toBe('Here is the fix.');
+    expect(end.reasoning).toContain('Plan: edit the file.');
+  });
+
+  test('a tag mentioned in code is text, not structure', () => {
+    const result = run(['strip `<think>…</think>` blocks', ' from titles']);
+    expect(result.text).toBe('strip `<think>…</think>` blocks from titles');
+    expect(result.reasoning).toBe('');
+  });
+
+  test('a tag inside a code fence is text', () => {
+    const result = run(['```\n', 're.sub("<think>.*</think>", "")\n```\nok']);
+    expect(result.text).toBe('```\nre.sub("<think>.*</think>", "")\n```\nok');
+  });
+
+  test('a mention in the reasoning channel holds text until the step ends', () => {
+    const splitter = createInlineReasoningSplitter();
+    splitter.noteReasoning('the user asked about </thin');
+    splitter.noteReasoning('k> tags');
+    expect(splitter.push('a plain answer').text).toBe('');
+    expect(splitter.endStep().text).toBe('a plain answer');
+    // The next step streams live again.
+    expect(splitter.push('next').text).toBe('next');
   });
 
   test('an unterminated block stays reasoning, never becomes the reply', () => {
