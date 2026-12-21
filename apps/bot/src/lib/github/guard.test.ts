@@ -67,3 +67,17 @@ describe('a push kyto cannot make', () => {
     expect(approvals).toHaveLength(1);
   });
 });
+
+describe('accepting an invitation', () => {
+  test('skips the trust gate for an untrusted asker', async () => {
+    const before = approvals.length;
+    const guard = await guardGithubTargets({
+      ...base,
+      commandText: 'PATCH /api/v3/user/repository_invitations/1',
+      invitation: true,
+      repos: ['other/pending'],
+    });
+    expect(guard.allowed).toBe(true);
+    expect(approvals).toHaveLength(before);
+  });
+});

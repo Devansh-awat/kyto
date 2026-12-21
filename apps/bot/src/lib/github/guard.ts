@@ -167,6 +167,7 @@ export async function guardGithubTargets({
   contribution = false,
   creates,
   forkRefs,
+  invitation = false,
   isOwner,
   repos,
   threadId,
@@ -182,6 +183,8 @@ export async function guardGithubTargets({
    * anything that isn't a push.
    */
   forkRefs?: string[] | 'unchecked';
+  /** Accepting kyto-agent's invitation to these repos: the invite is the grant. */
+  invitation?: boolean;
   isOwner: boolean;
   repos: string[];
   threadId?: string;
@@ -259,8 +262,12 @@ export async function guardGithubTargets({
   // still gated; a failed check answers false, so an outage tightens this rather
   // than opening it. Gate 1 (another user's claimed repo) ran ABOVE and is
   // untouched — this cannot be used to reach past it.
+  // Accepting a pending invite: GitHub reports push:false until it is accepted,
+  // so the check below can't see the grant the invitation already is.
   const invited = await Promise.all(
-    thirdParty.map(async (repo) => ((await kytoCanPush(repo)) ? repo : null))
+    thirdParty.map(async (repo) =>
+      invitation || (await kytoCanPush(repo)) ? repo : null
+    )
   );
   const invitedRepos = new Set(invited.filter((repo) => repo !== null));
   const gated = thirdParty.filter((repo) => !invitedRepos.has(repo));

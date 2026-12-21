@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
+import { forgetRepoAccess } from '@/lib/github/collaborator';
 import { vetContribution } from '@/lib/github/contributions';
 import { GITHUB_LOGIN, guardGithubTargets } from '@/lib/github/guard';
 import { brokerableGithubToken } from '@/lib/github/token';
@@ -139,6 +140,10 @@ interface Target {
   creates: string[];
   /** A fork request: it changes no refs, even when the fork already exists. */
   fork?: true;
+  /** Accepting kyto-agent's pending invitation to `repos[0]`. */
+  invitation?: true;
+  /** Why an unreadable write is refused, when the generic reason would mislead. */
+  refusalReason?: string;
   /** Repos this request touches, lowercased `owner/name`. */
   repos: string[];
   /** False when a write's target could not be determined at all. */
@@ -346,6 +351,85 @@ function gitTarget({
   return { creates: [], repos: [`${owner}/${repo}`], understood: true, write };
 }
 
+const INVITATION_PATH = /^user\/repository_invitations\/(\d+)$/;
+const INVITATIONS_PER_PAGE = 100;
+const invitationListSchema = z.array(
+  z.looseObject({
+    id: z.number(),
+    repository: z.looseObject({ full_name: z.string() }),
+  })
+);
+
+/**
+ * Accepting a repo invitation (`PATCH /user/repository_invitations/{id}`) names
+ * no repo, so the guard refused it outright and kyto could never take up an
+ * invite someone sent it — GitHub's GraphQL has no mutation for it either. The
+ * repo is looked up from kyto's own pending invitations and the accept is
+ * gated as a write to THAT repo, with the invitation standing in for trust
+ * (owner's call 2026-12-21, same reasoning as the collaborator rule).
+ * Declining stays refused (same call): it throws away someone's grant.
+ */
+async function invitationTarget({
+  id,
+  method,
+}: {
+  id: string;
+  method: string;
+}): Promise<Omit<Target, 'upstream'>> {
+  const refused = (reason: string): Omit<Target, 'upstream'> => ({
+    creates: [],
+    refusalReason: reason,
+    repos: [],
+    understood: false,
+    write: true,
+  });
+  if (method !== 'PATCH') {
+    return refused(
+      "Refused: declining a repository invitation is not allowed from kyto's sandbox, since it throws away someone's grant to kyto-agent. Tell the person to ask the bot owner, or to cancel the invite from the repo's settings themselves."
+    );
+  }
+  const token = await brokerableGithubToken();
+  const repo = token
+    ? await fetch(
+        `https://api.github.com/user/repository_invitations?per_page=${INVITATIONS_PER_PAGE}`,
+        {
+          headers: {
+            accept: 'application/vnd.github+json',
+            authorization: `Bearer ${token}`,
+          },
+          signal: AbortSignal.timeout(15_000),
+        }
+      )
+        .then(async (response) =>
+          response.ok
+            ? invitationListSchema
+                .parse(await response.json())
+                .find((invite) => String(invite.id) === id)
+                ?.repository.full_name.toLowerCase()
+            : undefined
+        )
+        .catch((error: unknown) => {
+          logger.warn(
+            { err: error instanceof Error ? error.message : String(error), id },
+            '[github-proxy] failed to list repository invitations'
+          );
+          return;
+        })
+    : undefined;
+  if (!repo) {
+    return refused(
+      `Refused: kyto-agent has no pending repository invitation with id ${id} (it may already be accepted, have been cancelled, or expired). List the pending ones with \`gh api /user/repository_invitations\` and use an id from there.`
+    );
+  }
+  return {
+    creates: [],
+    invitation: true,
+    repos: [repo],
+    understood: true,
+    write: true,
+  };
+}
+
 /** Classify a proxied request: where it goes, and what it would change. */
 async function classify({
   body,
@@ -370,6 +454,13 @@ async function classify({
   }
   if (pathname.startsWith(REST_PREFIX)) {
     const rest = pathname.slice(REST_PREFIX.length);
+    const invitationId = INVITATION_PATH.exec(rest.split('?')[0] ?? '')?.[1];
+    if (invitationId && !READ_METHODS.has(method)) {
+      return {
+        ...(await invitationTarget({ id: invitationId, method })),
+        upstream: `https://api.github.com/${rest}${search}`,
+      };
+    }
     return {
       ...restTarget({ body, method, rest }),
       upstream: `https://api.github.com/${rest}${search}`,
@@ -580,6 +671,7 @@ export async function handleGithubProxy(
       return refusal({
         git: isGit,
         reason:
+          target.refusalReason ??
           'Refused: this write does not name a repository the kyto GitHub proxy can check, so it cannot be authorized. Use the normal `gh`/`git` commands against a specific repo (a REST call under /repos/{owner}/{name}, or a GraphQL mutation that names the repository) instead of a raw call the guard cannot read. If what you wanted names no repository at all (a gist), it cannot be done from here: say so instead of trying other commands for it.',
         status: 403,
       });
@@ -621,6 +713,7 @@ export async function handleGithubProxy(
       contribution: Boolean(placed),
       creates: target.creates,
       forkRefs,
+      invitation: target.invitation,
       isOwner: principal.isOwner,
       // A PR names its head fork too, but opening it doesn't write there.
       repos: placed ? [placed.repo] : target.repos,
@@ -701,6 +794,11 @@ export async function handleGithubProxy(
         : null;
       if (!forked || forked.data?.full_name.toLowerCase() === target.repos[0]) {
         await guard.claim();
+      }
+      // The push check cached "no access" for up to 10 min; the very next
+      // write to the repo just accepted would otherwise ask the owner.
+      if (target.invitation && target.repos[0]) {
+        forgetRepoAccess(target.repos[0]);
       }
     }
     if (record) {

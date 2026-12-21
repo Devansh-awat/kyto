@@ -80,6 +80,11 @@ async function repoAccess(repo: string): Promise<RepoAccess> {
   return access;
 }
 
+/** Drop a repo's cached access, after kyto accepts an invitation to it. */
+export function forgetRepoAccess(repo: string): void {
+  cache.delete(repo.toLowerCase());
+}
+
 /**
  * True when kyto's own GitHub identity can push to `owner/name`. A GitHub
  * outage answers false, so it tightens the gate rather than opening it.
