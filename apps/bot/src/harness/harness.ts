@@ -147,15 +147,21 @@ const MESSAGE_FULL = 'msg_too_long';
 // between releases, so one long run with no newline went out as a single 32k
 // append and failed the turn after its text had started (#106).
 const MESSAGE_TEXT_CHARS = 11_000;
-// Slack keeps the first 50 unique cards of a streamed message and drops the
-// rest; a card-only message moves on a little before that.
-const MESSAGE_MAX_CARDS = 45;
+// Slack keeps the first 50 unique cards of a streamed message and silently
+// drops the rest (measured 2026-12-22: 60 sent, 50 kept, no error). The
+// message's last slot is one card left open, counting the steps that didn't
+// fit, instead of cutting a new message (owner's call 2026-12-22: one long
+// turn showed as three "Thinking completed" messages, read as three thoughts).
+const MESSAGE_MAX_CARDS = 50;
+const MORE_STEPS_CARD_ID = 'kyto-more-steps';
+// A posted (non-streamed) plan is one message's blocks, kept as before.
+const PLAIN_MAX_CARDS = 45;
 const SHRUNK_TITLE_CHARS = 200;
 const SHRUNK_BODY_CHARS = 1500;
 // A refused stream's reply is posted and then edited: one edit round per this
 // long at most, as chat.update is rate-limited.
 const PLAIN_EDIT_MS = 2000;
-// A posted plan holds up to MESSAGE_MAX_CARDS cards in one message's limits.
+// A posted plan holds up to PLAIN_MAX_CARDS cards in one message's limits.
 const PLAIN_CARD_BODY_CHARS = 500;
 
 /** A card cut down to fit a message on its own. */
@@ -1287,6 +1293,11 @@ export class SlackHarness {
     let currentCardChars = 0;
     // Distinct cards in the current message, against MESSAGE_MAX_CARDS.
     const currentCardIds = new Set<string>();
+    // Cards that never got a slot: their later updates are dropped too, or the
+    // closing chunk would arrive as a new card. Steps counted on the open
+    // "more steps" card of the current message.
+    const unshownCards = new Set<string>();
+    let moreSteps = 0;
     let rotating = false;
     // Reply text the current streamer holds but Slack has not taken: a failed
     // flush stays in the buffer of a streamer that is about to be dropped, so
@@ -1488,7 +1499,7 @@ export class SlackHarness {
         currentPlan = undefined;
         textSincePlan = false;
       }
-      if (!currentPlan || currentPlan.tasks.size >= MESSAGE_MAX_CARDS) {
+      if (!currentPlan || currentPlan.tasks.size >= PLAIN_MAX_CARDS) {
         currentPlan = { dirty: true, tasks: new Map() };
         plainPlans.push(currentPlan);
       }
@@ -1587,6 +1598,7 @@ export class SlackHarness {
       currentTextChars = 0;
       currentCardChars = 0;
       currentCardIds.clear();
+      moreSteps = 0;
       if (carried) {
         await sendReplyText(carried);
       }
@@ -1627,10 +1639,28 @@ export class SlackHarness {
       if (!structuredSupported) {
         return;
       }
-      const chunk: StreamChunk =
+      let chunk: StreamChunk =
         incoming.type === 'task_update' && incoming.status === 'error'
           ? { ...incoming, status: 'complete' }
           : incoming;
+      if (chunk.type === 'task_update') {
+        if (unshownCards.has(chunk.id)) {
+          return;
+        }
+        if (
+          !currentCardIds.has(chunk.id) &&
+          currentCardIds.size >= MESSAGE_MAX_CARDS - 1
+        ) {
+          unshownCards.add(chunk.id);
+          moreSteps += 1;
+          chunk = {
+            id: MORE_STEPS_CARD_ID,
+            status: 'in_progress',
+            title: `${moreSteps} more step${moreSteps === 1 ? '' : 's'}`,
+            type: 'task_update',
+          };
+        }
+      }
       // Rotate while the message still has room to be closed, rather than
       // when Slack says it is full. Card size only counts once the message
       // holds reply text: measured 2026-12-18, Slack took 48 cards of ~3k
@@ -1803,15 +1833,18 @@ export class SlackHarness {
       /** Chunks that finish the message's open cards. */
       settle?: StreamChunk[];
     }): Promise<void> => {
+      const shown = given.filter(
+        (chunk) => !('id' in chunk && unshownCards.has(chunk.id))
+      );
       const settle = failed
-        ? given
+        ? shown
         : [
-            ...given.map((chunk) =>
+            ...shown.map((chunk) =>
               chunk.type === 'task_update' && chunk.status !== 'complete'
                 ? { ...chunk, status: 'complete' as const }
                 : chunk
             ),
-            ...closingChunks(given),
+            ...closingChunks(shown),
           ];
       // Cards went out in this stream if any are being closed: a text-only
       // latch later in the turn must not leave them open.

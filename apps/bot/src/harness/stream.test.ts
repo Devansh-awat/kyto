@@ -141,18 +141,39 @@ describe('streamed reply text', () => {
     expect(stopped.length).toBeGreaterThan(1);
   });
 
-  test('a card-only message is cut by card count, not size', async () => {
+  test('a full message keeps one open card for the steps that did not fit', async () => {
     const { harness } = fakeSlack({ limit: 12_000 });
     const stopped: unknown[] = [];
+    const sent: { id?: string; status?: string; title?: string }[] = [];
+    const record = (args: object) => {
+      if ('chunks' in args && Array.isArray(args.chunks)) {
+        sent.push(...args.chunks);
+      }
+    };
+    spyOn(harness.webClient.chat, 'startStream').mockImplementation((args) => {
+      record(args);
+      return Promise.resolve({ ok: true, ts: '1.000' });
+    });
+    spyOn(harness.webClient.chat, 'appendStream').mockImplementation((args) => {
+      record(args);
+      return Promise.resolve({ ok: true });
+    });
     spyOn(harness.webClient.chat, 'stopStream').mockImplementation((args) => {
+      record(args);
       stopped.push(args);
       return Promise.resolve({ ok: true });
     });
     async function* chunks() {
-      for await (const index of Array.from({ length: 50 }, (_, i) => i)) {
+      for await (const index of Array.from({ length: 60 }, (_, i) => i)) {
         yield {
           id: `card-${index}`,
           output: 'x'.repeat(1500),
+          status: 'in_progress' as const,
+          title: `Card ${index}`,
+          type: 'task_update' as const,
+        };
+        yield {
+          id: `card-${index}`,
           status: 'complete' as const,
           title: `Card ${index}`,
           type: 'task_update' as const,
@@ -164,8 +185,17 @@ describe('streamed reply text', () => {
       recipientTeamId: 'T1',
       recipientUserId: 'U1',
     });
-    // 50 cards: one cut at 45, not one every ~7 cards.
-    expect(stopped.length).toBe(2);
+    // One message, not a new one every 45 cards.
+    expect(stopped.length).toBe(1);
+    const ids = new Set(sent.flatMap((chunk) => (chunk.id ? [chunk.id] : [])));
+    // Slack keeps 50: 49 real cards and the counter.
+    expect(ids.size).toBe(50);
+    expect(ids.has('card-48')).toBe(true);
+    expect(ids.has('card-49')).toBe(false);
+    const counter = sent.filter((chunk) => chunk.id === 'kyto-more-steps');
+    expect(counter.at(-2)?.title).toBe('11 more steps');
+    // Closed with the message, so the plan never reads "Something went wrong".
+    expect(counter.at(-1)?.status).toBe('complete');
   });
 
   test('no blank line is left beside a card, but paragraphs survive', async () => {
