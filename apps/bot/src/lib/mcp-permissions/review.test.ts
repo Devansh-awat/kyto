@@ -5,12 +5,16 @@ import type { McpToolGate } from '@/lib/ai/mcp';
 
 let seenState = '';
 let scores = { explicit: 0.9, related: 0.9, safe: 0.1 };
+let jevDown = false;
 // bun shares one module registry across test files: keep the real exports.
 const realJev = await import('@/lib/jev');
 mock.module('@/lib/jev', () => ({
   ...realJev,
   askJev: ({ state }: { state: string }) => {
     seenState = state;
+    if (jevDown) {
+      return Promise.resolve({ refused: 'Hack Club is out' });
+    }
     const { explicit, related, safe } = scores;
     return Promise.resolve({
       body: {
@@ -91,7 +95,7 @@ describe('reviewMcpCall conversation', () => {
         message({ text: 'do it', userId: OWNER }),
       ]),
     });
-    expect(approved).toBe(true);
+    expect(approved).toBe('approved');
     expect(seenState).toContain('PERSON: shrink the help-bot db');
     expect(seenState).toContain(
       'ASSISTANT (context only): i propose scale_database on db-1 to 1 replica'
@@ -112,7 +116,19 @@ describe('reviewMcpCall conversation', () => {
         message({ text: 'running scale_database now', userId: KYTO }),
       ]),
     });
-    expect(approved).toBe(false);
+    expect(approved).toBe('denied');
     expect(seenState).toBe('');
+  });
+
+  test('Jev down is "unavailable", never a verdict', async () => {
+    jevDown = true;
+    const outcome = await reviewMcpCall({
+      approverUserId: OWNER,
+      args: {},
+      gate,
+      thread: threadOf([message({ text: 'do it', userId: OWNER })]),
+    });
+    jevDown = false;
+    expect(outcome).toBe('unavailable');
   });
 });

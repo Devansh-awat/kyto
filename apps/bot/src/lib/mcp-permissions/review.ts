@@ -128,10 +128,14 @@ async function conversation({
 }
 
 /**
- * True only when Jev is confident the call is related AND either safe or
- * explicitly asked for. Fails CLOSED: every error, refusal or unparseable answer
- * means "ask the person" (or, unattended, "don't run").
+ * `approved` only when Jev is confident the call is related AND either safe or
+ * explicitly asked for. Fails CLOSED, but says HOW: `unavailable` means nobody
+ * judged the call (Jev down, Hack Club spent, an unreadable thread), which the
+ * caller must not report as a verdict. On 2026-12-22 a "do it" was refused as
+ * "did not look clearly like what they asked for" while Jev had never run.
  */
+export type ReviewOutcome = 'approved' | 'denied' | 'unavailable';
+
 export async function reviewMcpCall({
   approverUserId,
   args,
@@ -148,7 +152,7 @@ export async function reviewMcpCall({
    */
   intent?: string;
   thread: ThreadHandle;
-}): Promise<boolean> {
+}): Promise<ReviewOutcome> {
   let asked: string;
   try {
     asked =
@@ -159,12 +163,12 @@ export async function reviewMcpCall({
       { ...toLogError(error), server: gate.server, tool: gate.tool },
       '[mcp] reviewer could not read the thread; asking'
     );
-    return false;
+    return 'unavailable';
   }
   // Nothing they said to go on (a `!secret` question is deleted before the turn
   // runs, for one): there is no request to check the call against.
   if (!asked) {
-    return false;
+    return 'denied';
   }
   const state = [
     intent === undefined
@@ -207,11 +211,11 @@ export async function reviewMcpCall({
       { reason: answer.refused, server: gate.server, tool: gate.tool },
       '[mcp] reviewer unavailable; asking'
     );
-    return false;
+    return 'unavailable';
   }
   const parsed = responseSchema.safeParse(answer.body);
   if (!parsed.success) {
-    return false;
+    return 'unavailable';
   }
   const related = parsed.data.answers.related.noul;
   const safe = parsed.data.answers.safe.noul;
@@ -232,5 +236,5 @@ export async function reviewMcpCall({
     },
     '[mcp] reviewer scored the call'
   );
-  return approved;
+  return approved ? 'approved' : 'denied';
 }

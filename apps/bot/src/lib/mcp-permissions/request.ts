@@ -175,23 +175,27 @@ export async function reviewUnattendedMcpCall({
       detail: `Not run. ${gate.tool} on the ${gate.server} MCP server is set to ask permission first, and this run has nobody to ask (it is running unattended). Tell the user to change the rule in App Home if they want it to run here.`,
     };
   }
-  const approved = await reviewMcpCall({
+  const outcome = await reviewMcpCall({
     approverUserId,
     args,
     gate,
     ...(intent === undefined ? {} : { intent }),
     thread,
   });
-  return approved
-    ? {
-        allowed: true,
-        detail:
-          'Allowed by the reviewer: it matches what was asked and is low-risk or was asked for explicitly.',
-      }
-    : {
-        allowed: false,
-        detail: `Not run. This run is unattended, so the reviewer decides \`${gate.tool}\` on \`${gate.server}\`, and it did not approve it: it did not look clearly asked for, or it looked risky without being explicitly requested. Tell the user what you could not do.`,
-      };
+  if (outcome === 'approved') {
+    return {
+      allowed: true,
+      detail:
+        'Allowed by the reviewer: it matches what was asked and is low-risk or was asked for explicitly.',
+    };
+  }
+  return {
+    allowed: false,
+    detail:
+      outcome === 'unavailable'
+        ? `Not run. This run is unattended, so the reviewer decides \`${gate.tool}\` on \`${gate.server}\`, and the reviewer was unavailable, so nothing judged the call. Tell the user it was not run for that reason (not because it looked wrong), and that it can run from a live thread, where they can approve it themselves.`
+        : `Not run. This run is unattended, so the reviewer decides \`${gate.tool}\` on \`${gate.server}\`, and it did not approve it: it did not look clearly asked for, or it looked risky without being explicitly requested. Tell the user what you could not do.`,
+  };
 }
 
 /** Claim a row. Deleting it here is what stops a double-click running twice. */
@@ -353,12 +357,23 @@ export async function requestMcpPermission({
           'Allowed: a read on a server the user approved for this thread.',
       };
     }
-    if (await reviewMcpCall({ approverUserId, args, gate, thread })) {
+    const outcome = await reviewMcpCall({
+      approverUserId,
+      args,
+      gate,
+      thread,
+    });
+    if (outcome === 'approved') {
       return {
         allowed: true,
         detail:
           'Allowed by the reviewer under the thread approval (it matches what was asked and is low-risk, or was asked for explicitly).',
       };
+    }
+    // Nobody judged it: put it to the person rather than report a verdict
+    // that never happened (a "deny" setting is about the reviewer's NO).
+    if (outcome === 'unavailable') {
+      return null;
     }
     return rejects === 'deny'
       ? { allowed: false, detail: reviewerDenied(gate) }
