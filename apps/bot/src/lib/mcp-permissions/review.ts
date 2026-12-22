@@ -1,11 +1,10 @@
 import { z } from 'zod';
 import type { ThreadHandle } from '@/harness/thread';
-import type { Message } from '@/harness/types';
 import type { McpToolGate } from '@/lib/ai/mcp';
 import { askJev } from '@/lib/jev';
 import logger from '@/lib/logger';
+import { renderAskerConversation } from '@/lib/slack/asker-conversation';
 import { toLogError } from '@/lib/utils/error';
-import { isIgnoredText } from '@/lib/utils/message';
 
 // Jev standing in for the person on an MCP call (owner's call
 // 2026-12-19: most calls should not need a person). A call runs unasked only
@@ -33,9 +32,6 @@ const SAFE_THRESHOLD = 0.8;
 // jev should allow"). Same bar as the others.
 const EXPLICIT_THRESHOLD = 0.8;
 const MAX_ASKER_CHARS = 4000;
-const MAX_CONVERSATION_CHARS = 9000;
-// One long kyto report must not push the person's own words out of the window.
-const MAX_REPLY_CHARS = 1500;
 const MAX_ARGS_CHARS = 2000;
 const THREAD_MESSAGES = 60;
 
@@ -58,37 +54,7 @@ function stringifyArgs(args: unknown): string {
   }
 }
 
-// kyto's messages carry their plan card's title ("Thinking completed") in
-// front of the reply text; the cards' rows (reasoning, tool calls) are blocks,
-// not text, so dropping the title leaves only what kyto actually said.
-const blocksSchema = z.object({
-  blocks: z.array(z.object({ title: z.string().optional(), type: z.string() })),
-});
-
-function replyText(message: Message): string {
-  const parsed = blocksSchema.safeParse(message.raw);
-  const blocks = parsed.success ? parsed.data.blocks : [];
-  if (
-    blocks.length > 0 &&
-    blocks.every((block) => block.type === 'plan' || block.type === 'task_card')
-  ) {
-    return '';
-  }
-  let text = message.text.trim();
-  for (const block of blocks) {
-    if (block.type === 'plan' && block.title && text.startsWith(block.title)) {
-      text = text.slice(block.title.length).trim();
-    }
-  }
-  return text.length > MAX_REPLY_CHARS
-    ? `${text.slice(0, MAX_REPLY_CHARS)}…`
-    : text;
-}
-
-/**
- * The approver's messages and kyto's replies in this thread, oldest first,
- * newest kept; empty when the approver said nothing.
- */
+/** The approver's words and kyto's replies in this thread (see renderAskerConversation). */
 async function conversation({
   approverUserId,
   thread,
@@ -100,31 +66,7 @@ async function conversation({
     cached: true,
     limit: THREAD_MESSAGES,
   });
-  const lines: string[] = [];
-  let personSpoke = false;
-  for (const message of messages) {
-    if (message.author.isMe) {
-      const text = replyText(message);
-      if (text) {
-        lines.push(`ASSISTANT (context only): ${text}`);
-      }
-      continue;
-    }
-    const text = message.text.trim();
-    if (message.author.userId !== approverUserId || !text) {
-      continue;
-    }
-    // Invisible to kyto by RFC (`##`, `;;`): not a request to anyone.
-    if (isIgnoredText(text)) {
-      continue;
-    }
-    personSpoke = true;
-    lines.push(`PERSON: ${text}`);
-  }
-  if (!personSpoke) {
-    return '';
-  }
-  return lines.join('\n---\n').slice(-MAX_CONVERSATION_CHARS);
+  return renderAskerConversation({ askerUserId: approverUserId, messages });
 }
 
 /**

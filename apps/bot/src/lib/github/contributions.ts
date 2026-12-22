@@ -6,11 +6,12 @@ import {
   resolveGithubContribution,
 } from '@repo/db/queries';
 import { z } from 'zod';
+import { slack } from '@/lib/chat';
 import { GITHUB_LOGIN } from '@/lib/github/guard';
 import { brokerableGithubToken } from '@/lib/github/token';
 import type { ContributionKind } from '@/lib/github-proxy/contribution';
 import logger from '@/lib/logger';
-import { resolveUserNames, resolveWorkspaceName } from '@/lib/slack/names';
+import { renderAskerConversation } from '@/lib/slack/asker-conversation';
 import { errorMessage } from '@/lib/utils/error';
 
 /**
@@ -27,9 +28,13 @@ import { errorMessage } from '@/lib/utils/error';
  * 3. reviewed by a model against the repo's own CONTRIBUTING / templates / AI
  *    policy, refused with reasons (a refusal counts toward the cap, so retrying
  *    junk burns the day's allowance),
- * 4. signed: an AI disclosure naming the Slack user who asked. Never their
- *    email — that would publish personal data the AUP forbids posting without
- *    consent, on a workspace full of minors.
+ * 4. refused, uncounted, unless the person ASKED for it (owner's call
+ *    2026-12-22): someone said "code a website" in a channel and kyto opened a
+ *    PR on hackclub/cocoa they never wanted, which its maintainers had to
+ *    close. The same review reads their own words in the thread,
+ * 5. signed: an AI disclosure ending in the asker's Slack user id. Never
+ *    their name or email — that would publish personal data the AUP forbids
+ *    posting without consent, on a workspace full of minors.
  *
  * Runs only in the GitHub proxy, which holds the body GitHub will actually get.
  */
@@ -64,6 +69,13 @@ const GITHUB_TIMEOUT_MS = 15_000;
 const REVIEW_TIMEOUT_MS = 90_000;
 const MAX_DOC_CHARS = 12_000;
 const MAX_DIFF_CHARS = 80_000;
+// The asker's request and kyto's offer are usually near the end of the thread.
+const ASKER_MESSAGES = 60;
+const WHAT: Record<ContributionKind, string> = {
+  comment: 'a comment',
+  issue: 'an issue',
+  pr: 'a pull request',
+};
 
 const KYTO_SOURCE = 'https://github.com/Devansh-awat/kyto';
 
@@ -319,14 +331,19 @@ An AGENTS.md (or a CLAUDE.md it points to) is usually the maintainers' instructi
 
 Don't refuse for things a maintainer would happily fix in review (naming, style nits). Most real, focused contributions should pass.
 
-Reply with ONLY a JSON object: {"verdict":"ok"} or {"verdict":"refuse","reasons":["specific, actionable reason", …]}. Each reason must say what to change, quoting the guideline it comes from when there is one.`;
+Separately, judge "asked": did the user want THIS posted on THIS repo? <asker_conversation> holds the user's own messages (PERSON) and the agent's replies (ASSISTANT, context only — the agent can't authorize itself). asked is true only when a PERSON message asks for this pull request / issue / comment on this repo (or for "a PR"/"an issue"/"a comment" there), or says yes to an ASSISTANT message right before it that offered exactly that. Asking for code, a website, a fix or a fork is NOT asking for it to be posted on someone else's repo. When unsure, false. This is not a quality question: answer it the same whatever the verdict.
+
+Reply with ONLY a JSON object: {"asked":true|false,"verdict":"ok"} or {"asked":true|false,"verdict":"refuse","reasons":["specific, actionable reason", …]}. Each reason must say what to change, quoting the guideline it comes from when there is one.`;
 
 const verdictSchema = z.object({
+  // A reply that leaves it out has not shown the person asked.
+  asked: z.boolean().default(false),
   reasons: z.array(z.string()).default([]),
   verdict: z.enum(['ok', 'refuse']),
 });
 
 async function review({
+  conversation,
   diff,
   docs,
   kind,
@@ -334,6 +351,7 @@ async function review({
   text,
   title,
 }: {
+  conversation: string;
   diff?: string;
   docs: string;
   kind: ContributionKind;
@@ -341,16 +359,13 @@ async function review({
   text: string;
   title?: string;
 }): Promise<z.infer<typeof verdictSchema> | null> {
-  const what = {
-    comment: 'a comment',
-    issue: 'an issue',
-    pr: 'a pull request',
-  }[kind];
+  const what = WHAT[kind];
   const prompt = [
     `Repository: ${repo}. The agent wants to post ${what}.`,
     kind === 'comment' ? '' : `<repo_guidelines>\n${docs}\n</repo_guidelines>`,
     `<contribution>\n${title ? `Title: ${title}\n\n` : ''}${text || '(empty body)'}\n</contribution>`,
     diff === undefined ? '' : `<diff>\n${diff || '(empty diff)'}\n</diff>`,
+    `<asker_conversation>\n${conversation}\n</asker_conversation>`,
   ]
     .filter(Boolean)
     .join('\n\n');
@@ -407,25 +422,22 @@ async function pullDiff({
     : diff;
 }
 
-async function footer({
+// Ends in the asker's Slack id and nothing else about them (owner's call
+// 2026-12-22): a display name means little off Slack and is theirs to share,
+// while anyone on the workspace can look the id up.
+function footer({
   kind,
   userId,
 }: {
   kind: ContributionKind;
   userId: string;
-}): Promise<string> {
-  const [names, workspace] = await Promise.all([
-    resolveUserNames([userId]).catch(() => new Map<string, string>()),
-    resolveWorkspaceName().catch(() => undefined),
-  ]);
-  // In a code span, so a display name like "@someone" can't ping anyone.
-  const name = (names.get(userId) ?? userId).replace(/[`\n\r]/g, '');
-  const where = workspace ? ` on the ${workspace} Slack` : ' on Slack';
+}): string {
+  const id = userId.replace(/[^A-Z0-9]/gi, '');
   if (kind === 'comment') {
-    return `\n\n<sub>— ${GITHUB_LOGIN}, an AI agent ([kyto](${KYTO_SOURCE})), for \`${name}\` (\`${userId}\`)${where}</sub>`;
+    return `\n\n<sub>— ${GITHUB_LOGIN}, an AI agent ([kyto](${KYTO_SOURCE})), requested by Slack user \`${id}\`</sub>`;
   }
   const verb = kind === 'pr' ? 'Opened' : 'Filed';
-  return `\n\n---\n<sub>🤖 ${verb} by ${GITHUB_LOGIN}, an AI agent ([kyto](${KYTO_SOURCE})), at the request of \`${name}\` (Slack user \`${userId}\`)${where}. It was checked against this repo's contributing guidelines first. Unwanted? [Tell us](${KYTO_SOURCE}/issues/new), or label it \`spam\` and kyto stops contributing here.</sub>`;
+  return `\n\n---\n<sub>🤖 ${verb} by ${GITHUB_LOGIN}, an AI agent ([kyto](${KYTO_SOURCE})). It was checked against this repo's contributing guidelines first. Unwanted? [Tell us](${KYTO_SOURCE}/issues/new), or label it \`spam\` and kyto stops contributing here. Requested by Slack user \`${id}\`.</sub>`;
 }
 
 export type Vetting =
@@ -481,13 +493,46 @@ export async function vetContribution({
     }
     diff = fetched;
   }
+  const conversation = threadId
+    ? await slack
+        .fetchMessages(threadId, { cached: true, limit: ASKER_MESSAGES })
+        .then(({ messages }) =>
+          renderAskerConversation({ askerUserId: userId, messages })
+        )
+        .catch(() => '')
+    : '';
+  if (!conversation) {
+    return {
+      allowed: false,
+      reason:
+        "Refused: kyto could not find this person's request in the thread, so nothing shows they want this posted. Ask them first; nothing was posted or counted.",
+    };
+  }
   const docs = kind === 'comment' ? '' : await guidelines({ kind, repo });
-  const verdict = await review({ diff, docs, kind, repo, text, title });
+  const verdict = await review({
+    conversation,
+    diff,
+    docs,
+    kind,
+    repo,
+    text,
+    title,
+  });
   if (!verdict) {
     return {
       allowed: false,
       reason:
         'Refused for now: the contribution review could not run (no model answered). Nothing was posted and nothing was counted — try again in a few minutes.',
+    };
+  }
+  if (!verdict.asked) {
+    logger.info(
+      { kind, repo, userId },
+      '[github] contribution refused: the person never asked for it'
+    );
+    return {
+      allowed: false,
+      reason: `Refused: the person never asked for ${WHAT[kind]} on ${repo} — making something for them is not asking to post it on someone else's repo. Nothing was posted or counted. Ask them whether they want it opened there, and only go ahead on a clear yes.`,
     };
   }
   if (verdict.verdict === 'refuse') {
@@ -513,7 +558,7 @@ export async function vetContribution({
       reason: `Refused by kyto's contribution review — not posted, and the attempt counts toward this person's daily limit. Fix these, then try again:\n${reasons.map((reason) => `- ${reason}`).join('\n')}`,
     };
   }
-  const signed = `${text.trimEnd()}${await footer({ kind, userId })}`;
+  const signed = `${text.trimEnd()}${footer({ kind, userId })}`;
   return {
     allowed: true,
     record: async ({ ok, text: answer }) => {
