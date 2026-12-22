@@ -957,7 +957,7 @@ export class SlackHarness {
    * it. Never for a private channel: the user account may be in ones the asker
    * is not.
    */
-  private async readPublicChannel<T>({
+  async readPublicChannel<T>({
     channel,
     read,
   }: {

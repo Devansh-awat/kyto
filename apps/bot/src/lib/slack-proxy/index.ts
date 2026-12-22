@@ -317,7 +317,17 @@ export async function handleSlackProxy(
     const result = z
       .looseObject({ channels: z.unknown(), items: z.unknown() })
       .partial()
-      .parse(await slack.webClient.apiCall(method, args));
+      .parse(
+        // A public channel the app isn't in answered `not_in_channel`, so a
+        // sandbox script surveying help channels read only the few kyto had
+        // joined (2026-12-19). Retried as kyto's user account, public only.
+        await (typeof target === 'string' && CONTENT_METHODS.has(method)
+          ? slack.readPublicChannel({
+              channel: target,
+              read: (client) => client.apiCall(method, args),
+            })
+          : slack.webClient.apiCall(method, args))
+      );
     if (LISTING_METHODS.has(method) && Array.isArray(result.channels)) {
       result.channels = await readableOnly({
         entries: z.array(conversationSchema).parse(result.channels),
