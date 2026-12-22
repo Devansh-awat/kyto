@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { hasOpenedGithubContribution } from '@repo/db/queries';
 import { z } from 'zod';
 import { forgetRepoAccess } from '@/lib/github/collaborator';
 import { vetContribution } from '@/lib/github/contributions';
@@ -10,6 +11,7 @@ import {
 } from '@/lib/github-proxy/contribution';
 import { graphqlTarget, type NodeInfo } from '@/lib/github-proxy/graphql';
 import { mayCarryPat } from '@/lib/github-proxy/host';
+import { closeTarget } from '@/lib/github-proxy/own-close';
 import { peekPushRefs } from '@/lib/github-proxy/push-refs';
 import logger from '@/lib/logger';
 
@@ -235,8 +237,8 @@ const NODE_CACHE_MAX = 500;
 
 const NODE_QUERY = `query($ids:[ID!]!){nodes(ids:$ids){__typename
 ... on Repository{nameWithOwner}
-... on PullRequest{repository{nameWithOwner}}
-... on Issue{repository{nameWithOwner}}
+... on PullRequest{number repository{nameWithOwner}}
+... on Issue{number repository{nameWithOwner}}
 ... on Discussion{repository{nameWithOwner}}
 ... on Ref{repository{nameWithOwner}}
 ... on Release{repository{nameWithOwner}}
@@ -259,6 +261,7 @@ const nodesResponseSchema = z.object({
               __typename: z.string().optional(),
               login: z.string().optional(),
               nameWithOwner: z.string().optional(),
+              number: z.number().optional(),
               repository: z
                 .object({ nameWithOwner: z.string().optional() })
                 .nullish(),
@@ -295,6 +298,60 @@ async function resolveNodes(ids: string[]): Promise<Map<string, NodeInfo>> {
   return new Map(ids.map((id) => [id, nodeCache.get(id) ?? {}]));
 }
 
+/**
+ * True when this write only closes a PR or issue that THIS person had kyto
+ * open (see own-close.ts): it needs no trust, because it only takes back what
+ * they put there.
+ */
+async function closesOwnContribution({
+  body,
+  method,
+  pathname,
+  repos,
+  userId,
+}: {
+  body: string | undefined;
+  method: string;
+  pathname: string;
+  repos: string[];
+  userId: string;
+}): Promise<boolean> {
+  const rest = pathname.startsWith(REST_PREFIX)
+    ? pathname.slice(REST_PREFIX.length)
+    : undefined;
+  if (rest === undefined && pathname !== GRAPHQL_PATH) {
+    return false;
+  }
+  const close = closeTarget({ body, method, rest });
+  if (!close) {
+    return false;
+  }
+  let repo: string;
+  let number: number;
+  if ('nodeId' in close) {
+    const info = (await resolveNodes([close.nodeId])).get(close.nodeId);
+    const type = close.kind === 'pr' ? 'PullRequest' : 'Issue';
+    if (!(info?.type === type && info.repo && info.number !== undefined)) {
+      return false;
+    }
+    repo = info.repo;
+    number = info.number;
+  } else {
+    repo = close.repo;
+    number = close.number;
+  }
+  // The guard's own reading of the target must agree: one repo, this one.
+  if (repos.length !== 1 || repos[0]?.toLowerCase() !== repo) {
+    return false;
+  }
+  return await hasOpenedGithubContribution({
+    kind: close.kind,
+    number,
+    repo,
+    userId,
+  }).catch(() => false);
+}
+
 async function askNodes(
   ids: string[],
   token: string
@@ -316,6 +373,7 @@ async function askNodes(
       const node = nodes[index];
       found.set(id, {
         login: node?.login,
+        number: node?.number,
         repo: (
           node?.nameWithOwner ?? node?.repository?.nameWithOwner
         )?.toLowerCase(),
@@ -703,23 +761,40 @@ export async function handleGithubProxy(
       // fork) locked everyone else out of `gh repo fork` and so out of PRs.
       forkRefs = [];
     }
-    const guard = await guardGithubTargets({
-      // This text is what the owner's approval card shows. For git the raw
-      // request read as a read: a push opens with `GET …/info/refs`, and the
-      // `?service=git-receive-pack` that makes it a push isn't in `pathname`.
-      commandText: isGit
-        ? `git push to ${target.repos.join(', ')}`
-        : `${method} ${pathname}`,
-      contribution: Boolean(placed),
-      creates: target.creates,
-      forkRefs,
-      invitation: target.invitation,
-      isOwner: principal.isOwner,
-      // A PR names its head fork too, but opening it doesn't write there.
-      repos: placed ? [placed.repo] : target.repos,
-      threadId: principal.threadId,
-      userId: principal.userId,
-    });
+    const ownClose =
+      !placed &&
+      (await closesOwnContribution({
+        body,
+        method,
+        pathname,
+        repos: target.repos,
+        userId: principal.userId,
+      }));
+    if (ownClose) {
+      logger.info(
+        { method, pathname, repos: target.repos, userId: principal.userId },
+        '[github-proxy] closing their own kyto contribution'
+      );
+    }
+    const guard = ownClose
+      ? { allowed: true as const, claim: () => Promise.resolve() }
+      : await guardGithubTargets({
+          // This text is what the owner's approval card shows. For git the raw
+          // request read as a read: a push opens with `GET …/info/refs`, and the
+          // `?service=git-receive-pack` that makes it a push isn't in `pathname`.
+          commandText: isGit
+            ? `git push to ${target.repos.join(', ')}`
+            : `${method} ${pathname}`,
+          contribution: Boolean(placed),
+          creates: target.creates,
+          forkRefs,
+          invitation: target.invitation,
+          isOwner: principal.isOwner,
+          // A PR names its head fork too, but opening it doesn't write there.
+          repos: placed ? [placed.repo] : target.repos,
+          threadId: principal.threadId,
+          userId: principal.userId,
+        });
     if (!guard.allowed) {
       logger.info(
         { method, pathname, repos: target.repos, userId: principal.userId },

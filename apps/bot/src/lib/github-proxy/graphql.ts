@@ -52,6 +52,8 @@ const ACTOR_TYPES = new Set([
 export interface NodeInfo {
   /** A User's or Organization's login: the owner a new repo is created under. */
   login?: string;
+  /** A PullRequest's or Issue's number in its repo. */
+  number?: number;
   repo?: string;
   type?: string;
 }

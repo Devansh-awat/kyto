@@ -1,4 +1,4 @@
-import { and, count, desc, eq, gte, isNotNull } from 'drizzle-orm';
+import { and, count, desc, eq, gte, isNotNull, ne } from 'drizzle-orm';
 import { db } from '../client';
 import { type GithubContribution, githubContributions } from '../schema';
 
@@ -63,6 +63,34 @@ export async function listGithubOpened({
       )
     )
     .orderBy(desc(githubContributions.createdAt));
+}
+
+/** Whether this person had kyto open this exact PR or issue. */
+export async function hasOpenedGithubContribution({
+  kind,
+  number,
+  repo,
+  userId,
+}: {
+  kind: string;
+  number: number;
+  repo: string;
+  userId: string;
+}): Promise<boolean> {
+  const [row] = await db
+    .select({ id: githubContributions.id })
+    .from(githubContributions)
+    .where(
+      and(
+        eq(githubContributions.userId, userId),
+        eq(githubContributions.kind, kind),
+        eq(githubContributions.repo, repo.toLowerCase()),
+        eq(githubContributions.number, number),
+        ne(githubContributions.outcome, 'refused')
+      )
+    )
+    .limit(1);
+  return Boolean(row);
 }
 
 export async function resolveGithubContribution({
