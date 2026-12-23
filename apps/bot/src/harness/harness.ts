@@ -147,6 +147,13 @@ const MESSAGE_FULL = 'msg_too_long';
 // between releases, so one long run with no newline went out as a single 32k
 // append and failed the turn after its text had started (#106).
 const MESSAGE_TEXT_CHARS = 11_000;
+// What a card takes of that room, measured against Slack on 2026-12-23: about
+// 160 for the card itself, 50-58 for each line break and 6 for each character
+// outside ASCII. Counted as JSON length, a build log's card looked a third of
+// its real size, so messages filled up and were refused (`msg_too_long`).
+const CARD_BASE_COST = 170;
+const LINE_BREAK_COST = 58;
+const NON_ASCII_COST = 6;
 // Slack keeps the first 50 unique cards of a streamed message and silently
 // drops the rest (measured 2026-12-22: 60 sent, 50 kept, no error). The
 // message's last slot is one card left open, counting the steps that didn't
@@ -163,6 +170,29 @@ const SHRUNK_BODY_CHARS = 1500;
 const PLAIN_EDIT_MS = 2000;
 // A posted plan holds up to PLAIN_MAX_CARDS cards in one message's limits.
 const PLAIN_CARD_BODY_CHARS = 500;
+
+function textCost(text: string): number {
+  let cost = 0;
+  for (let index = 0; index < text.length; index += 1) {
+    const code = text.charCodeAt(index);
+    if (code === 10) {
+      cost += LINE_BREAK_COST;
+    } else {
+      cost += code > 127 ? NON_ASCII_COST : 1;
+    }
+  }
+  return cost;
+}
+
+/** How much of a message's room a chunk takes once it also holds reply text. */
+function chunkCost(chunk: StreamChunk): number {
+  return chunk.type === 'task_update'
+    ? CARD_BASE_COST +
+        textCost(chunk.title) +
+        textCost(chunk.details ?? '') +
+        textCost(chunk.output ?? '')
+    : textCost(JSON.stringify(chunk));
+}
 
 /** A card cut down to fit a message on its own. */
 function shrinkChunk(
@@ -1289,10 +1319,43 @@ export class SlackHarness {
     let currentTextChars = 0;
     // Card chunks sent into the current message: they fill it too, and a
     // message that filled up refuses the stop that would close its cards, so
-    // it was left drawn as "Something went wrong" (#30, #20).
-    let currentCardChars = 0;
+    // it was left drawn as "Something went wrong" (#30, #20). By card id: an
+    // update replaces its card's size instead of adding to it.
+    const cardCosts = new Map<string, number>();
+    let otherChunksCost = 0;
+    const cardsCost = () =>
+      [...cardCosts.values()].reduce(
+        (sum, cost) => sum + cost,
+        otherChunksCost
+      );
     // Distinct cards in the current message, against MESSAGE_MAX_CARDS.
     const currentCardIds = new Set<string>();
+    // A message cut by a rotation with no words in it reads as an empty
+    // "Thinking completed" (#359): it is deleted once the next one shows
+    // something, so the thread never goes blank in between.
+    const wordless: string[] = [];
+    let currentHasBlocks = false;
+    let currentHasFooter = false;
+    const hasWords = () =>
+      currentHasBlocks || currentTextChars > unflushedText.length;
+    const deleteWordless = async (): Promise<void> => {
+      for (const ts of wordless.splice(0)) {
+        await this.webClient.chat
+          .delete({ channel, ts })
+          .then(() => {
+            const index = postedTs.indexOf(ts);
+            if (index !== -1) {
+              postedTs.splice(index, 1);
+            }
+          })
+          .catch((error: unknown) => {
+            this.logger.warn(
+              { err: error, ts },
+              '[harness] could not remove a message with only cards in it'
+            );
+          });
+      }
+    };
     // Cards that never got a slot: their later updates are dropped too, or the
     // closing chunk would arrive as a new card. Steps counted on the open
     // "more steps" card of the current message.
@@ -1587,8 +1650,12 @@ export class SlackHarness {
       }
       currentTextChars += text.length;
       markContent();
+      await deleteWordless();
     };
     const restartStreamer = async (): Promise<void> => {
+      if (streamer.ts && currentHasContent && !hasWords()) {
+        wordless.push(streamer.ts);
+      }
       // A new message never opens on an empty line (the break it was cut at).
       const carried = unflushedText.replace(LEADING_BLANK_LINES, '');
       unflushedText = '';
@@ -1596,7 +1663,9 @@ export class SlackHarness {
       streamStartedAt = Date.now();
       currentHasContent = false;
       currentTextChars = 0;
-      currentCardChars = 0;
+      currentHasBlocks = false;
+      cardCosts.clear();
+      otherChunksCost = 0;
       currentCardIds.clear();
       moreSteps = 0;
       if (carried) {
@@ -1667,21 +1736,28 @@ export class SlackHarness {
       // chars each (144k) in a card-only message, but refused text plus three
       // of them (~12k). Counting cards alone split one long tool run into
       // three card-only messages.
-      const size = JSON.stringify(chunk).length;
+      const size = chunkCost(chunk);
       const newCard = 'id' in chunk && !currentCardIds.has(chunk.id);
+      const replaced = 'id' in chunk ? (cardCosts.get(chunk.id) ?? 0) : 0;
       if (
         !rotating &&
         currentHasContent &&
         ((currentTextChars > 0 &&
-          currentTextChars + currentCardChars + size > MESSAGE_TEXT_CHARS) ||
+          currentTextChars + cardsCost() - replaced + size >
+            MESSAGE_TEXT_CHARS) ||
           (newCard && currentCardIds.size >= MESSAGE_MAX_CARDS))
       ) {
         await rotate();
       }
-      currentCardChars += size;
-      if ('id' in chunk) {
-        currentCardIds.add(chunk.id);
-      }
+      const count = () => {
+        if ('id' in chunk) {
+          currentCardIds.add(chunk.id);
+          cardCosts.set(chunk.id, size);
+        } else {
+          otherChunksCost += size;
+        }
+      };
+      count();
       const send = async (sent: StreamChunk = chunk) => {
         await streamer.append({
           chunks: [filterOutboundDeep(sent)] as never,
@@ -1689,6 +1765,10 @@ export class SlackHarness {
         // A chunk flushes the text buffered ahead of it.
         unflushedText = '';
         markContent();
+        if (sent.type === 'blocks') {
+          currentHasBlocks = true;
+        }
+        await deleteWordless();
         // Only once Slack took it. Marked closed BEFORE the send, a card whose
         // closing chunk a full message refused was forgotten by every settle
         // list, so the old message stopped with it in progress: "Something
@@ -1735,7 +1815,13 @@ export class SlackHarness {
         // on a reply that went on fine (#123). A second rejection is a real one.
         if (String(error).includes(MESSAGE_FULL) && currentHasContent) {
           this.logger.warn(
-            { err: error },
+            {
+              cards: currentCardIds.size,
+              cardsCost: cardsCost(),
+              err: error,
+              size,
+              textChars: currentTextChars,
+            },
             '[harness] streamed message full; continuing in a new message'
           );
           // A refused CLOSING chunk belongs to a card of the old message
@@ -1750,6 +1836,7 @@ export class SlackHarness {
           if (closesOldCard) {
             return;
           }
+          count();
           try {
             await send();
           } catch (retryError) {
@@ -1854,6 +1941,7 @@ export class SlackHarness {
         return;
       }
       const blocks = final ? await options.finalBlocks?.() : undefined;
+      currentHasFooter = blocks !== undefined;
       try {
         await streamer.stop({
           ...(blocks ? { blocks: blocks as never } : {}),
@@ -2062,7 +2150,7 @@ export class SlackHarness {
       while (rest) {
         const room = Math.max(
           0,
-          MESSAGE_TEXT_CHARS - currentTextChars - currentCardChars
+          MESSAGE_TEXT_CHARS - currentTextChars - cardsCost()
         );
         if (rest.length <= room) {
           await sendReplyText(rest);
@@ -2157,6 +2245,14 @@ export class SlackHarness {
         await rotateIfStale();
         if (typeof chunk === 'string' || chunk.type === 'markdown_text') {
           const text = typeof chunk === 'string' ? chunk : chunk.text;
+          // A progress line goes whole into a message with room for it.
+          if (
+            typeof chunk !== 'string' &&
+            currentHasContent &&
+            currentTextChars + cardsCost() + textCost(text) > MESSAGE_TEXT_CHARS
+          ) {
+            await rotate();
+          }
           // A line with an underline has to be a rich_text block; streamed
           // markdown can't draw one (harness/underline).
           if (text && hasUnderline(text) && structuredSupported) {
@@ -2234,11 +2330,21 @@ export class SlackHarness {
         }
         await postRefusedText();
       } else {
+        // Cards that overflowed from a message with words in it end as an empty
+        // "Thinking completed" of their own. A lone one stays: it is the steps
+        // above the answer.
+        const last = streamer;
+        const overflow = () =>
+          !(cutShort || hasWords() || currentHasFooter) && postedTs.length > 1;
         await stopStreamer({
           failed: failedOutright,
           final: true,
           settle: cutShort ? options.onRotate?.() : undefined,
         });
+        if (last.ts && currentHasContent && overflow()) {
+          wordless.push(last.ts);
+          await deleteWordless();
+        }
         if (refusedText.trim()) {
           await postRefusedText();
         }

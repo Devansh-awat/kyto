@@ -1,6 +1,14 @@
-import { describe, expect, spyOn, test } from 'bun:test';
+import {
+  afterEach,
+  describe,
+  expect,
+  setSystemTime,
+  spyOn,
+  test,
+} from 'bun:test';
 import { createLogger } from '@repo/logging/logger';
 import { SlackHarness } from './harness';
+import type { StreamChunk } from './types';
 
 const logger = await createLogger({ isProduction: true, logLevel: 'error' });
 
@@ -388,5 +396,80 @@ describe('streamed reply text', () => {
       recipientUserId: 'U1',
     });
     expect(postedMidTurn).toBeGreaterThan(0);
+  });
+});
+
+describe('messages with only cards in them (#359)', () => {
+  const FIVE_MINUTES_MS = 5 * 60 * 1000;
+  const start = new Date('2026-12-23T00:00:00Z').getTime();
+  const card = (id: string, output = 'ok'): StreamChunk => ({
+    id,
+    output,
+    status: 'complete',
+    title: `Step ${id}`,
+    type: 'task_update',
+  });
+  afterEach(() => {
+    setSystemTime();
+  });
+
+  // Each part is sent `minutes` into the turn.
+  async function run(parts: { chunk: string | StreamChunk; at: number }[]) {
+    setSystemTime(start);
+    const { harness } = fakeSlack({ limit: 12_000 });
+    const deleted: string[] = [];
+    spyOn(harness.webClient.chat, 'delete').mockImplementation((args) => {
+      deleted.push(args?.ts ?? '');
+      return Promise.resolve({ ok: true });
+    });
+    async function* chunks(): AsyncGenerator<string | StreamChunk> {
+      for (const { at, chunk } of parts) {
+        setSystemTime(start + at);
+        yield await Promise.resolve(chunk);
+      }
+    }
+    const posted = await harness.stream('slack:C1:1.000', chunks(), {
+      recipientTeamId: 'T1',
+      recipientUserId: 'U1',
+    });
+    return { deleted, posted };
+  }
+
+  test('one cut by time is deleted once the next shows something', async () => {
+    const { deleted, posted } = await run([
+      { at: 0, chunk: card('a') },
+      { at: FIVE_MINUTES_MS, chunk: card('b') },
+      { at: 2 * FIVE_MINUTES_MS, chunk: card('c') },
+    ]);
+    expect(deleted).toEqual(['1.000', '2.000']);
+    expect(posted).toEqual(['3.000']);
+  });
+
+  test('one that says something stays, and its overflow goes', async () => {
+    const { deleted, posted } = await run([
+      { at: 0, chunk: 'still on it' },
+      { at: 0, chunk: card('a') },
+      { at: FIVE_MINUTES_MS, chunk: card('b') },
+    ]);
+    expect(deleted).toEqual(['2.000']);
+    expect(posted).toEqual(['1.000']);
+  });
+
+  test('the steps above an answer stay', async () => {
+    const { deleted, posted } = await run([
+      { at: 0, chunk: card('a') },
+      { at: 0, chunk: card('b') },
+    ]);
+    expect(deleted).toEqual([]);
+    expect(posted).toEqual(['1.000']);
+  });
+
+  test('line breaks count for what Slack charges for them', async () => {
+    const { posted } = await run([
+      { at: 0, chunk: 'y'.repeat(4000) },
+      { at: 0, chunk: card('b', 'x\n'.repeat(150)) },
+      { at: 0, chunk: 'more' },
+    ]);
+    expect(posted).toEqual(['1.000', '2.000']);
   });
 });
