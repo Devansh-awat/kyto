@@ -170,11 +170,10 @@ describe('hosting an app', () => {
     });
     expect(calls.map(({ method, path }) => `${method} ${path}`)).toEqual([
       'PUT /deployments/dep-1/env',
-      'POST /deployments/dep-1/restart',
     ]);
     expect(JSON.parse(calls[0]?.body ?? '').env.slice(0, 2)).toEqual([
       { key: 'TOKEN' },
-      { key: 'MODE', value: 'fast' },
+      { key: 'MODE', secret: true, value: 'fast' },
     ]);
     await expect(hostFolder({ ...request, web: true })).rejects.toThrow(
       'was approved as python'

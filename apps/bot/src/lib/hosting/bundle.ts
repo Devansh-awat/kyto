@@ -28,7 +28,7 @@ const LEFT_OUT = [
 const VARIABLE = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$/;
 const QUOTED = /^(['"])(.*)\1$/s;
 // Set by kyto itself.
-const RESERVED = new Set(['APP_CODE_URL', 'APP_START', 'PORT']);
+const RESERVED = new Set(['APP_CODE_URL', 'APP_START', 'APP_VERSION', 'PORT']);
 
 export interface Bundle {
   bytes: Uint8Array;

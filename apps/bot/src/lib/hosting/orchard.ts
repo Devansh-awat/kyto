@@ -16,6 +16,8 @@ export const APP_PORT = 8080;
 
 export interface EnvVar {
   key: string;
+  /** Kept write-only by Orchard: nobody reads it back. */
+  secret?: boolean;
   /** Left out: Orchard keeps the value it has. */
   value?: string;
 }
@@ -117,6 +119,8 @@ export async function createDeployment({
                 {
                   mountPath: '/data',
                   name: 'data',
+                  // The disk's name in the whole project, so not just "data".
+                  pvcName: `${name}-data`,
                   storageSize: '1Gi',
                   type: 'pvc',
                 },
@@ -150,6 +154,7 @@ export async function createDeployment({
   return id;
 }
 
+/** Any change here restarts a running app. */
 export async function setVariables({
   id,
   variables,

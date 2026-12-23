@@ -78,6 +78,8 @@ function kytoVariables(app: HostedApp): EnvVar[] {
       value: codeUrl({ host: env.SITES_PUBLIC_HOST, key: app.bundleKey }),
     },
     { key: 'APP_START', value: app.startCommand },
+    // Changes with the code, which is what makes Orchard restart the app.
+    { key: 'APP_VERSION', value: app.bundleHash },
     { key: 'PORT', value: String(APP_PORT) },
     { key: 'PYTHONUNBUFFERED', value: '1' },
   ];
@@ -121,7 +123,10 @@ export async function startApp(app: HostedApp): Promise<string> {
       throw new Error(`Unknown runtime "${app.runtime}".`);
     }
     const id = await createDeployment({
-      env: [...unseal(app), ...kytoVariables(app)],
+      env: [
+        ...unseal(app).map((entry) => ({ ...entry, secret: true })),
+        ...kytoVariables(app),
+      ],
       image: RUNTIMES[app.runtime].image,
       keepData: app.keepData,
       name: app.name,
@@ -214,13 +219,13 @@ async function updateApp({
     await setVariables({
       id: app.deploymentId,
       variables: [
-        ...names.map((key) => given.get(key) ?? { key }),
+        ...names.map((key) => {
+          const entry = given.get(key);
+          return entry ? { ...entry, secret: true } : { key };
+        }),
         ...kytoVariables(updated),
       ],
     });
-    if (app.status === 'running') {
-      await switchDeployment({ id: app.deploymentId, to: 'restart' });
-    }
   }
   return app.status === 'running'
     ? `Updated ${app.name}; it is restarting with the new code.`
