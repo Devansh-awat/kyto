@@ -4,9 +4,30 @@ import { env } from '@/env';
 import type { ThreadHandle as Thread } from '@/harness/thread';
 import { slack } from '@/lib/chat';
 import logger from '@/lib/logger';
+import {
+  type CanvasBlock,
+  parseCanvas,
+  planCanvasEdit,
+  renderCanvas,
+  withHardBreaks,
+  withoutTitle,
+} from '@/lib/slack/canvas-markdown';
 import { toChatSlackChannelId, toRawSlackChannelId } from '@/lib/slack/ids';
 import { joinRefusal } from '@/lib/slack/rule-tags';
 import { errorMessage } from '@/lib/utils/error';
+
+const DOWNLOAD_TIMEOUT_MS = 30_000;
+const MAX_EDITS = 20;
+// What an edit hands back, so it needs no second read to check (#329).
+const RESULT_CONTENT_MAX = 6000;
+
+/** What this turn knows of the canvases it touched, shared by the tools. */
+export interface CanvasTurn {
+  /** The last canvas created or edited. */
+  last?: string;
+  /** Each canvas's markdown as this turn last read or wrote it. */
+  seen: Map<string, string>;
+}
 
 const canvasResponseSchema = z.looseObject({
   canvas_id: z.string().optional(),
@@ -111,6 +132,90 @@ async function canvasLink(canvasId: string): Promise<string | undefined> {
   }
 }
 
+/** A canvas as it is now. Throws with Slack's reason when it can't be opened. */
+async function readCanvas(canvasId: string): Promise<{
+  blocks: CanvasBlock[];
+  link?: string;
+  title?: string;
+}> {
+  const info = filesInfoSchema.parse(
+    await slack.webClient.apiCall('files.info', { file: canvasId })
+  );
+  if (!(info.ok && info.file?.url_private_download)) {
+    throw new Error(
+      `Could not load canvas: ${info.error ?? 'no downloadable content'}`
+    );
+  }
+  const response = await fetch(info.file.url_private_download, {
+    headers: { Authorization: `Bearer ${env.SLACK_BOT_TOKEN}` },
+    signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
+  });
+  if (!response.ok) {
+    throw new Error(`Failed to download canvas content: ${response.status}`);
+  }
+  return {
+    blocks: parseCanvas(await response.text()),
+    link: info.file.permalink,
+    title: info.file.title,
+  };
+}
+
+async function changeCanvas({
+  canvasId,
+  change,
+}: {
+  canvasId: string;
+  change: {
+    markdown?: string;
+    operation: 'delete' | 'insert_at_end' | 'replace';
+    sectionId?: string;
+  };
+}): Promise<void> {
+  const result = canvasResponseSchema.parse(
+    await slack.webClient.apiCall('canvases.edit', {
+      canvas_id: canvasId,
+      changes: [
+        {
+          operation: change.operation,
+          ...(change.sectionId ? { section_id: change.sectionId } : {}),
+          ...(change.markdown
+            ? {
+                document_content: {
+                  markdown: change.markdown,
+                  type: 'markdown',
+                },
+              }
+            : {}),
+        },
+      ],
+    })
+  );
+  if (!result.ok) {
+    throw new Error(`Canvas edit failed: ${result.error}`);
+  }
+}
+
+/** The canvas after a change, for the result, and as what this turn has seen. */
+async function readBack({
+  canvasId,
+  turn,
+}: {
+  canvasId: string;
+  turn: CanvasTurn;
+}) {
+  const { blocks, link } = await readCanvas(canvasId);
+  const content = renderCanvas(blocks);
+  turn.last = canvasId;
+  turn.seen.set(canvasId, content);
+  return {
+    content:
+      content.length > RESULT_CONTENT_MAX
+        ? `${content.slice(0, RESULT_CONTENT_MAX)}\n… [${content.length - RESULT_CONTENT_MAX} more characters]`
+        : content,
+    link: link ?? (await canvasLink(canvasId)),
+  };
+}
+
 const filesListSchema = z.looseObject({
   error: z.string().optional(),
   files: z
@@ -192,20 +297,25 @@ export function canvasListTool({ thread }: { thread: Thread }) {
   });
 }
 
-export function canvasWriteTool({ thread }: { thread: Thread }) {
-  // The last canvas this tool created or edited THIS TURN. A canvas is almost
-  // always created and then immediately filled in, and the edit call carries a
-  // whole document in `markdown` — big enough to hit maxOutputTokens and be
-  // truncated mid-argument, which drops the trailing fields. When that ate
-  // `canvasId`, every retry was refused for a missing id the model genuinely
-  // had, and it looped until the turn died with the canvas still holding
-  // placeholder text. Remembering the id closes that loop; putting `markdown`
-  // LAST in the schema (below) stops it being eaten in the first place.
-  let lastCanvasId: string | undefined;
-
+export function canvasWriteTool({
+  thread,
+  turn,
+}: {
+  thread: Thread;
+  /**
+   * `last` is the canvas this turn created or edited last. A canvas is almost
+   * always created and then immediately filled in, and the edit call carries a
+   * whole document in `markdown`, big enough to be cut off mid-argument, which
+   * drops the trailing fields. When that ate `canvasId`, every retry was
+   * refused for an id the model had, and it looped until the turn died with
+   * the canvas still holding placeholder text. `markdown` is LAST in the
+   * schema for the same reason.
+   */
+  turn: CanvasTurn;
+}) {
   return tool({
     description:
-      'Create or edit a Slack canvas (a rich, persistent document). Use to capture meeting notes, decisions, specs, runbooks, or any long-lived structured content. Prefer this over long messages for content the team will return to. When you share it afterwards, post the `link` this returns as a labelled markdown link ([Title](link)). Never paste a canvas URL you composed yourself, and never paste one bare.',
+      'Create a Slack canvas (a rich, persistent document), add to its end, or replace all of it. To change part of one (a line, a list item, a section), use canvasEdit. Use to capture meeting notes, decisions, specs, runbooks, or any long-lived structured content. Prefer this over long messages for content the team will return to. When you share it afterwards, post the `link` this returns as a labelled markdown link ([Title](link)). Never paste a canvas URL you composed yourself, and never paste one bare.',
     inputSchema: z.object({
       // Everything short comes FIRST and `markdown` comes LAST, deliberately:
       // models emit JSON arguments in schema order, so if the call is truncated
@@ -214,7 +324,7 @@ export function canvasWriteTool({ thread }: { thread: Thread }) {
       mode: z
         .enum(['create-channel', 'create-standalone', 'edit'])
         .describe(
-          'create-channel: attach a canvas to the current channel. create-standalone: a free-floating canvas. edit: change an existing canvas (requires canvasId).'
+          'create-channel: attach a canvas to the current channel. create-standalone: a free-floating canvas. edit: add to or replace an existing canvas (requires canvasId).'
         ),
       canvasId: z
         .string()
@@ -234,7 +344,9 @@ export function canvasWriteTool({ thread }: { thread: Thread }) {
       editOperation: z
         .enum(['replace', 'insert_at_end'])
         .default('insert_at_end')
-        .describe('How to apply markdown when editing an existing canvas.'),
+        .describe(
+          'With mode edit: add `markdown` at the end, or replace the whole document with it. A replace needs a canvasRead of it this turn first, and is refused if someone changed it since.'
+        ),
       markdown: z
         .string()
         .min(1)
@@ -245,10 +357,8 @@ export function canvasWriteTool({ thread }: { thread: Thread }) {
     }),
     execute: async ({ mode, title, markdown, canvasId, editOperation }) => {
       try {
-        const documentContent = { markdown, type: 'markdown' as const };
-
         if (mode === 'edit') {
-          const targetId = canvasId ?? lastCanvasId;
+          const targetId = canvasId ?? turn.last;
           if (!targetId) {
             return {
               error:
@@ -256,34 +366,41 @@ export function canvasWriteTool({ thread }: { thread: Thread }) {
               success: false,
             };
           }
-          const result = canvasResponseSchema.parse(
-            await slack.webClient.apiCall('canvases.edit', {
-              canvas_id: targetId,
-              changes: [
-                editOperation === 'replace'
-                  ? { document_content: documentContent, operation: 'replace' }
-                  : {
-                      document_content: documentContent,
-                      operation: 'insert_at_end',
-                    },
-              ],
-            })
-          );
-          if (!result.ok) {
-            return {
-              error: `Canvas edit failed: ${result.error}`,
-              success: false,
-            };
+          let body = markdown;
+          if (editOperation === 'replace') {
+            // Someone else's edits since it was read would be gone for good.
+            const { blocks } = await readCanvas(targetId);
+            const current = renderCanvas(blocks);
+            const seen = turn.seen.get(targetId);
+            if (blocks.length > 1 && current !== seen) {
+              turn.seen.set(targetId, current);
+              return {
+                currentContent: current,
+                error: `Nothing written: ${seen === undefined ? "you haven't read this canvas this turn" : 'someone changed this canvas since you read it'}. \`currentContent\` is what it says now. Work from that: canvasEdit for the parts to change, or this call again if replacing all of it is still right.`,
+                success: false,
+              };
+            }
+            body = withoutTitle({ blocks, markdown });
           }
-          lastCanvasId = targetId;
+          await changeCanvas({
+            canvasId: targetId,
+            change: {
+              markdown: withHardBreaks(body),
+              operation: editOperation,
+            },
+          });
           return {
             canvasId: targetId,
-            link: await canvasLink(targetId),
+            ...(await readBack({ canvasId: targetId, turn })),
             success: true,
-            summary: `Edited canvas ${targetId}.`,
+            summary: `Edited canvas ${targetId}. \`content\` is the canvas now.`,
           };
         }
 
+        const documentContent = {
+          markdown: withHardBreaks(markdown),
+          type: 'markdown' as const,
+        };
         if (mode === 'create-channel') {
           const channelId = channelIdFromThread(thread);
           if (!channelId) {
@@ -313,7 +430,9 @@ export function canvasWriteTool({ thread }: { thread: Thread }) {
                 title,
               })
             : false;
-          lastCanvasId = result.canvas_id ?? lastCanvasId;
+          if (result.canvas_id) {
+            turn.last = result.canvas_id;
+          }
           return {
             canvasId: result.canvas_id,
             link: result.canvas_id
@@ -336,7 +455,9 @@ export function canvasWriteTool({ thread }: { thread: Thread }) {
             success: false,
           };
         }
-        lastCanvasId = result.canvas_id ?? lastCanvasId;
+        if (result.canvas_id) {
+          turn.last = result.canvas_id;
+        }
         return {
           canvasId: result.canvas_id,
           link: result.canvas_id
@@ -348,6 +469,80 @@ export function canvasWriteTool({ thread }: { thread: Thread }) {
       } catch (error) {
         logger.warn({ error: errorMessage(error) }, '[canvasWrite] failed');
         return { error: errorMessage(error), success: false };
+      }
+    },
+  });
+}
+
+export function canvasEditTool({ turn }: { turn: CanvasTurn }) {
+  return tool({
+    description:
+      "Change part of a Slack canvas: exact text out, new text in, everything else left alone. Works on the markdown canvasRead returns: `find` is copied from it exactly, list and heading markers included, with enough around it to match one place. An empty `replace` removes it. To add something, find the line it goes after and repeat that line in `replace` with the new text below. Returns the canvas afterwards, so there's no need to read it again.",
+    inputSchema: z.object({
+      canvasId: z
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          'Canvas (file) id. Defaults to the last canvas you created or edited this turn.'
+        ),
+      edits: z
+        .array(
+          z.object({
+            find: z
+              .string()
+              .min(1)
+              .describe('The exact text to replace, as canvasRead shows it.'),
+            replace: z
+              .string()
+              .describe('The new markdown. Empty removes the text.'),
+          })
+        )
+        .min(1)
+        .max(MAX_EDITS)
+        .describe('Applied in order, each to the result of the one before.'),
+    }),
+    execute: async ({ canvasId, edits }) => {
+      const targetId = canvasId ?? turn.last;
+      if (!targetId) {
+        return {
+          error:
+            'canvasId is required: you have not created or edited a canvas this turn. canvasList finds the id.',
+          success: false,
+        };
+      }
+      let done = 0;
+      try {
+        for (const { find, replace } of edits) {
+          // Read for each one: it is always applied to the canvas as it is now,
+          // and an edit gives sections new ids.
+          const { blocks } = await readCanvas(targetId);
+          const plan = planCanvasEdit({ blocks, find, replace });
+          if ('error' in plan) {
+            return {
+              canvasId: targetId,
+              ...(await readBack({ canvasId: targetId, turn })),
+              error: `Edit ${done + 1} of ${edits.length} not made${done > 0 ? ` (the ${done} before it were)` : ''}: ${plan.error}`,
+              success: false,
+            };
+          }
+          for (const change of plan.changes) {
+            await changeCanvas({ canvasId: targetId, change });
+          }
+          done += 1;
+        }
+        return {
+          canvasId: targetId,
+          ...(await readBack({ canvasId: targetId, turn })),
+          success: true,
+          summary: `Made ${done} edit${done === 1 ? '' : 's'} to canvas ${targetId}. \`content\` is the canvas now.`,
+        };
+      } catch (error) {
+        logger.warn({ error: errorMessage(error) }, '[canvasEdit] failed');
+        return {
+          error: `${errorMessage(error)}${done > 0 ? ` (${done} of ${edits.length} edits were made)` : ''}`,
+          success: false,
+        };
       }
     },
   });
@@ -389,44 +584,21 @@ export function canvasDeleteTool() {
   });
 }
 
-export function canvasReadTool() {
+export function canvasReadTool({ turn }: { turn: CanvasTurn }) {
   return tool({
     description:
-      'Read the contents of an existing Slack canvas by its canvas/file id. Use to review notes or specs before editing or answering questions about them.',
+      'Read an existing Slack canvas, as markdown, by its canvas/file id. Use to review notes or specs before editing or answering questions about them.',
     inputSchema: z.object({
       canvasId: z.string().min(1).describe('Canvas (file) id, e.g. F0123ABC.'),
     }),
     execute: async ({ canvasId }) => {
       try {
-        const info = filesInfoSchema.parse(
-          await slack.webClient.apiCall('files.info', { file: canvasId })
-        );
-        if (!(info.ok && info.file?.url_private_download)) {
-          return {
-            error: `Could not load canvas: ${info.error ?? 'no downloadable content'}`,
-            success: false,
-          };
-        }
-        const response = await fetch(info.file.url_private_download, {
-          headers: { Authorization: `Bearer ${env.SLACK_BOT_TOKEN}` },
-          signal: AbortSignal.timeout(30_000),
-        });
-        if (!response.ok) {
-          return {
-            error: `Failed to download canvas content: ${response.status}`,
-            success: false,
-          };
-        }
-        const content = await response.text();
+        const { blocks, link, title } = await readCanvas(canvasId);
+        const content = renderCanvas(blocks);
+        turn.seen.set(canvasId, content);
         // The link too: "give me the link" answered from a read used to
         // come back with only an id.
-        return {
-          canvasId,
-          content,
-          link: info.file.permalink,
-          success: true,
-          title: info.file.title,
-        };
+        return { canvasId, content, link, success: true, title };
       } catch (error) {
         logger.warn({ error: errorMessage(error) }, '[canvasRead] failed');
         return { error: errorMessage(error), success: false };

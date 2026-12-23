@@ -402,7 +402,7 @@ slack — query the Slack Web API, READ-ONLY, through kyto's host-side proxy.
 
   usage:  slack <api.method> ['<json arguments>']
           slack channels [name substring] [--purpose] [--limit N]
-          slack history <channel id> [--limit N | --all] [--since YYYY-MM-DD] [--threads] [--max-threads N]
+          slack history <channel id> [--limit N | --all] [--since 5h|3d|YYYY-MM-DD] [--threads] [--max-threads N]
 
   channels  every PUBLIC channel in the workspace, from kyto's own directory
             (kept current from Slack's channel events; no Slack calls). Prints
@@ -526,7 +526,7 @@ cat > /usr/local/lib/kyto/slack-history <<'KYTO_SLACK_HISTORY'
 #!/usr/bin/env python3
 """slack history - page a channel's history into a local file, read-only.
 
-  usage:  slack history <channel id> [--limit N | --all] [--since YYYY-MM-DD]
+  usage:  slack history <channel id> [--limit N | --all] [--since WHEN]
                         [--threads] [--max-threads N] [--out FILE]
 
 Writes one JSON object per message to FILE, default
@@ -540,19 +540,22 @@ python/grep/jq afterwards instead of printing all of it.
   --limit N        newest N messages (default 1000)
   --all            page until the history is exhausted or the turn's Slack
                    call budget runs out (the summary says which)
-  --since D        stop at messages older than this date (UTC)
+  --since WHEN     everything since then: 5h, 3d, 2w, a UTC date, or a UTC
+                   date and time (2026-12-13T15:00). No message limit
+                   unless --limit is given too.
   --threads        also fetch thread replies (one call per thread). Planned
                    against the turn's call budget BEFORE it starts: when
                    there are more threads than calls left, the newest ones
                    are fetched and the summary says how many were not.
   --max-threads N  fetch at most the newest N threads
 """
-import json, os, signal, sys, time, urllib.request, urllib.error
+import json, os, re, signal, sys, time, urllib.request, urllib.error
 from concurrent.futures import ThreadPoolExecutor
 from collections import Counter
 from datetime import datetime, timezone
 
 PAGE = 999
+DEFAULT_LIMIT = 1000
 # Calls kept back for whatever the turn does after this walk.
 BUDGET_RESERVE = 10
 TOP_SENDERS = 100
@@ -588,6 +591,17 @@ def call(method, args):
         return {"ok": False, "error": str(error)}
 
 
+SPAN_SECONDS = {"m": 60, "h": 3600, "d": 86400, "w": 604800}
+
+
+def moment(value):
+    span = re.fullmatch(r"(\\d+)(m|h|d|w)", value)
+    if span:
+        return time.time() - int(span[1]) * SPAN_SECONDS[span[2]]
+    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    return (parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)).timestamp()
+
+
 def day(ts):
     return datetime.fromtimestamp(float(ts), timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
 
@@ -598,7 +612,7 @@ def slim(message):
     files = [f.get("name") for f in message.get("files", []) if f.get("name")]
     if files:
         out["files"] = files
-    reactions = [{"name": r.get("name"), "count": r.get("count")} for r in message.get("reactions", [])]
+    reactions = [{"name": r.get("name"), "count": r.get("count"), "users": r.get("users", [])} for r in message.get("reactions", [])]
     if reactions:
         out["reactions"] = reactions
     return out
@@ -648,7 +662,7 @@ def main(argv):
     if not argv or argv[0] in ("-h", "--help", "help"):
         usage(0)
     channel, rest = argv[0], argv[1:]
-    limit, every, since, threads, out, max_threads = 1000, False, None, False, None, None
+    limit, every, since, threads, out, max_threads = None, False, None, False, None, None
     i = 0
     while i < len(rest):
         flag = rest[i]
@@ -669,7 +683,7 @@ def main(argv):
                     threads = True
             elif flag == "--since":
                 try:
-                    since = datetime.strptime(value, "%Y-%m-%d").replace(tzinfo=timezone.utc).timestamp()
+                    since = moment(value)
                 except ValueError:
                     usage(2)
             else:
@@ -678,6 +692,10 @@ def main(argv):
             print(f"slack history: unknown argument {flag!r}", file=sys.stderr)
             usage(2)
         i += 1
+    # A --since window is its own limit: cut at 1000 as well, a busy channel's
+    # last five hours came back short and without a single thread (#201).
+    every = every or (since is not None and limit is None)
+    limit = limit or DEFAULT_LIMIT
     out = out or f"/tmp/slack-history/{channel}.jsonl"
     os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
     handle = open(out, "w")
@@ -706,11 +724,14 @@ def main(argv):
         state["pages"] += 1
         for message in page.get("messages", []):
             if not every and len(messages) >= limit:
+                stopped = f"reached --limit {limit}"
                 break
             messages.append(message)
             state["main"][sender(message)] += 1
             handle.write(json.dumps(slim(message), ensure_ascii=False) + "\\n")
         handle.flush()
+        if stopped:
+            break
         cursor = (page.get("response_metadata") or {}).get("next_cursor")
         if not (page.get("has_more") and cursor):
             exhausted = True
@@ -720,7 +741,8 @@ def main(argv):
             break
 
     replies = {}
-    if threads and not stopped:
+    # Whatever ended the walk, the threads of what WAS read are fetched.
+    if threads:
         parents = sorted((m for m in messages if m.get("reply_count")), key=lambda m: -float(m["ts"]))
         budget = call("kyto.budget", {})
         left = budget.get("left") if budget.get("ok") else None
@@ -734,6 +756,8 @@ def main(argv):
             why = "--max-threads" if max_threads is not None and plan == max_threads else f"the turn's Slack call budget ({left} calls left)"
             state["threads"]["stoppedBecause"] = f"{len(parents) - plan} older threads not fetched: {why}"
             print(f"threads: {len(parents)} with replies, fetching the newest {plan} ({why})", file=sys.stderr)
+        elif not parents:
+            print("threads: none of the messages read has replies", file=sys.stderr)
         def fetch_thread(parent):
             got, cursor = [], None
             while True:
@@ -746,7 +770,8 @@ def main(argv):
                 got.extend(m for m in page.get("messages", []) if m.get("ts") != parent["ts"])
                 cursor = (page.get("response_metadata") or {}).get("next_cursor")
                 if not (page.get("has_more") and cursor):
-                    return got, None
+                    # Slack pages a thread newest first.
+                    return sorted(got, key=lambda m: float(m.get("ts", 0))), None
 
         # Fetched in parallel (#347), written in the newest-first order as
         # before; the rewrite below sorts everything anyway.

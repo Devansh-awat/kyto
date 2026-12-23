@@ -40,7 +40,6 @@ export function summarizeThreadTool({
       const result = await bot
         .thread(targetThreadId)
         .adapter.fetchMessages(targetThreadId, {
-          direction: 'backward',
           limit: 100,
         });
       if (result.messages.length === 0) {

@@ -4,7 +4,13 @@ import { z } from 'zod';
 import type { ThreadHandle as Thread } from '@/harness/thread';
 import { errorMessage } from '@/lib/utils/error';
 
-export function mermaidTool({ thread }: { thread: Thread }) {
+export function mermaidTool({
+  asUserAccount,
+  thread,
+}: {
+  asUserAccount: boolean;
+  thread: Thread;
+}) {
   return tool({
     description:
       'Generate a Mermaid diagram and upload it as an image to the current Slack thread. Use for workflows, architectures, sequences, and relationships.',
@@ -39,6 +45,7 @@ export function mermaidTool({ thread }: { thread: Thread }) {
           );
         }
         await thread.post({
+          ...(asUserAccount ? { fromUserAccount: true } : {}),
           files: [
             {
               data: Buffer.from(await response.arrayBuffer()),

@@ -1,4 +1,4 @@
-import { and, eq, isNull, lte, or, sql } from 'drizzle-orm';
+import { and, eq, isNull, lte, ne, or, sql } from 'drizzle-orm';
 import type { PgUpdateSetSource } from 'drizzle-orm/pg-core';
 import { db } from '../client';
 import {
@@ -96,23 +96,27 @@ export async function getReminder(id: string): Promise<Reminder | null> {
   return row ?? null;
 }
 
-/** The active reminders a user may act on: their own, plus ones they can edit. */
-export async function listActiveReminders(
+/**
+ * Every reminder a user may act on, active and paused. Not a one-time reminder
+ * that has fired: it is over, not paused.
+ */
+export async function listUserReminders(
   userId: string,
   isOwner = false
 ): Promise<Reminder[]> {
   return await db
     .select()
     .from(reminders)
-    .where(and(eq(reminders.active, true), editableBy(userId, isOwner)));
-}
-
-/** Every reminder a user may act on, active and paused (for the management UI). */
-export async function listUserReminders(
-  userId: string,
-  isOwner = false
-): Promise<Reminder[]> {
-  return await db.select().from(reminders).where(editableBy(userId, isOwner));
+    .where(
+      and(
+        editableBy(userId, isOwner),
+        or(
+          eq(reminders.active, true),
+          ne(reminders.recurrence, 'once'),
+          eq(reminders.runCount, 0)
+        )
+      )
+    );
 }
 
 /** Change a reminder in place. Only the given fields are touched. */
@@ -141,6 +145,12 @@ export async function updateReminder(input: {
     Object.assign(patch, scheduleColumns(schedule));
     // A new schedule takes effect from now, not from the old next-run instant.
     patch.nextRunAt = computeNextRun(schedule, new Date());
+    // A new time for a one-time reminder means it should fire then, even one
+    // that was paused or has already fired.
+    if (schedule.recurrence === 'once') {
+      patch.active = true;
+      patch.runCount = 0;
+    }
   }
   const [row] = await db
     .update(reminders)
@@ -184,7 +194,10 @@ export async function pauseReminder({
   return updated.length > 0;
 }
 
-/** Resume a paused reminder, snapping its next run to the future. */
+/**
+ * Resume a paused reminder, snapping its next run to the future. Throws for a
+ * one-time reminder whose time went by while it was paused.
+ */
 export async function resumeReminder({
   id,
   isOwner = false,
@@ -282,6 +295,9 @@ function scheduleColumns(schedule: ReminderSchedule) {
 function scheduleOf(reminder: Reminder): ReminderSchedule {
   if (reminder.recurrence === 'event') {
     return { recurrence: 'event' };
+  }
+  if (reminder.recurrence === 'once') {
+    return { at: reminder.nextRunAt, recurrence: 'once' };
   }
   if (reminder.recurrence === 'cron') {
     return {

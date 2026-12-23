@@ -27,6 +27,7 @@ const SHELL_TOOLS = new Set(['bash', 'codeMode', 'runBackgroundProcess']);
 const ACTING_TOOLS = new Set([
   'archiveCodeChannel',
   'canvasDelete',
+  'canvasEdit',
   'canvasWrite',
   'cancelReminder',
   'createChannel',

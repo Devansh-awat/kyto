@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { canvasIdsIn, canvasText } from './linked-canvases';
+import { canvasIdsIn } from './linked-canvases';
 
 describe('canvasIdsIn', () => {
   // #76: "Full paper and rubric: [candidate exam canvas](…)", never opened.
@@ -46,15 +46,5 @@ describe('canvasIdsIn', () => {
         ].join(' '),
       })
     ).toEqual(['F0000001', 'F0000002']);
-  });
-});
-
-describe('canvasText', () => {
-  test('blocks become lines, entities decode', () => {
-    expect(
-      canvasText(
-        '<h1>Exam 1</h1><p>Score &amp; time</p><ul><li>one</li><li>two</li></ul>'
-      )
-    ).toBe('Exam 1\nScore & time\n- one\n- two');
   });
 });

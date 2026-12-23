@@ -48,7 +48,9 @@ import { askQuestionTool } from './tools/ask-question';
 import { backgroundProcessTools } from './tools/background';
 import { browserTool } from './tools/browser';
 import {
+  type CanvasTurn,
   canvasDeleteTool,
+  canvasEditTool,
   canvasListTool,
   canvasReadTool,
   canvasWriteTool,
@@ -82,6 +84,7 @@ import {
 } from './tools/emoji';
 import { deleteFileTool, fileStatTool } from './tools/files';
 import { findImagesTool } from './tools/find-images';
+import { findUsersTool } from './tools/find-users';
 import { focusModeTool } from './tools/focus';
 import { generateImageTool } from './tools/generate-image';
 import {
@@ -91,6 +94,7 @@ import {
 } from './tools/get-channel-info';
 import { getFileTool } from './tools/get-file';
 import { getUserTool } from './tools/get-user';
+import { getUsergroupTool } from './tools/get-usergroup';
 import { ghTool, githubAccessTools } from './tools/gh';
 import { joinThreadTool } from './tools/join-thread';
 import { leaveThreadTool } from './tools/leave-thread';
@@ -202,7 +206,13 @@ export interface BuiltTools {
 // What a merged family's name stood for, for threads that remembered it
 // (thread_loaded_tools) before the families were split (#184).
 const RETIRED_FAMILIES: Record<string, string[]> = {
-  canvas: ['canvasDelete', 'canvasList', 'canvasRead', 'canvasWrite'],
+  canvas: [
+    'canvasDelete',
+    'canvasEdit',
+    'canvasList',
+    'canvasRead',
+    'canvasWrite',
+  ],
   codeChannel: [
     'archiveCodeChannel',
     'createCodeChannel',
@@ -268,10 +278,12 @@ const RETIRED_FAMILIES: Record<string, string[]> = {
 // `slack` command has its own budget in lib/slack-proxy.
 const SLACK_READ_TOOLS = new Set([
   'findImages',
+  'findUsers',
   'getChannelInfo',
   'getChannelsInfo',
   'getPermalink',
   'getUser',
+  'getUsergroup',
   'listThreads',
   'readConversationHistory',
   'searchSlack',
@@ -342,6 +354,7 @@ const EFFECT_TOOLS = new Set([
   'wait',
   'bookmarkLink',
   'canvasDelete',
+  'canvasEdit',
   'canvasWrite',
   'cancelReminder',
   'closeNpsSurvey',
@@ -408,6 +421,7 @@ const PUBLIC_POSTING_TOOLS = [
   'askQuestion',
   'bookmarkLink',
   'canvasDelete',
+  'canvasEdit',
   'canvasWrite',
   'checkSubagent',
   'closeNpsSurvey',
@@ -628,6 +642,10 @@ export async function buildTools({
 
   // What this turn has read, for the read-before-write rule (tools/sandbox).
   const fileReads = createFileReads();
+  const canvasTurn: CanvasTurn = { seen: new Map() };
+  // The app isn't in a conversation answered as kyto's user account, and every
+  // file it tried to post there was channel_not_found (#408).
+  const sender = asUserAccount ? { fromUserAccount: true } : {};
 
   // A sandbox file, stat-checked, whose bytes go to a Slack upload URL from
   // the SANDBOX (never through kyto's heap). Shared by uploadFile (as kyto)
@@ -743,6 +761,7 @@ export async function buildTools({
         }),
     react: reactTool({ bot }),
     unreact: unreactTool({ bot }),
+    findUsers: findUsersTool(),
     getUser: getUserTool({ getSandboxContext }),
     postMessage: postMessageTool({
       asUserAccount,
@@ -760,7 +779,12 @@ export async function buildTools({
     // A live checklist in the thread: not for the user account, which posts
     // like a person, nor for a run nobody watches (a subagent, a reminder).
     ...(asUserAccount || unattended ? {} : { todo: todoTool({ thread }) }),
-    getFile: getFileTool({ getSandboxContext }),
+    getFile: getFileTool({
+      askerUserId: authorUserId,
+      asUserAccount,
+      currentThreadId: thread.id,
+      getSandboxContext,
+    }),
     viewImage: viewImageTool({
       getSandboxContext,
       pushImage: (image) => pendingImages.push(image),
@@ -843,6 +867,7 @@ export async function buildTools({
               index += MAX_FILES_PER_POST
             ) {
               await thread.post({
+                ...sender,
                 files: files.slice(index, index + MAX_FILES_PER_POST),
                 markdown:
                   index === 0
@@ -864,6 +889,7 @@ export async function buildTools({
         }
         const file = await stageSandboxFile({ filename, path });
         await thread.post({
+          ...sender,
           files: [file],
           markdown: title ?? file.filename,
         });
@@ -940,8 +966,9 @@ export async function buildTools({
     // the ~50k characters of always-on tool schema. Jev preloads them when a
     // turn is about them (lib/ai/tool-preload).
     focusMode: focusModeTool({ thread }),
-    canvasRead: canvasReadTool(),
-    canvasWrite: canvasWriteTool({ thread }),
+    canvasRead: canvasReadTool({ turn: canvasTurn }),
+    canvasWrite: canvasWriteTool({ thread, turn: canvasTurn }),
+    canvasEdit: canvasEditTool({ turn: canvasTurn }),
     canvasList: canvasListTool({ thread }),
     deploySite: deploySiteTool({
       getSandboxContext,
@@ -967,12 +994,14 @@ export async function buildTools({
       upload: async ({ bytes, mediaType, index, total }) => {
         const filename = `kyto-image-${index + 1}.${mediaType.split('/').at(1) ?? 'png'}`;
         await thread.post({
+          ...sender,
           files: [{ data: bytes, filename }],
           markdown:
             total > 1 ? `Generated image ${index + 1}` : 'Generated image',
         });
       },
     }),
+    getUsergroup: getUsergroupTool(),
     findChannels: findChannelsTool(),
     getChannelsInfo: getChannelsInfoTool({
       askerUserId: authorUserId,
@@ -1008,7 +1037,7 @@ export async function buildTools({
     npsResults: npsResultsTool({ authorUserId, isOwner, thread }),
     closeNpsSurvey: closeNpsSurveyTool({ authorUserId, isOwner, thread }),
     askQuestion: askQuestionTool({ extendAttemptDeadline, thread }),
-    mermaid: mermaidTool({ thread }),
+    mermaid: mermaidTool({ asUserAccount, thread }),
     // Everyone else runs `gh` through bash (owner's call 2026-12-23, #377):
     // loading this mid-turn threw the cached conversation away, and kyto then
     // used bash anyway. Kevinton's allowlist still names it.
@@ -1058,6 +1087,7 @@ export async function buildTools({
           textToSpeech: textToSpeechTool({
             upload: async ({ data, filename }) => {
               await thread.post({
+                ...sender,
                 files: [{ data: new Uint8Array(data), filename }],
                 markdown: 'Generated audio',
               });

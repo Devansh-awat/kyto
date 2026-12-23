@@ -124,6 +124,7 @@ CREATE INDEX IF NOT EXISTS model_spend_created_idx ON model_spend (created_at); 
 CREATE INDEX IF NOT EXISTS model_spend_thread_idx ON model_spend (thread_id); -- 2026-10-14, thread-scoped !spend
 ALTER TABLE inflight_turns ADD COLUMN IF NOT EXISTS effects jsonb NOT NULL DEFAULT '[]'::jsonb; -- 2026-10-11
 ALTER TYPE reminder_recurrence ADD VALUE IF NOT EXISTS 'event'; -- 2026-10-11
+ALTER TYPE reminder_recurrence ADD VALUE IF NOT EXISTS 'once'; -- 2026-12-23, one-time reminders in kyto's own scheduler
 ALTER TABLE user_model_credentials ADD COLUMN IF NOT EXISTS reasoning_effort text; -- 2026-10-17, a BYOK key's own effort (#95)
 CREATE TABLE IF NOT EXISTS reminder_event_marks (reminder_id text NOT NULL REFERENCES reminders(id) ON DELETE CASCADE, key text NOT NULL, created_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (reminder_id, key)); -- 2026-10-17, threshold reminders fire once per message/thread
 ALTER TABLE reminders ADD COLUMN IF NOT EXISTS trigger jsonb; ALTER TABLE reminders ADD COLUMN IF NOT EXISTS webhook_secret text; ALTER TABLE reminders ADD COLUMN IF NOT EXISTS last_fired_at timestamptz; -- 2026-10-11

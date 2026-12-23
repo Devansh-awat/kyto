@@ -50,3 +50,12 @@ describe('event reminders', () => {
     );
   });
 });
+
+test('a one-time reminder fires at its time, then never again (#336)', () => {
+  const at = new Date('2026-12-24T09:00:00Z');
+  const schedule = { at, recurrence: 'once' as const };
+  expect(computeNextRun(schedule, new Date('2026-12-23T00:00:00Z'))).toEqual(
+    at
+  );
+  expect(() => computeNextRun(schedule, at)).toThrow('in the past');
+});

@@ -10,6 +10,7 @@ import { askerSlackToken, slackAuthorizeUrl } from '@/lib/slack-oauth';
 import { toLogError } from '@/lib/utils/error';
 import { isIgnoredText } from '@/lib/utils/message';
 import { rememberRepeatReads } from './repeat-reads';
+import { slackQuery, splitOr } from './search-query';
 import { dmSourceNote, markStoredSelfMention } from './utils';
 
 const actionTokenSchema = z.looseObject({
@@ -46,11 +47,6 @@ function tsIso(ts: string | null | undefined): string | undefined {
     ? new Date(seconds * MS_PER_SECOND).toISOString().replace('.000Z', 'Z')
     : undefined;
 }
-
-// #294: Slack search has no OR, so "a OR b" searched for all three words
-// together and its honest 0 read as "neither was said".
-const OR_SPLIT = /\s+OR\s+(?=(?:[^"]*"[^"]*")*[^"]*$)/;
-const MAX_OR_PARTS = 8;
 
 // #299: a follow-up turn re-ran its previous turn's searches, paying for the
 // same result again and sometimes getting FEWER hits, which read as "the
@@ -274,7 +270,7 @@ const userSearchResponseSchema = z.looseObject({
 export function searchSlackTool({ message }: { message: Message }) {
   return tool({
     description:
-      "Search Slack messages for past conversations, decisions, links, or context outside the current thread: including a DM's own earlier history, since a fresh DM thread otherwise starts with no prior context by design. If the person connected their own Slack account it searches as them: every channel they can see, their DMs included. Otherwise, when they @mentioned kyto (or DMed it), Slack's search token for that message covers what they can see, DMs included: it expires ~2 minutes into the turn. Failing both, it searches as kyto's own Slack account and keeps only hits from channels the person is in (never anyone's DMs). For \"how many messages…\" questions use `totalMatches` when the result has it: Slack's own count for the whole query. Instead of paging and counting; without it, say the number is only what search returned. Each hit's text is cut at 800 characters (context messages at 300), marked where cut; read the whole message with readConversationHistory when the cut part matters. To mean one person use `from:<@USERID>` with their id (getUser): a bare name like `from:twa` also matches everyone else whose name contains it. To find what a channel said about something, search `in:<#CHANNELID> keywords`: Slack filters server-side: rather than paging the channel's whole history.",
+      "Search Slack messages for past conversations, decisions, links, or context outside the current thread: including a DM's own earlier history, since a fresh DM thread otherwise starts with no prior context by design. If the person connected their own Slack account it searches as them: every channel they can see, their DMs included. Otherwise, when they @mentioned kyto (or DMed it), Slack's search token for that message covers what they can see, DMs included: it expires ~2 minutes into the turn. Failing both, it searches as kyto's own Slack account and keeps only hits from channels the person is in (never anyone's DMs). For \"how many messages…\" questions use `totalMatches` when the result has it: Slack's own count for the whole query. Instead of paging and counting; without it, say the number is only what search returned. Each hit's text is cut at 800 characters (context messages at 300), marked where cut; read the whole message with readConversationHistory when the cut part matters. To mean one person use `from:<@USERID>` with their id (findUsers): a bare name like `from:twa` also matches everyone else whose name contains it. To find what a channel said about something, search `in:<#CHANNELID> keywords`: Slack filters server-side: rather than paging the channel's whole history.",
     inputSchema: z.object({
       cursor: z
         .string()
@@ -293,7 +289,7 @@ export function searchSlackTool({ message }: { message: Message }) {
         .min(1)
         .max(500)
         .describe(
-          'Search text. Supports Slack modifiers like from:@user, in:#channel, in:@user (DM), has:link, has:star, before:2026-01-01, after:2026-01-01, is:thread, filename:name, ext:filetype. Slack has no OR: `a OR b` here runs one search per term and returns perTerm.'
+          'Search text. Supports Slack modifiers like from:@user, in:#channel, in:@user (DM), has:link, has:star, before:2026-01-01, after:2026-01-01, is:thread, filename:name, ext:filetype. Slack has no OR: `in:#c a OR b` here runs one search per term, each with the filters at the front, and returns perTerm.'
         ),
     }),
     execute: rememberRepeatReads(async ({ cursor, order, query }) => {
@@ -339,24 +335,20 @@ export function searchSlackTool({ message }: { message: Message }) {
     order?: 'newest' | 'oldest';
     query: string;
   }) {
-    const parts = cursor?.trim() ? [] : asked.split(OR_SPLIT);
-    if (parts.length < 2) {
+    const or = cursor?.trim() ? undefined : splitOr(asked);
+    if (!or) {
       return searchOnce({ cursor, order, query: asked });
     }
-    const searched = parts.slice(0, MAX_OR_PARTS);
     const results = await Promise.all(
-      searched.map(async (part) => ({
-        part,
-        result: await searchOnce({ order, query: part.trim() }),
+      or.parts.map(async (query) => ({
+        query,
+        ...(await searchOnce({ order, query })),
       }))
     );
     return {
-      note: `Slack search has no OR: this ran one search per term${parts.length > MAX_OR_PARTS ? ` (the first ${MAX_OR_PARTS}; ${parts.slice(MAX_OR_PARTS).join(', ')} not searched)` : ''}. perTerm says what each found; page one term on with its own nextCursor.`,
-      perTerm: results.map(({ part, result }) => ({
-        query: part.trim(),
-        ...result,
-      })),
-      success: results.some(({ result }) => result.success),
+      note: `Slack search has no OR: this ran one search per term${or.filters ? `, each with the filters at the front (${or.filters})` : ''}${or.left.length > 0 ? `; not searched: ${or.left.join(', ')}` : ''}. perTerm says what each found; page one term on with its own nextCursor.`,
+      perTerm: results,
+      success: results.some(({ success }) => success),
     };
   }
 
@@ -369,10 +361,7 @@ export function searchSlackTool({ message }: { message: Message }) {
     order?: 'newest' | 'oldest';
     query: string;
   }) {
-    // `in:C0123ABCD` (a bare id) matches nothing and says so with an empty
-    // ok, which read as "not in that channel"; `in:<#C0123ABCD>` and
-    // `in:#name` both work (checked 2026-10-17).
-    const query = asked.replace(/\bin:([CGD][A-Z0-9]{8,})\b/g, 'in:<#$1>');
+    const query = slackQuery(asked);
     const userId = message.author.userId;
     const currentChannel = slack.channelIdFromThreadId(message.threadId);
     const parsedRaw = actionTokenSchema.safeParse(message.raw);

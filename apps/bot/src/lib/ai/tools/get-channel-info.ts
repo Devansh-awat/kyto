@@ -28,14 +28,14 @@ export function getChannelInfoTool({
 }) {
   return tool({
     description:
-      'Fetch metadata for a channel: name, member count, DM status, visibility (public/private), etc. Works for private channels kyto is not in too (name and visibility only, from the Flaron directory). Never call a channel public unless this says so. With `members: true` it also lists who is in it (each member\'s id, display name, real name and whether they are a bot) in one call: use it for "who is in this channel" and "everyone except the bots", never a users.info loop.',
+      'Fetch metadata for a channel: name, member count, DM status, visibility (public/private), etc. Works for private channels kyto is not in too (name and visibility only, from the Flaron directory). Never call a channel public unless this says so. With `members: true` it also lists who is in it (each member\'s id, display name, real name, profile title and whether they are a bot) in one call: use it for "who is in this channel" and "everyone except the bots", never a users.info loop.',
     inputSchema: z.object({
       channelId: z.string(),
       members: z
         .boolean()
         .optional()
         .describe(
-          `Also list the members (id, name, realName, isBot). Names and bot flags for up to ${MAX_DETAILED}; ids only beyond that.`
+          `Also list the members (id, name, realName, title, isBot). Names and bot flags for up to ${MAX_DETAILED}; ids only beyond that.`
         ),
     }),
     execute: async ({ channelId, members }) => {
@@ -75,6 +75,7 @@ export function getChannelInfoTool({
           isBot: boolean | null;
           name: string;
           realName: string | null;
+          title?: string;
         }[] = [];
         let next = 0;
         const worker = async () => {
@@ -90,6 +91,9 @@ export function getChannelInfoTool({
               // Display names alone gave "not in the channel" for four people
               // who were (#198): a roster is matched on either name.
               realName: author.fullName ?? null,
+              // "Who here is HQ" is in the title; one lookup per member for
+              // it took 80 seconds (#325).
+              ...(author.title ? { title: author.title } : {}),
             };
           }
         };

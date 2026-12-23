@@ -25,6 +25,7 @@ import {
   buildReminderModal,
   EVERY_UNITS,
   type EveryUnit,
+  hasRepeatingSchedule,
   REMINDER_MODAL_CALLBACK,
   UNIT_SECONDS,
 } from './views';
@@ -290,7 +291,7 @@ bot.onModalSubmit(
     }
 
     let nextSchedule: ReminderSchedule | undefined;
-    if (existing?.recurrence !== 'event') {
+    if (!existing || hasRepeatingSchedule(existing)) {
       const read = readSchedule(values);
       if ('error' in read) {
         return { action: 'errors', errors: { [read.block]: read.error } };

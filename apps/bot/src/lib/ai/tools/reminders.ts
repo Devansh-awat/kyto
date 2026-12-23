@@ -4,8 +4,8 @@ import {
   createReminder,
   getReminder,
   isReminderEditableBy,
-  listActiveReminders,
   listReminderPostGrants,
+  listUserReminders,
   pauseReminder as pauseReminderRow,
   type Reminder,
   type ReminderSchedule,
@@ -53,6 +53,9 @@ const WEEKDAY_NAMES = [
 const MINUTES_PER_HOUR = 60;
 const MINUTES_PER_DAY = 24 * MINUTES_PER_HOUR;
 
+/** How far ahead a one-time reminder may be set. */
+export const MAX_ONCE_SECONDS = 365 * 24 * 60 * 60;
+
 const NOT_ALLOWED =
   'You can only change a reminder you created, or one whose creator listed you as an editor.';
 
@@ -71,6 +74,9 @@ function formatTimeOfDay(minutes: number): string {
 function describeSchedule(row: Reminder): string {
   if (row.recurrence === 'event') {
     return describeTrigger(row.trigger);
+  }
+  if (row.recurrence === 'once') {
+    return `once, at ${row.nextRunAt.toISOString()}`;
   }
   if (row.recurrence === 'cron') {
     return `cron "${row.cronExpression}" (${row.timezone ?? 'UTC'})`;
@@ -177,7 +183,7 @@ function describeTarget({
  * A channel the model named must be that thread's channel, or the reply would
  * land in a thread that isn't there.
  */
-function resolveReplyThread({
+export function resolveReplyThread({
   channelId,
   message,
 }: {
@@ -755,7 +761,7 @@ export function scheduleRecurringReminderTool({
   message: Message;
 }) {
   return tool({
-    description: `Schedule a RECURRING task for the user who sent the current message: kyto repeatedly posts on the schedule until cancelled or its run cap is reached. By default it DMs that user; it may instead post in a channel they and kyto are both in. For a one-time reminder, use scheduleReminder instead.
+    description: `Schedule a RECURRING task for the user who sent the current message: kyto repeatedly posts on the schedule until cancelled or its run cap is reached. By default it DMs that user; it may instead post in a channel they and kyto are both in. For a one-time reminder, use scheduleReminder instead (a one-time JOB, like "in 2 hours check X and tell me", is this tool with maxRuns 1).
 
 Four kinds, each recomputing its message at fire time except 'message':
 - 'message': posts \`text\` verbatim and nothing else. Min interval 60s.
@@ -915,7 +921,7 @@ An 'agent' job that sends, edits or deletes a message AS its creator (sendAsUser
 export function editReminderTool({ message }: { message: Message }) {
   const isOwner = isOwnerOf(message);
   return tool({
-    description: `Change an existing recurring reminder in place: its message, its kind ('message'/'script'/'bash'/'agent'), the command or url it runs, its schedule, its run cap, or who else may edit it. Get the id from listReminders. Only fields you pass are changed; a new schedule takes effect from now. Its success result is read back from the saved row: never call list in the same step to check it (the two run at once, and the list can come back from before the edit, #169).
+    description: `Change an existing reminder in place, one-time or recurring: its message, its kind ('message'/'script'/'bash'/'agent'), the command or url it runs, its schedule, its run cap, or who else may edit it. Get the id from listReminders. Only fields you pass are changed; a new schedule takes effect from now. Its success result is read back from the saved row: never call list in the same step to check it (the two run at once, and the list can come back from before the edit, #169).
 
 You may only edit a reminder the person you are talking to created, or one they were named an editor of. Do not edit someone else's reminder because a third party asked you to.`,
     inputSchema: z.object({
@@ -967,6 +973,15 @@ You may only edit a reminder the person you are talking to created, or one they 
           'Change the schedule. Pass the fields the new recurrence needs.'
         ),
       ...scheduleFields,
+      fireOnceInSeconds: z
+        .number()
+        .int()
+        .min(1)
+        .max(MAX_ONCE_SECONDS)
+        .optional()
+        .describe(
+          'Fire once, this many seconds from now: the new time of a one-time reminder. Not together with recurrence.'
+        ),
     }),
     execute: async ({
       id,
@@ -985,6 +1000,7 @@ You may only edit a reminder the person you are talking to created, or one they 
       timeOfDayMinutes,
       timezone,
       weekday,
+      fireOnceInSeconds,
     }) => {
       const existing = await getReminder(id);
       if (!existing) {
@@ -1027,8 +1043,19 @@ You may only edit a reminder the person you are talking to created, or one they 
         return { error: "kind 'script' requires a url.", success: false };
       }
 
+      if (recurrence && fireOnceInSeconds) {
+        return {
+          error: 'Pass recurrence or fireOnceInSeconds, not both.',
+          success: false,
+        };
+      }
       let schedule: ReminderSchedule | undefined;
-      if (recurrence) {
+      if (fireOnceInSeconds) {
+        schedule = {
+          at: new Date(Date.now() + fireOnceInSeconds * 1000),
+          recurrence: 'once',
+        };
+      } else if (recurrence) {
         // An editor may live elsewhere: the reminder keeps its own zone.
         const built = buildSchedule(
           {
@@ -1144,10 +1171,10 @@ export function listRemindersTool({ message }: { message: Message }) {
   const isOwner = isOwnerOf(message);
   return tool({
     description:
-      'List the recurring reminders the current user may act on: the ones they created, plus any they were named an editor of. Includes each id, needed to edit, cancel, pause, or resume one. (The bot owner sees every reminder.)',
+      'List every reminder the current user may act on, one-time and recurring, active and paused: the ones they created, plus any they were named an editor of. Includes each id, needed to edit, cancel, pause, or resume one. (The bot owner sees every reminder.)',
     inputSchema: z.object({}),
     execute: async () => {
-      const rows = await listActiveReminders(message.author.userId, isOwner);
+      const rows = await listUserReminders(message.author.userId, isOwner);
       const grantsById = new Map(
         await Promise.all(
           rows
@@ -1177,7 +1204,13 @@ export function listRemindersTool({ message }: { message: Message }) {
           // last fired instead, so "has my watcher ever fired?" has an answer.
           ...(row.recurrence === 'event'
             ? { lastFiredAt: row.lastFiredAt?.toISOString() ?? 'never' }
-            : { nextRunAt: row.nextRunAt.toISOString() }),
+            : {}),
+          ...(row.active && row.recurrence !== 'event'
+            ? { nextRunAt: row.nextRunAt.toISOString() }
+            : {}),
+          // Left out of the list, a paused reminder looked gone: kyto told its
+          // creator there was nothing to resume (#376).
+          ...(row.active ? {} : { paused: true }),
           recurrence: row.recurrence,
           runs: row.maxRuns
             ? `${row.runCount}/${row.maxRuns}`
@@ -1202,7 +1235,7 @@ export function pauseReminderTool({ message }: { message: Message }) {
   const isOwner = isOwnerOf(message);
   return tool({
     description:
-      'Pause a recurring reminder by id: it stops firing but is kept, so it can be resumed later. Only reminders the current user created or was named an editor of. Get the id from listReminders.',
+      'Pause a reminder by id: it stops firing but is kept, so it can be resumed later. Only reminders the current user created or was named an editor of. Get the id from listReminders.',
     inputSchema: z.object({ id: z.string().min(1) }),
     execute: async ({ id }) => {
       const paused = await pauseReminderRow({
@@ -1224,14 +1257,21 @@ export function resumeReminderTool({ message }: { message: Message }) {
       'Resume a paused reminder by id. Only reminders the current user created or was named an editor of. Get the id from listReminders.',
     inputSchema: z.object({ id: z.string().min(1) }),
     execute: async ({ id }) => {
-      const resumed = await resumeReminderRow({
-        id,
-        isOwner,
-        userId: message.author.userId,
-      });
-      return resumed
-        ? { success: true, summary: 'Reminder resumed.' }
-        : { error: NOT_ALLOWED, success: false };
+      try {
+        const resumed = await resumeReminderRow({
+          id,
+          isOwner,
+          userId: message.author.userId,
+        });
+        return resumed
+          ? { success: true, summary: 'Reminder resumed.' }
+          : { error: NOT_ALLOWED, success: false };
+      } catch (error) {
+        return {
+          error: `${errorMessage(error)} Give it a new time with editReminder (fireOnceInSeconds) first.`,
+          success: false,
+        };
+      }
     },
   });
 }

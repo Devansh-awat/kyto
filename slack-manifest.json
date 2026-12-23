@@ -95,12 +95,14 @@
         "search:read.public",
         "search:read.users",
         "team:read",
+        "usergroups:read",
         "users.profile:read",
         "users:read",
         "users:read.email"
       ],
       "user": [
         "chat:write",
+        "files:read",
         "files:write",
         "groups:history",
         "im:history",

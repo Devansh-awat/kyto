@@ -51,6 +51,32 @@ function actorScope(actor: MemoryActor) {
   };
 }
 
+// What <memories> puts after a title to say who sees it. Copied along with the
+// title, it made every lookup miss a memory that was right there (#418).
+const LISTED_SCOPE =
+  /\s*\((?:global|private to <@[^>]*>|shared with this channel(?: group)?)\)$/;
+const WRAPPED = /^(?:- )?"([\s\S]*)"$/;
+
+/** The titles a memory may be meant by: as given, then as the list shows it. */
+export function titleCandidates(given: string): string[] {
+  const bare = given.trim().replace(LISTED_SCOPE, '');
+  return [...new Set([given.trim(), bare, WRAPPED.exec(bare)?.[1] ?? bare])];
+}
+
+async function memoryTitled(actor: MemoryActor, title: string) {
+  for (const candidate of titleCandidates(title)) {
+    const row = await getMemory({
+      scope: actorScope(actor),
+      title: candidate,
+      userId: actor.authorUserId,
+    });
+    if (row) {
+      return row;
+    }
+  }
+  return null;
+}
+
 /**
  * A memory is writable by its author while private, and by the bot owner once it
  * has been PROMOTED — to global, or into a channel or channel group. Promotion
@@ -150,16 +176,12 @@ export function saveMemoryTool(actor: MemoryActor) {
 export function fetchMemoryTool(actor: MemoryActor) {
   return tool({
     description:
-      'Read the full body of a saved memory by its exact title (titles are listed to you at the start of every turn under <memories>). Use this when a listed memory looks relevant to the current task.',
+      'Read the full body of a saved memory by its exact title: the quoted part of its line under <memories>. Use this when a listed memory looks relevant to the current task.',
     inputSchema: z.object({
       title: z.string().min(1).describe('Exact title of the memory to read.'),
     }),
     execute: async ({ title }) => {
-      const row = await getMemory({
-        scope: actorScope(actor),
-        title: title.trim(),
-        userId: actor.authorUserId,
-      });
+      const row = await memoryTitled(actor, title.trim());
       if (!row) {
         return {
           found: false,
@@ -229,11 +251,7 @@ export function editMemoryTool(actor: MemoryActor) {
     execute: async ({ title, oldString, newString, replaceAll, summary }) => {
       const trimmedTitle = title.trim();
       try {
-        const row = await getMemory({
-          scope: actorScope(actor),
-          title: trimmedTitle,
-          userId: actor.authorUserId,
-        });
+        const row = await memoryTitled(actor, trimmedTitle);
         if (!row) {
           return {
             summary: `No memory titled "${trimmedTitle}" that you can see. Use saveMemory to create it.`,
@@ -325,11 +343,7 @@ export function deleteMemoryTool(actor: MemoryActor) {
     execute: async ({ title }) => {
       const trimmedTitle = title.trim();
       try {
-        const row = await getMemory({
-          scope: actorScope(actor),
-          title: trimmedTitle,
-          userId: actor.authorUserId,
-        });
+        const row = await memoryTitled(actor, trimmedTitle);
         if (!row) {
           return {
             deleted: false,
@@ -418,11 +432,7 @@ export function restoreMemoryTool(actor: MemoryActor) {
             }
             const kept = change.keptBefore;
             if (kept && kept.title.toLowerCase() === wanted) {
-              const row = await getMemory({
-                scope: actorScope(actor),
-                title: kept.title,
-                userId: actor.authorUserId,
-              });
+              const row = await memoryTitled(actor, kept.title);
               if (!row || row.createdBy !== actor.authorUserId) {
                 return {
                   restored: false,
@@ -482,11 +492,7 @@ export function attachMemoryFilesTool(actor: MemoryFilesActor) {
           summary: 'No sandbox is available this turn.',
         };
       }
-      const row = await getMemory({
-        scope: actorScope(actor),
-        title: trimmedTitle,
-        userId: actor.authorUserId,
-      });
+      const row = await memoryTitled(actor, trimmedTitle);
       if (!row) {
         return {
           attached: false,
@@ -589,11 +595,7 @@ export function restoreMemoryFilesTool(actor: MemoryFilesActor) {
           summary: 'No sandbox is available this turn.',
         };
       }
-      const row = await getMemory({
-        scope: actorScope(actor),
-        title: trimmedTitle,
-        userId: actor.authorUserId,
-      });
+      const row = await memoryTitled(actor, trimmedTitle);
       if (!row) {
         return {
           restored: false,
@@ -662,11 +664,7 @@ export function detachMemoryFilesTool(actor: MemoryActor) {
     }),
     execute: async ({ title }) => {
       const trimmedTitle = title.trim();
-      const row = await getMemory({
-        scope: actorScope(actor),
-        title: trimmedTitle,
-        userId: actor.authorUserId,
-      });
+      const row = await memoryTitled(actor, trimmedTitle);
       if (!row) {
         return {
           detached: false,

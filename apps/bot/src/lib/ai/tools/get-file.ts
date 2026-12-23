@@ -1,10 +1,13 @@
 import nodePath from 'node:path/posix';
 import type { SandboxContext } from '@repo/ai';
+import { WebClient } from '@slack/web-api';
 import { tool } from 'ai';
 import { z } from 'zod';
 import { env } from '@/env';
 import { isSlackFileHost } from '@/harness/file-host';
 import { slack } from '@/lib/chat';
+import { askerSlackToken, slackAuthorizeUrl } from '@/lib/slack-oauth';
+import { errorMessage } from '@/lib/utils/error';
 import { sanitizeFilename } from '@/lib/utils/sanitize';
 
 const SLACK_FILE_ID = /(F[A-Z0-9]{6,})/;
@@ -14,14 +17,105 @@ const DOWNLOAD_TIMEOUT_MS = 90_000;
 // The whole body is buffered on kyto's host before it goes to the sandbox.
 const MAX_FILE_BYTES = 200 * 1024 * 1024;
 
+const NOT_VISIBLE = /file_not_found|not_visible|access_denied|missing_scope/;
+const LOOKUP_TIMEOUT_MS = 30_000;
+
+type FileInfo = NonNullable<
+  Awaited<ReturnType<WebClient['files']['info']>>['file']
+>;
+
+/** A Slack file's details, and how to download it as whoever could see it. */
+async function openFile({
+  askerUserId,
+  asUserAccount,
+  currentChannelId,
+  fileId,
+}: {
+  askerUserId: string;
+  asUserAccount: boolean;
+  currentChannelId: string;
+  fileId: string;
+}): Promise<{
+  /** Opened with the asker's own account: nobody else here may see it. */
+  asAsker?: boolean;
+  headers: (url: string) => Record<string, string>;
+  info?: FileInfo;
+}> {
+  try {
+    const { file } = await slack.webClient.files.info({ file: fileId });
+    return { headers: appHeaders, info: file };
+  } catch (error) {
+    if (!NOT_VISIBLE.test(errorMessage(error))) {
+      throw error;
+    }
+  }
+  // Slack shows the app only files from channels it is in, so an image in a
+  // public channel kyto had just read was "not found" (#330). kyto's user
+  // account sees those too, but also its own DMs: only a file posted in a
+  // public channel, or in the conversation it is answering, comes from it.
+  if (slack.userAccountId) {
+    const file = await slack
+      .requireUserAccountClient()
+      .files.info({ file: fileId })
+      .then((result) => result.file)
+      .catch(() => undefined);
+    const here =
+      asUserAccount &&
+      [
+        ...(file?.channels ?? []),
+        ...(file?.groups ?? []),
+        ...(file?.ims ?? []),
+      ].includes(currentChannelId);
+    if (file && (file.is_public === true || here)) {
+      return {
+        headers: (url) => slack.userAccountFileHeaders(url),
+        info: file,
+      };
+    }
+  }
+  // Anything else is private: exactly what the ASKER can open, as them.
+  const token = await askerSlackToken(askerUserId);
+  let reason = "their Slack account isn't connected to kyto";
+  if (token) {
+    try {
+      const { file } = await new WebClient(token, {
+        timeout: LOOKUP_TIMEOUT_MS,
+      }).files.info({ file: fileId });
+      return {
+        asAsker: true,
+        headers: () => ({ Authorization: `Bearer ${token}` }),
+        info: file,
+      };
+    } catch (error) {
+      reason = errorMessage(error).includes('missing_scope')
+        ? "their connected Slack account hasn't allowed kyto to read files yet"
+        : "their own Slack account can't open it either";
+    }
+  }
+  const connect = reason.includes("can't open")
+    ? undefined
+    : slackAuthorizeUrl(askerUserId);
+  throw new Error(
+    `kyto can't open ${fileId}: it isn't in a public channel or anywhere kyto is, and ${reason}. The same id won't work on a retry.${connect ? ` They can connect it here: ${connect}` : ' Ask them to upload the file here, or check the link.'}`
+  );
+}
+
+const appHeaders = () => ({ Authorization: `Bearer ${env.SLACK_BOT_TOKEN}` });
+
 export function getFileTool({
+  askerUserId,
+  asUserAccount,
+  currentThreadId,
   getSandboxContext,
 }: {
+  askerUserId: string;
+  asUserAccount: boolean;
+  currentThreadId: string;
   getSandboxContext: () => SandboxContext | undefined;
 }) {
   return tool({
     description:
-      "Download a Slack file into the sandbox workspace so you can read it. Works for uploads, snippets, images, canvases, and any Slack file type. Accepts a Slack file URL, permalink, or file ID. Use the exact F… id from a message's `[attachments: …]` or its permalink; never guess one. For an image, give `filename` the right extension (.png, .jpg, .webp) so viewImage can open it.",
+      "Download a Slack file into the sandbox workspace so you can read it. Works for uploads, snippets, images, canvases, and any Slack file type, in this conversation, any public channel, or a private one the person asking is in (with their connected Slack account). Accepts a Slack file URL, permalink, or file ID. Use the exact F… id from a message's `[attachments: …]` or its permalink; never guess one. For an image, give `filename` the right extension (.png, .jpg, .webp) so viewImage can open it.",
     inputSchema: z.object({
       file: z
         .string()
@@ -59,14 +153,17 @@ export function getFileTool({
       timedOut.catch(() => undefined);
 
       const fileId = SLACK_FILE_ID.exec(file)?.[1];
-      const info = fileId
-        ? (
-            await Promise.race([
-              slack.webClient.files.info({ file: fileId }),
-              timedOut,
-            ])
-          ).file
-        : undefined;
+      const { asAsker, headers, info } = fileId
+        ? await Promise.race([
+            openFile({
+              askerUserId,
+              asUserAccount,
+              currentChannelId: slack.channelIdFromThreadId(currentThreadId),
+              fileId,
+            }),
+            timedOut,
+          ])
+        : { asAsker: false, headers: appHeaders, info: undefined };
       if (info?.size && info.size > MAX_FILE_BYTES) {
         throw new Error(
           `${info.name ?? file} is ${Math.round(info.size / 1024 / 1024)} MB: over getFile's ${MAX_FILE_BYTES / 1024 / 1024} MB limit.`
@@ -79,7 +176,7 @@ export function getFileTool({
       if (!url) {
         throw new Error(`Could not resolve a download URL for: ${file}`);
       }
-      // Never attach the bot token to a non-Slack host. This tool is only for
+      // Never attach a Slack token to a non-Slack host. This tool is only for
       // Slack files; use fetchUrl (or bash/curl in the sandbox) for other URLs.
       if (!isSlackFileHost(url)) {
         throw new Error(
@@ -89,13 +186,23 @@ export function getFileTool({
 
       const response = await Promise.race([
         fetch(url, {
-          headers: { Authorization: `Bearer ${env.SLACK_BOT_TOKEN}` },
+          headers: headers(url),
           signal,
         }),
         timedOut,
       ]);
       if (!response.ok) {
         throw new Error(`Failed to download Slack file: ${response.status}`);
+      }
+      // A token that can't open the file gets Slack's sign-in page, as a 200.
+      if (
+        response.headers.get('content-type')?.startsWith('text/html') &&
+        info?.mimetype !== 'text/html' &&
+        info?.filetype !== 'quip'
+      ) {
+        throw new Error(
+          `Slack answered with its sign-in page instead of ${info?.name ?? file}, so kyto can't download it.`
+        );
       }
       const bytes = new Uint8Array(
         await Promise.race([response.arrayBuffer(), timedOut])
@@ -116,7 +223,7 @@ export function getFileTool({
         mimeType: info?.mimetype,
         path,
         success: true,
-        summary: `Downloaded ${name} to ${path}.`,
+        summary: `Downloaded ${name} to ${path}.${asAsker ? ' It is from a private conversation, opened with the asker’s own account: use it to answer them, but post the file or quote it at length here only if they asked for that.' : ''}`,
       };
     },
   });

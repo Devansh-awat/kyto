@@ -12,6 +12,7 @@ import { env } from '@/env';
 import type { MessageAttachment } from '@/harness/types';
 import { slack } from '@/lib/chat';
 import logger from '@/lib/logger';
+import { parseCanvas, renderCanvas } from '@/lib/slack/canvas-markdown';
 import { mayReadChannel } from '@/lib/slack/channel-access';
 import { errorMessage } from '@/lib/utils/error';
 
@@ -63,24 +64,6 @@ export function canvasIdsIn({
   return [...ids].slice(0, MAX_CANVASES);
 }
 
-/** A canvas's HTML as plain text: one line per block, tags and entities gone. */
-export function canvasText(html: string): string {
-  return html
-    .replace(/<(?:script|style)[\s\S]*?<\/(?:script|style)>/gi, '')
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/(?:p|div|li|h[1-6]|tr|pre|blockquote)>/gi, '\n')
-    .replace(/<li[^>]*>/gi, '- ')
-    .replace(/<[^>]+>/g, '')
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&amp;/g, '&')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
-}
-
 async function readOne({
   askerUserId,
   canvasId,
@@ -119,7 +102,8 @@ async function readOne({
   if (!response.ok) {
     return `<linked_canvas id="${canvasId}">kyto could not download this canvas (${response.status}).</linked_canvas>`;
   }
-  const text = canvasText(await response.text());
+  // The same markdown canvasRead gives, so canvasEdit can match what was shown.
+  const text = renderCanvas(parseCanvas(await response.text()));
   const cut = text.length > MAX_CANVAS_CHARS;
   return [
     `<linked_canvas id="${canvasId}" title="${(file.title ?? '').replaceAll('"', "'")}" link="${file.permalink ?? ''}">`,

@@ -54,6 +54,10 @@ interface ScheduleForm {
   weekday?: number;
 }
 
+/** Whether the modal's schedule fields apply: not to an event or a single time. */
+export const hasRepeatingSchedule = ({ recurrence }: Reminder): boolean =>
+  recurrence !== 'event' && recurrence !== 'once';
+
 /** The existing schedule, as the modal's fields would express it. */
 function scheduleForm(
   reminder: Reminder | undefined,
@@ -152,11 +156,13 @@ export function buildReminderModal({
     });
   }
 
-  if (existing?.recurrence === 'event') {
+  if (existing && !hasRepeatingSchedule(existing)) {
     blocks.push({
       elements: [
         mrkdwn(
-          'This reminder fires on an event, not a schedule. Ask kyto to change what triggers it.'
+          existing.recurrence === 'once'
+            ? 'This reminder fires once. Ask kyto to change when.'
+            : 'This reminder fires on an event, not a schedule. Ask kyto to change what triggers it.'
         ),
       ],
       type: 'context',

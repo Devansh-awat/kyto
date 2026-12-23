@@ -130,6 +130,37 @@ export async function searchFlaronChannels(
   );
 }
 
+const userSearchSchema = z.looseObject({
+  data: z.array(
+    z.looseObject({
+      display_name: z.string().nullish(),
+      id: z.string(),
+      name: z.string().nullish(),
+      real_name: z.string().nullish(),
+    })
+  ),
+});
+
+/** People whose handle, display name or real name matches. Throws when down. */
+export async function searchFlaronUsers(query: string): Promise<
+  {
+    displayName?: string;
+    realName?: string;
+    userId: string;
+    userName?: string;
+  }[]
+> {
+  const { data } = userSearchSchema.parse(
+    await getJson(`/users/search?q=${encodeURIComponent(query)}`)
+  );
+  return data.map((user) => ({
+    displayName: user.display_name || undefined,
+    realName: user.real_name || undefined,
+    userId: user.id,
+    userName: user.name || undefined,
+  }));
+}
+
 const userSchema = z.looseObject({
   data: z
     .looseObject({

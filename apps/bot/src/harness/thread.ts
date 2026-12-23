@@ -188,12 +188,11 @@ export class ThreadHandle {
 
     // From kyto's own USER account instead of the app: same scrubbing and
     // broadcast strip above, only the sender differs. A user post cannot wear
-    // a custom name/icon, and has no file path — both are refused, not
-    // silently dropped, so a caller never believes something went out that
-    // didn't.
-    if (post.fromUserAccount && (post.files?.length || post.username)) {
+    // a custom name/icon: refused, not silently dropped, so a caller never
+    // believes something went out that didn't.
+    if (post.fromUserAccount && post.username) {
       throw new Error(
-        "A post from kyto's user account cannot carry files or a custom identity."
+        "A post from kyto's user account cannot carry a custom identity."
       );
     }
     const client = post.fromUserAccount
@@ -201,7 +200,7 @@ export class ThreadHandle {
       : this.adapter.webClient;
 
     if (post.files?.length) {
-      return await this.postFiles({ channel, post, threadTs });
+      return await this.postFiles({ channel, client, post, threadTs });
     }
 
     const markdown = post.markdown?.slice(0, MARKDOWN_BLOCK_MAX);
@@ -290,17 +289,19 @@ export class ThreadHandle {
 
   private async postFiles({
     channel,
+    client,
     post,
     threadTs,
   }: {
     channel: string;
+    /** The app, or kyto's user account in a conversation only it is in (#408). */
+    client: SlackHarness['webClient'];
     post: PostContent;
     threadTs: string;
   }): Promise<SentMessage> {
     // Slack's external upload, by hand rather than filesUploadV2: that one
     // wants the whole file as a Buffer, and a sandbox file goes up from the
     // sandbox itself (`send`), never through kyto's heap.
-    const client = this.adapter.webClient;
     const uploaded: { id: string; title: string }[] = [];
     for (const file of post.files ?? []) {
       const length = 'data' in file ? file.data.byteLength : file.size;
@@ -337,11 +338,7 @@ export class ThreadHandle {
       ...(post.markdown ? { initial_comment: post.markdown } : {}),
       ...(threadTs ? { thread_ts: threadTs } : {}),
     });
-    return this.sent({
-      client: this.adapter.webClient,
-      raw: result,
-      ts: '',
-    });
+    return this.sent({ client, raw: result, ts: '' });
   }
 
   private sent({
@@ -528,29 +525,6 @@ export class ThreadHandle {
   }
 
   /** Schedule a one-time message via Slack's native chat.scheduleMessage. */
-  async schedule(
-    content: PostContent | string,
-    { postAt }: { postAt: Date }
-  ): Promise<void> {
-    const { channel, threadTs } = this.location;
-    const raw: PostContent =
-      typeof content === 'string' ? { markdown: content } : content;
-    // Same deny-by-default as `post`. Today's only caller schedules into the
-    // requester's own DM, so nothing here can currently notify a channel — but
-    // `post`'s own history is that the paths which forgot the strip were the
-    // ones nobody thinks of as "the model talking", and a scheduled message is
-    // exactly that shape.
-    const post = scrub(raw.allowBroadcast ? raw : stripBroadcasts(raw));
-    const markdown = post.markdown?.slice(0, MARKDOWN_BLOCK_MAX);
-    await this.adapter.webClient.chat.scheduleMessage({
-      ...(markdown ? { blocks: markdownBlocks(markdown) as never } : {}),
-      channel,
-      post_at: Math.floor(postAt.getTime() / 1000),
-      text: (post.fallbackText ?? post.markdown ?? '').replace(/<\/?u>/gi, ''),
-      ...(threadTs ? { thread_ts: threadTs } : {}),
-    });
-  }
-
   async fetchMetadata(): Promise<ChannelMetadata> {
     const { channel } = this.location;
     const info = await this.adapter.webClient.conversations.info({ channel });

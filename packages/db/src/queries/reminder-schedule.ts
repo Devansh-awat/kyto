@@ -10,7 +10,8 @@ export type ReminderSchedule =
   | { recurrence: 'daily'; timeOfDayMinutes: number }
   | { recurrence: 'weekly'; timeOfDayMinutes: number; weekday: number }
   | { recurrence: 'cron'; cronExpression: string; timezone: string }
-  | { recurrence: 'event' };
+  | { recurrence: 'event' }
+  | { recurrence: 'once'; at: Date };
 
 // An event reminder's next "run" is whenever its event happens; this keeps it
 // out of every due-reminder query.
@@ -20,6 +21,12 @@ export const EVENT_REMINDER_NEXT_RUN = new Date('9999-12-31T00:00:00Z');
 export function computeNextRun(schedule: ReminderSchedule, from: Date): Date {
   if (schedule.recurrence === 'event') {
     return EVENT_REMINDER_NEXT_RUN;
+  }
+  if (schedule.recurrence === 'once') {
+    if (schedule.at <= from) {
+      throw new Error('That one-time reminder is in the past.');
+    }
+    return schedule.at;
   }
   if (schedule.recurrence === 'cron') {
     const next = new Cron(schedule.cronExpression, {

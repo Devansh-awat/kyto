@@ -10,6 +10,8 @@ export interface Author {
   pronouns?: string;
   /** Their Slack profile's IANA timezone. */
   timezone?: string;
+  /** Their Slack profile's title line ("Fraud Squad", "Gap Year @ …"). */
+  title?: string;
   userId: string;
   userName: string;
 }

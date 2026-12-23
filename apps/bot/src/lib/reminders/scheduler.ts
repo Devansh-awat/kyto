@@ -14,17 +14,14 @@ import { runReminderBash } from '@/lib/reminders/bash';
 import { reminderChannelRefusal } from '@/lib/reminders/channel';
 import { errorMessage } from '@/lib/utils/error';
 
-// Recurring reminders are Kyto's own durable side effect — same precedent as
-// static site hosting and the opt-in allowlist. A single setInterval loop on
-// the always-on systemd process is sufficient; Slack's own chat.scheduleMessage
-// API (used by the one-time `scheduleReminder` tool) only supports a single
-// future timestamp, not recurrence, so recurring reminders are driven here.
-const POLL_INTERVAL_MS = 30_000;
+// Every reminder, one-time ones included, is a row of kyto's own that this loop
+// fires. One-time ones used to be Slack's chat.scheduleMessage, which kyto could
+// then neither list nor cancel (#336). Often enough that "in a minute" is.
+const POLL_INTERVAL_MS = 10_000;
 
-// A reminder is only advanced to its next run AFTER it fires, and a 'bash' or
-// 'agent' fire can take minutes (it may queue on its thread's sandbox lock, or
-// run a whole tool loop). Every 30s poll in that window would see the same row
-// still due and start it again. So a reminder already in flight is skipped.
+// A 'bash' or 'agent' fire can take minutes (it may queue on its thread's
+// sandbox lock, or run a whole tool loop), and its row can come due again in
+// that window. A reminder already in flight is skipped.
 const inFlight = new Set<string>();
 
 const POST_RETRY_DELAYS_MS = [0, 2000, 8000];
@@ -71,7 +68,7 @@ async function notifyFailure({
   try {
     const dm = await bot.openDM(reminder.userId);
     await dm.post({
-      markdown: `_your ${reminder.kind} reminder${where} couldn't run this time, so nothing was posted. it'll try again on its next run, and you can edit or pause it from my app home_
+      markdown: `_your ${reminder.kind} reminder${where} couldn't run this time, so nothing was posted. ${reminder.recurrence === 'once' ? 'it was a one-time reminder, so ask me again to set a new one' : "it'll try again on its next run, and you can edit or pause it from my app home"}_
 > ${preview.replace(/\n/g, ' ')}
 
 _what went wrong:_ ${errorMessage(error).slice(0, FAILURE_ERROR_CHARS)}`,
@@ -80,6 +77,31 @@ _what went wrong:_ ${errorMessage(error).slice(0, FAILURE_ERROR_CHARS)}`,
     logger.error(
       { err: errorMessage(dmError), reminderId: reminder.id },
       '[reminders] failure DM failed'
+    );
+  }
+}
+
+/** A reminder that couldn't be posted in its channel, sent to its creator instead. */
+async function deliverByDm({
+  bot,
+  markdown,
+  reason,
+  reminder,
+}: {
+  bot: Chat;
+  markdown: string;
+  reason: string;
+  reminder: Reminder;
+}): Promise<void> {
+  try {
+    const dm = await bot.openDM(reminder.userId);
+    await dm.post({
+      markdown: `_i couldn't post your reminder in <#${reminder.channelId}> (${reason}), so here it is:_\n\n${markdown}`,
+    });
+  } catch (error) {
+    logger.error(
+      { err: errorMessage(error), reminderId: reminder.id },
+      '[reminders] reminder fallback DM failed'
     );
   }
 }
@@ -139,8 +161,16 @@ async function runReminder({
         { reminderId: stored.id, refusal },
         '[reminders] channel no longer allowed; not run'
       );
-      // Not for an event reminder: a busy channel would DM on every event.
-      if (stored.recurrence !== 'event') {
+      if (stored.recurrence === 'once' && stored.kind === 'message') {
+        // There is no next run to try again on: the reminder itself matters.
+        await deliverByDm({
+          bot,
+          markdown: stored.text,
+          reason: refusal,
+          reminder: stored,
+        });
+      } else if (stored.recurrence !== 'event') {
+        // Not for an event reminder: a busy channel would DM on every event.
         await notifyFailure({
           bot,
           error: new Error(refusal),
@@ -239,17 +269,12 @@ async function runReminder({
   // A channel post can fail for good (kyto was removed, the channel was
   // archived); tell the creator instead of losing the reminder silently.
   if (reminder.channelId) {
-    try {
-      const dm = await bot.openDM(reminder.userId);
-      await dm.post({
-        markdown: `_i couldn't post your reminder in <#${reminder.channelId}> (${errorMessage(lastError)}), so here it is:_\n\n${markdown}`,
-      });
-    } catch (error) {
-      logger.error(
-        { err: errorMessage(error), reminderId: reminder.id },
-        '[reminders] reminder fallback DM failed'
-      );
-    }
+    await deliverByDm({
+      bot,
+      markdown,
+      reason: errorMessage(lastError),
+      reminder,
+    });
   }
 }
 

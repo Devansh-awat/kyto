@@ -50,10 +50,6 @@ const MAX_HISTORY_MESSAGES = 20_000;
 // first walk. Past it the fetch stops short of the end — logged, because the
 // replay window would then not be the live conversation.
 const MAX_HISTORY_PAGES = 20;
-// How far back to re-anchor when even that budget does not reach the end of the
-// thread. Short enough to always reach the newest message, long enough that the
-// replay window is still full.
-const RECENT_WINDOW_SECONDS = 7 * 24 * 60 * 60;
 // The app's Slack handle is `kyto2`; label its own authored messages as kyto
 // so it doesn't think someone else spoke (mirrors the
 // same special-case in annotateMentions).
@@ -77,13 +73,6 @@ function readThread({
       ...(oldest ? { oldest } : {}),
     })
     .catch(() => undefined);
-}
-
-/** A Slack ts a week before the message being answered. */
-function recentAnchor(messageId: string): string {
-  const at = Number(messageId);
-  const from = Number.isFinite(at) ? at : Date.now() / 1000;
-  return (from - RECENT_WINDOW_SECONDS).toFixed(6);
 }
 
 function authorLabel(message: Message): string {
@@ -358,30 +347,17 @@ export async function buildPrompt(
   let coveredCount = 1;
   let lastRequestTokens: number | undefined;
   if (thread && threadRead) {
-    const [focusState, { measured, stored, fetched: firstRead }] = threadRead;
+    const [focusState, { fetched, measured, stored }] = threadRead;
     lastRequestTokens = measured?.inputTokens;
-    let fetched = firstRead;
-    // A cursor left over means the walk ran out of budget BEFORE the end of the
-    // thread — so what we hold is a middle slice, and replaying its last 100
-    // messages would hand the model a conversation from months ago as if it
-    // were live. A real thread hit this: 25,000+ messages. Re-anchor near now,
-    // which always reaches the end, and give up on compaction for this turn
-    // rather than fold a slice that does not join onto the stored digest.
-    let contiguous = true;
-    if (fetched?.nextCursor) {
-      const recent = await readThread({
-        asUserAccount,
-        oldest: recentAnchor(message.id),
-        threadId: thread.id,
-      });
+    // A cursor left over means the oldest part was not read (one real thread
+    // has 25,000+ messages). What is held is the newest part, so it is replayed;
+    // it just doesn't join onto the stored digest, so no compaction this turn.
+    const contiguous = !fetched?.nextCursor;
+    if (!contiguous) {
       logger.warn(
         { threadId: thread.id },
         '[prompt] thread is longer than the history ceiling; reading only recent messages'
       );
-      if (recent) {
-        fetched = recent;
-        contiguous = false;
-      }
     }
     // A message that was ONLY flags changed settings and never got a turn;
     // with the flags taken off (renderMessage) it would be an empty line.

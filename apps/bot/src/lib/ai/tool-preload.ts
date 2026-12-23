@@ -38,7 +38,7 @@ const GROUPS = {
   canvases: {
     question:
       'Does it ask to read, create, edit or list a Slack canvas? A link to a canvas the message wants opened counts.',
-    tools: ['canvasRead', 'canvasWrite', 'canvasList'],
+    tools: ['canvasRead', 'canvasEdit', 'canvasWrite', 'canvasList'],
   },
   channelAdmin: {
     question:

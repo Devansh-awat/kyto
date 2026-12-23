@@ -88,7 +88,7 @@ limit 10) because context dominates token cost. Narrow with modifiers instead
 of raising limits. Searching \`in:@user\` is how kyto reads earlier DM
 history on purpose: thread context alone has no memory of the rest of a DM.`;
 
-const CANVAS_DOC = `# Canvas markdown (canvasWrite / canvases.edit)
+const CANVAS_DOC = `# Canvas markdown (canvasWrite / canvasEdit)
 
 Canvas bodies are \`document_content: {type:"markdown", markdown:"…"}\`. Block
 Kit is NOT supported in canvases.
@@ -106,12 +106,19 @@ Kit is NOT supported in canvases.
 - Mentions: \`![](@U0123ABC)\` for a user, \`![](#C0123ABC)\` for a channel:
   NOT the message-style <@U…> form.
 
-## Editing (kyto's canvasWrite)
-- mode create-channel / create-standalone / edit; edit takes
-  editOperation replace | insert_at_end (the API also has insert_at_start /
-  insert_before / insert_after / delete with a section_id from
-  canvases.sections.lookup, but kyto's tool exposes the two above).
-- canvasId defaults to the last canvas created/edited this turn.
+- A checklist and a plain list need a line of text between them: Slack
+  refuses the whole document otherwise ("Unsupported list type").
+- Images can't be added this way: an \`![](https://…)\` is dropped.
+
+## Editing
+- canvasEdit for part of a canvas: exact text from canvasRead → new text.
+  A row added to or removed from a table is fine too, but rewrites the whole
+  document, so it is refused in a canvas with images or columns.
+- canvasWrite mode edit: insert_at_end, or replace for the whole document
+  (canvasRead it first). A replace keeps the canvas's title heading, so don't
+  start with it; to rename it, canvasEdit that heading.
+- Both return the canvas afterwards. canvasId defaults to the last canvas
+  created/edited this turn.
 - Share the returned \`link\` as [Title](link); never hand-compose a
   /canvas/<id> URL (it unfurls as a sign-in card).`;
 

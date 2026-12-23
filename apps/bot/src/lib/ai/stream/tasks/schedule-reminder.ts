@@ -19,7 +19,7 @@ export const scheduleReminder: TaskRendererEntry = {
       };
     }
     return {
-      output: `Scheduled for ${text(output, 'scheduledFor') ?? text(output, 'userId') ?? 'later'}.`,
+      output: `Scheduled for ${text(output, 'scheduledFor') ?? 'later'}.`,
       title: 'Scheduled reminder',
     };
   },

@@ -18,6 +18,8 @@ export const reminderRecurrence = pgEnum('reminder_recurrence', [
   // Fires on something happening rather than at a time (`trigger` below); its
   // `nextRunAt` sits in the far future so the time scheduler never picks it.
   'event',
+  // Fires once at `nextRunAt`, then goes inactive (#336).
+  'once',
 ]);
 
 export type ReminderRecurrence = (typeof reminderRecurrence.enumValues)[number];

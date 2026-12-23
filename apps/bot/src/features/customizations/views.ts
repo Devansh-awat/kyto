@@ -79,6 +79,9 @@ function describeReminderSchedule(reminder: Reminder): string {
         : '';
     return `${EVENT_SOURCE_LABELS[trigger?.source ?? ''] ?? 'on an event'}${where}`;
   }
+  if (reminder.recurrence === 'once') {
+    return 'once';
+  }
   if (reminder.recurrence === 'cron') {
     return `cron ${reminder.cronExpression} (${reminder.timezone ?? 'UTC'})`;
   }
@@ -907,14 +910,14 @@ export function buildHomeView({
         type: 'button',
       },
       text: mrkdwn(
-        '*Reminders*\nRecurring reminders you created, plus any you were named an editor of. Agent jobs can be made and edited here; for the other kinds, ask kyto.'
+        '*Reminders*\nReminders you created, plus any you were named an editor of. Agent jobs can be made and edited here; for the other kinds, ask kyto.'
       ),
       type: 'section',
     }
   );
   if (reminders.length === 0) {
     blocks.push({
-      elements: [mrkdwn('_No recurring reminders._')],
+      elements: [mrkdwn('_No reminders._')],
       type: 'context',
     });
   }

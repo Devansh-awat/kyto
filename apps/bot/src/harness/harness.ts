@@ -124,7 +124,8 @@ function observePosts({
 // for more is not an error, it just silently returns fewer — so paging a long
 // thread with a bigger number costs the same calls and looks like it worked.
 const SLACK_MAX_PAGE = 1000;
-const BACKWARD_MIN_PAGE = 200;
+const MS_PER_SECOND = 1000;
+const SECONDS_PER_DAY = 86_400;
 // The page budget of a thread refresh, the same as the prompt's own read.
 const CACHED_THREAD_MAX_PAGES = 20;
 const SLACK_FILE_HOST = 'files.slack.com';
@@ -579,6 +580,20 @@ export class SlackHarness {
   }
 
   /** The user-account client, or a clear error when no session is set. */
+  /**
+   * What downloads a file as kyto's user account. The session is a whole
+   * account, so only ever for Slack's own file host.
+   */
+  userAccountFileHeaders(url: string): Record<string, string> {
+    if (!this.userAccountHeaders) {
+      throw new Error("kyto's user-account session is not configured.");
+    }
+    if (new URL(url).hostname !== SLACK_FILE_HOST) {
+      throw new Error(`Not a Slack file: ${url}`);
+    }
+    return this.userAccountHeaders;
+  }
+
   requireUserAccountClient(): WebClient {
     if (!this.userAccountClient) {
       throw new Error("kyto's user-account session is not configured.");
@@ -684,12 +699,14 @@ export class SlackHarness {
       return asBot;
     }
     // A file posted where only kyto's user account is (its DMs): the bot token
-    // gets Slack's sign-in page. Only ever to Slack's file host — the session
-    // is a whole account.
+    // gets Slack's sign-in page.
     if (new URL(url).hostname !== SLACK_FILE_HOST) {
       return null;
     }
-    return await this.fetchFile({ headers: this.userAccountHeaders, url });
+    return await this.fetchFile({
+      headers: this.userAccountFileHeaders(url),
+      url,
+    });
   }
 
   private async fetchFile({
@@ -738,6 +755,28 @@ export class SlackHarness {
     return lookup;
   }
 
+  /** A name already looked up, never a request: for lists of many people. */
+  knownUserName(userId: string): string | undefined {
+    const name = this.userCache.get(userId)?.author.userName;
+    return name === userId ? undefined : name;
+  }
+
+  /** People already looked up whose name contains `query`. */
+  knownUsers(
+    query: string
+  ): { displayName: string; realName?: string; userId: string }[] {
+    return [...this.userCache.values()]
+      .map(({ author }) => author)
+      .filter(({ fullName, userName }) =>
+        `${userName}\n${fullName ?? ''}`.toLowerCase().includes(query)
+      )
+      .map(({ fullName, userId, userName }) => ({
+        displayName: userName,
+        realName: fullName,
+        userId,
+      }));
+  }
+
   private async lookUpUser(userId: string): Promise<Author> {
     let author: Author = {
       isMe: userId === this.botUserId || userId === this.userAccountId,
@@ -754,6 +793,7 @@ export class SlackHarness {
         // Rendered inline wherever the user is named, so kyto never guesses.
         pronouns: user?.profile?.pronouns || undefined,
         timezone: user?.tz || undefined,
+        title: user?.profile?.title || undefined,
         userId,
         // Slack's own order: display name, else real name. `name` is the
         // handle — a bot's is often `june2` while it shows as "June".
@@ -787,15 +827,12 @@ export class SlackHarness {
   }
 
   /**
-   * Thread history, oldest first within the returned slice. The default
-   * `backward` direction keeps the NEWEST `limit` messages (following cursors
-   * to the end of the thread, bounded); `forward` returns the first page.
+   * A thread's (or a one-conversation channel's) NEWEST `limit` messages, oldest
+   * first, with a thread's first message always in front of them.
    *
-   * `oldest` starts the walk at a Slack ts instead of the top of the thread,
-   * which is what makes reading "everything since X" cheap: Slack can only page
-   * a thread FORWARD, so without it the cost of reaching the newest message is
-   * the whole thread every time. A returned `nextCursor` means the page budget
-   * ran out before the end — the caller did NOT get the tail.
+   * `oldest`/`latest` bound the read by Slack ts. A returned `nextCursor` means
+   * older messages in those bounds were NOT read: the page budget ran out, or
+   * `limit` was reached first.
    */
   async fetchMessages(
     threadId: string,
@@ -803,9 +840,9 @@ export class SlackHarness {
       asUserAccount = false,
       cached = false,
       cursor,
-      direction = 'backward',
+      latest,
       limit = 100,
-      maxPages,
+      maxPages = 10,
       oldest,
     }: {
       /**
@@ -823,21 +860,14 @@ export class SlackHarness {
        */
       cached?: boolean;
       cursor?: string;
-      direction?: 'backward' | 'forward';
+      latest?: string;
       limit?: number;
       maxPages?: number;
       oldest?: string;
     } = {}
   ): Promise<{ messages: Message[]; nextCursor?: string }> {
     const { channel, threadTs } = this.decodeThreadId(threadId);
-    const pages = maxPages ?? (direction === 'backward' ? 10 : 1);
-    // A backward walk keeps only the last `limit`, so its page size is not
-    // `limit`: ten pages of 10 stopped 100 messages in, and a poll for the
-    // newest replies of a long thread got the old ones (#84).
-    const pageSize = Math.min(
-      Math.max(limit, direction === 'backward' ? BACKWARD_MIN_PAGE : 1),
-      SLACK_MAX_PAGE
-    );
+    const pageSize = Math.min(limit, SLACK_MAX_PAGE);
     let raw: RawSlackMessage[] = [];
     let nextCursor = cursor;
     const client = asUserAccount
@@ -849,19 +879,17 @@ export class SlackHarness {
       // over means messages between `oldest` and the newest page were never
       // read, which callers take the same way as an unfinished thread walk.
       const walk = async (reader: WebClient) => {
-        for (let page = 0; page < pages; page += 1) {
+        for (let page = 0; page < maxPages; page += 1) {
           const result = await reader.conversations.history({
             channel,
             ...(nextCursor ? { cursor: nextCursor } : {}),
+            ...(latest ? { latest } : {}),
             ...(oldest ? { oldest } : {}),
             limit: pageSize,
           });
           raw = raw.concat((result.messages ?? []) as RawSlackMessage[]);
           nextCursor = result.response_metadata?.next_cursor || undefined;
-          if (
-            !nextCursor ||
-            (direction === 'backward' && raw.length >= limit)
-          ) {
+          if (!nextCursor || raw.length >= limit) {
             break;
           }
         }
@@ -870,35 +898,42 @@ export class SlackHarness {
         ? walk(client)
         : this.readPublicChannel({ channel, read: walk }));
       raw.reverse();
-      raw = direction === 'backward' ? raw.slice(-limit) : raw.slice(0, limit);
       return {
-        messages: await this.hydrateMessages(raw, channel),
+        messages: await this.hydrateMessages(raw.slice(-limit), channel),
         // Without `oldest` the newest `limit` is everything asked for.
         nextCursor: oldest ? nextCursor : undefined,
       };
     }
-    const useCache =
-      cached && !asUserAccount && !cursor && direction === 'backward';
+    // The thread's first message, then the newest `limit` of the rest.
+    const newest = (all: RawSlackMessage[]): RawSlackMessage[] => {
+      const root = all.find(({ ts }) => ts === threadTs);
+      const rest = all.filter(({ ts }) => ts !== threadTs).slice(-limit);
+      return root ? [root, ...rest] : rest;
+    };
+    const useCache = cached && !asUserAccount && !cursor && !latest;
     const held = useCache
       ? this.threadCache.get({ key: `${channel}:${threadTs}`, oldest })
       : undefined;
     if (held) {
-      this.readThreadIntoCache({ channel, oldest, pages, threadTs }).catch(
-        () => undefined
-      );
-      return {
-        messages: await this.hydrateMessages(held.slice(-limit), channel),
-      };
+      this.readThreadIntoCache({
+        channel,
+        oldest,
+        pages: maxPages,
+        threadTs,
+      }).catch(() => undefined);
+      return { messages: await this.hydrateMessages(newest(held), channel) };
     }
     const replies = (reader: WebClient) =>
       this.readReplies({
         channel,
         client: reader,
         cursor,
+        latest,
         oldest,
-        pages,
+        pages: maxPages,
         pageSize,
         threadTs,
+        want: limit,
       });
     ({ nextCursor, raw } = asUserAccount
       ? await replies(client)
@@ -908,14 +943,16 @@ export class SlackHarness {
           // answer is for a channel whose events the app no longer gets.
           read: (reader, asAccount) =>
             useCache && !asAccount
-              ? this.readThreadIntoCache({ channel, oldest, pages, threadTs })
+              ? this.readThreadIntoCache({
+                  channel,
+                  oldest,
+                  pages: maxPages,
+                  threadTs,
+                })
               : replies(reader),
         }));
-    if (direction === 'backward') {
-      raw = raw.slice(-limit);
-    }
     return {
-      messages: await this.hydrateMessages(raw, channel),
+      messages: await this.hydrateMessages(newest(raw), channel),
       nextCursor,
     };
   }
@@ -1027,40 +1064,65 @@ export class SlackHarness {
     }
   }
 
-  private async readReplies({
+  /**
+   * A thread's raw messages, oldest first. Slack pages a thread NEWEST first
+   * (each page oldest-first inside, and led by the thread's first message)
+   * unless only `oldest` is given, when it pages forward; measured 2026-12-23.
+   * Taken for forward paging, a thread past one page came back in the wrong
+   * order and "the newest 40" were from hours earlier (#84). So `latest` always
+   * goes along, and the pages are put in order here.
+   */
+  async readReplies({
     channel,
     client,
     cursor,
+    latest,
     oldest,
     pages,
     pageSize,
     threadTs,
+    want = Number.POSITIVE_INFINITY,
   }: {
     channel: string;
     client: WebClient;
     cursor?: string;
+    latest?: string;
     oldest: string | undefined;
     pages: number;
     pageSize: number;
     threadTs: string;
+    /** Stop once this many replies are in; the rest are older. */
+    want?: number;
   }): Promise<{ nextCursor?: string; raw: RawSlackMessage[] }> {
-    let raw: RawSlackMessage[] = [];
+    const byTs = new Map<string, RawSlackMessage>();
     let nextCursor = cursor;
+    // A day ahead, so a clock behind Slack's never hides the newest message.
+    const until =
+      latest ?? (Date.now() / MS_PER_SECOND + SECONDS_PER_DAY).toFixed(6);
     for (let page = 0; page < pages; page += 1) {
       const result = await client.conversations.replies({
         channel,
         ...(nextCursor ? { cursor: nextCursor } : {}),
+        inclusive: latest !== undefined,
+        latest: until,
         ...(oldest ? { oldest } : {}),
         limit: pageSize,
         ts: threadTs,
       });
-      raw = raw.concat((result.messages ?? []) as RawSlackMessage[]);
+      for (const message of (result.messages ?? []) as RawSlackMessage[]) {
+        if (message.ts) {
+          byTs.set(message.ts, message);
+        }
+      }
       nextCursor = result.response_metadata?.next_cursor || undefined;
-      if (!nextCursor) {
+      if (!nextCursor || byTs.size > want) {
         break;
       }
     }
-    return { nextCursor, raw };
+    return {
+      nextCursor,
+      raw: [...byTs.values()].sort((a, b) => Number(a.ts) - Number(b.ts)),
+    };
   }
 
   /** Top-level channel history, newest first (Slack's native order). */
@@ -1146,6 +1208,21 @@ export class SlackHarness {
           rootMessage,
         };
       }),
+    };
+  }
+
+  /** Messages read with someone else's client, as kyto's own. */
+  async readWith({
+    channel,
+    read,
+  }: {
+    channel: string;
+    read: () => Promise<{ nextCursor?: string; raw: unknown[] }>;
+  }): Promise<{ messages: Message[]; nextCursor?: string }> {
+    const { nextCursor, raw } = await read();
+    return {
+      messages: await this.hydrateMessages(raw as RawSlackMessage[], channel),
+      nextCursor,
     };
   }
 
