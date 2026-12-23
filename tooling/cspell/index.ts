@@ -31,6 +31,11 @@ export default defineConfig({
   ],
   words: [
     'FNCTX',
+    'Obay',
+    'UKYTO',
+    'onextwo',
+    'sglang',
+    'unshown',
     'GHES',
     'ephemerals',
     'esac',
