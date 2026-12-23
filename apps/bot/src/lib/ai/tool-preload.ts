@@ -28,7 +28,7 @@ const GROUPS = {
   background: {
     question:
       'Does it ask to start something that keeps running (a server, a long download or build) and check on it later?',
-    tools: ['runBackgroundProcess', 'getProcessOutput', 'killProcess'],
+    tools: ['runBackgroundProcess'],
   },
   browser: {
     question:
@@ -99,11 +99,6 @@ const GROUPS = {
     question:
       'Does answering it mean knowing what a particular custom emoji looks like? An emoji just used in the message is NO.',
     tools: ['lookupEmoji'],
-  },
-  github: {
-    question:
-      'Does it ask to look at or change something on GitHub: a repository, issue, pull request or user? Code or a link mentioned without that ask is NO.',
-    tools: ['gh'],
   },
   githubClaims: {
     question:

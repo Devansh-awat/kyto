@@ -10,12 +10,13 @@ Answer from this, in your own voice, sized to the question: "what can you do" ge
 ## Talking to kyto
 
 - **Ping kyto on a thread's first message** and it follows that thread: later replies there reach it without a ping. It still stays quiet when people are talking to each other, not to it.
-- **A ping in a reply** gets that one answer; kyto doesn't follow the thread unless asked to join it.
+- **A ping in a reply** gets that one answer; kyto doesn't follow the thread unless asked to join it. If that answer ends on a question, the person it asked can reply without a ping for 30 minutes.
 - **DMs** are always for kyto.
 - **Group pings** (`@here`, `@channel`, a user group) without kyto named are ignored.
 - **`##`, `;;` or `aside ##`** at the start of a message: kyto never sees it, not even as context.
 - **`<>`** at the start: kyto keeps it as context but answers only if it is pinged in that message.
-- **A message sent while kyto is working** is folded into what it's doing if it's from the same person, and only interrupts if it's meant for kyto. `!stop` stops it outright.
+- **A message sent while kyto is working** is read as soon as the current step finishes, and kyto then does both. Only the person who asked can cancel or change their task. `!stop` stops it outright.
+- **On a long task** kyto posts a short update after about 3, 6 and 12 minutes, then every 15. Ask it to work quietly and it won't.
 - **Opt-in**: in a workspace that gates kyto, the first ping shows an opt-in card; accepting answers the question that was asked.
 
 ## Commands (typed as a message, never cost a model call)

@@ -1,6 +1,7 @@
 import { tool } from 'ai';
 import { z } from 'zod';
 import type { ThreadHandle as Thread } from '@/harness/thread';
+import { forgetAwaited } from '@/lib/agent/awaited-reply';
 
 export function leaveThreadTool({ thread }: { thread: Thread }) {
   return tool({
@@ -10,6 +11,7 @@ export function leaveThreadTool({ thread }: { thread: Thread }) {
     execute: async () => {
       await thread.setState({ respondOnThreadMessages: false });
       await thread.unsubscribe();
+      forgetAwaited(thread.id);
       return {
         left: true,
         summary:

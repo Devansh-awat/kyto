@@ -42,8 +42,8 @@ export async function offerOptIn({
   thread,
   user,
 }: {
-  /** Runs the message that was gated, once they accept. */
-  replay: () => Promise<void>;
+  /** Runs the message that was gated, once they accept; none if it asked nothing. */
+  replay?: () => Promise<void>;
   thread: ThreadHandle;
   user: Author;
 }): Promise<void> {
@@ -56,7 +56,9 @@ export async function offerOptIn({
       pendingAsks.delete(key);
     }
   }
-  pendingAsks.set(askKey(user.userId, thread.id), { at: now, replay });
+  if (replay) {
+    pendingAsks.set(askKey(user.userId, thread.id), { at: now, replay });
+  }
   try {
     // Posted as a visible in-thread reply (not ephemeral): an un-opted-in user
     // should clearly see the prompt — and so should others in the thread, the
@@ -75,7 +77,7 @@ export async function offerOptIn({
         },
         {
           text: mrkdwn(
-            "tap below to opt in and i'll answer what you just asked. i can add you to the terms channel, or you can opt in without joining it."
+            `tap below to opt in${replay ? " and i'll answer what you just asked" : ''}. i can add you to the terms channel, or you can opt in without joining it.`
           ),
           type: 'section',
         },

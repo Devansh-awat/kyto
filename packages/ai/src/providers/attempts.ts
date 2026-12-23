@@ -87,6 +87,10 @@ export const MAX_OUTPUT_TOKENS = 8000;
 // (2026-10-11). An attempt at `high` gets room for both (owner's call
 // 2026-10-16, when `high` joined the effort draw).
 export const HIGH_EFFORT_MAX_OUTPUT_TOKENS = 16_000;
+// The gateway doesn't project the worst case the way Hack Club does, and every
+// step cut at 8000 in a week of logs was one of its (owner's call 2026-12-23,
+// #73): thinking alone filled the cap and nothing was said.
+export const VERCEL_MAX_OUTPUT_TOKENS = 12_000;
 
 /** Build a HackClub attempt for any model id. */
 export function catalogAttempt(model: string): ModelAttempt {

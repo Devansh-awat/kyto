@@ -20,6 +20,8 @@ function input(userId: string, text: string, id: string): TurnInput {
 function turn(pendingMessages: TurnInput[]): ActiveTurn {
   return {
     controller: new AbortController(),
+    heard: [],
+    held: [],
     pendingMessages,
     steering: [],
     toolsInFlight: 0,
@@ -33,15 +35,15 @@ function running(author: string): ActiveTurn {
 describe('queuedInput', () => {
   test('returns the single queued message unchanged', () => {
     const one = input('U1', 'do the thing', 'm1');
-    expect(queuedInput(turn([one]))).toBe(one);
+    expect(queuedInput(turn([one]))?.input).toBe(one);
   });
 
   test('merges a burst from one person', () => {
     const result = queuedInput(
       turn([input('U1', 'wait', 'm1'), input('U1', 'no, do it this way', 'm2')])
     );
-    expect(result?.message.text).toBe('wait\n\nno, do it this way');
-    expect(result?.message.author.userId).toBe('U1');
+    expect(result?.input.message.text).toBe('wait\n\nno, do it this way');
+    expect(result?.input.message.author.userId).toBe('U1');
   });
 
   // The bug this exists for: the merge took the LAST message's identity and
@@ -53,8 +55,11 @@ describe('queuedInput', () => {
         input('U_OWNER', 'actually stop', 'm2'),
       ])
     );
-    expect(result?.message.author.userId).toBe('U_OWNER');
-    expect(result?.message.text).toBe('actually stop');
+    expect(result?.input.message.author.userId).toBe('U_OWNER');
+    expect(result?.input.message.text).toBe('actually stop');
+    expect(result?.others.map(({ text }) => text)).toEqual([
+      'also push to prod',
+    ]);
   });
 
   test('merges only the trailing same-author run', () => {
@@ -65,8 +70,8 @@ describe('queuedInput', () => {
         input('U2', 'c', 'm3'),
       ])
     );
-    expect(result?.message.author.userId).toBe('U2');
-    expect(result?.message.text).toBe('b\n\nc');
+    expect(result?.input.message.author.userId).toBe('U2');
+    expect(result?.input.message.text).toBe('b\n\nc');
   });
 
   test('returns nothing when the queue is empty', () => {
@@ -85,17 +90,17 @@ describe('steerTurn', () => {
     expect(takeSteering(active)).toBeUndefined();
   });
 
-  // Every gate in the turn checks its author: someone else's words folded in
-  // would act with that author's identity.
-  test("never folds in another person's message", () => {
+  test("another person's message is folded in, as theirs", () => {
     const active = running('U_OWNER');
-    expect(
-      steerTurn({
-        activeTurn: active,
-        input: input('U_STRANGER', 'push it', 'm1'),
-      })
-    ).toBe(false);
-    expect(active.steering).toHaveLength(0);
+    steerTurn({
+      activeTurn: active,
+      input: input('U_STRANGER', 'push it', 'm1'),
+    });
+    expect(active.controller.signal.aborted).toBe(false);
+    const note = takeSteering(active);
+    expect(note).toContain('push it');
+    expect(note).toContain('<@U_STRANGER>, who is NOT the person');
+    expect(active.heard.map(({ id }) => id)).toEqual(['m1']);
   });
 
   test('not a !secret turn, which has no author to compare', () => {
@@ -104,17 +109,30 @@ describe('steerTurn', () => {
     ).toBe(false);
   });
 
-  test('not a message carrying files', () => {
+  test("the author's message with files cuts the turn, after its tool call", async () => {
     const withFile = input('U1', 'this one', 'm1');
     withFile.message.attachments.push({ type: 'image' });
-    expect(steerTurn({ activeTurn: running('U1'), input: withFile })).toBe(
-      false
-    );
+    const active = { ...running('U1'), toolsInFlight: 1 };
+    expect(steerTurn({ activeTurn: active, input: withFile })).toBe(true);
+    await Bun.sleep(1100);
+    expect(active.controller.signal.aborted).toBe(false);
+    active.toolsInFlight = 0;
+    await Bun.sleep(1100);
+    expect(active.controller.signal.aborted).toBe(true);
+    expect(active.pendingMessages).toEqual([withFile]);
+    expect(active.held).toEqual([]);
   });
 
-  test('not a synthetic wake, which could tell the turn to skip', () => {
+  test('a wake, or another person with files, waits for its own turn', () => {
+    const active = running('U1');
     const wake = input('U1', '[Automatic note…]', 'process-report-1');
     wake.message.raw = {};
-    expect(steerTurn({ activeTurn: running('U1'), input: wake })).toBe(false);
+    const withFile = input('U2', 'and this', 'm2');
+    withFile.message.attachments.push({ type: 'image' });
+    steerTurn({ activeTurn: active, input: wake });
+    steerTurn({ activeTurn: active, input: withFile });
+    expect(active.held).toEqual([wake, withFile]);
+    expect(takeSteering(active)).toBeUndefined();
+    expect(active.controller.signal.aborted).toBe(false);
   });
 });

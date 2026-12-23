@@ -372,6 +372,47 @@ export async function markShuttingDown(): Promise<void> {
 }
 
 /**
+ * A message that arrives after the shutdown began: left for the next instance to
+ * answer at once, instead of started here and cut. False while running normally,
+ * or if it could not be recorded (then it runs here, for what that is worth).
+ */
+export async function parkForNextInstance({
+  asUserAccount,
+  message,
+  threadId,
+}: {
+  asUserAccount: boolean;
+  message: Message;
+  threadId: string;
+}): Promise<boolean> {
+  if (!shuttingDown) {
+    return false;
+  }
+  try {
+    await startInflightTurn({
+      asUserAccount,
+      instanceId: INSTANCE_ID,
+      messageId: message.id,
+      resumed: false,
+      threadId,
+      userId: message.author.userId,
+    });
+    await markInstanceInterrupted(INSTANCE_ID);
+    logger.info(
+      { messageId: message.id, threadId },
+      '[inflight] message arrived during shutdown; left for the next instance'
+    );
+    return true;
+  } catch (error) {
+    logger.warn(
+      { ...toLogError(error), threadId },
+      '[inflight] could not park a message for the next instance'
+    );
+    return false;
+  }
+}
+
+/**
  * The message a turn was answering, rebuilt from Slack. Null if it is gone
  * (deleted, or the channel is no longer readable) — then there is nothing to
  * resume.

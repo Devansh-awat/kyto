@@ -2,8 +2,11 @@ import { beforeEach, describe, expect, test } from 'bun:test';
 import {
   cachedDeadness,
   clearFallbackCache,
+  coolingOwnKeys,
   isHardFailure,
   markAlive,
+  markOwnCooling,
+  markOwnHealthy,
   markRungDead,
   markTierDead,
 } from './fallback-cache';
@@ -42,5 +45,44 @@ describe('the cache', () => {
     markTierDead({ now: 0, provider: 'hackclub', reason: 'spend' });
     markAlive({ key: 'hackclub:a', provider: 'hackclub' });
     expect(cachedDeadness(1)).toEqual({ providers: [], rungs: [] });
+  });
+});
+
+describe("a person's own rate-limited rung (#370)", () => {
+  const minutes = (count: number) => count * 60 * 1000;
+  const cool = (now: number) =>
+    markOwnCooling({ key: 'own:glm', now, reason: '429', userId: 'U1' });
+  const isCooling = (now: number) =>
+    coolingOwnKeys({ now, userId: 'U1' }).length > 0;
+
+  test('rests longer each time in a row', () => {
+    cool(0);
+    expect(isCooling(minutes(9))).toBe(true);
+    expect(isCooling(minutes(11))).toBe(false);
+    cool(minutes(11));
+    expect(isCooling(minutes(70))).toBe(true);
+    expect(isCooling(minutes(72))).toBe(false);
+    cool(minutes(72));
+    expect(isCooling(minutes(72 + 359))).toBe(true);
+    expect(isCooling(minutes(72 + 361))).toBe(false);
+    cool(minutes(500));
+    expect(isCooling(minutes(500 + 359))).toBe(true);
+  });
+
+  test('a failure while it is already resting is not another strike', () => {
+    cool(0);
+    cool(minutes(5));
+    expect(isCooling(minutes(11))).toBe(false);
+    cool(minutes(11));
+    expect(isCooling(minutes(70))).toBe(true);
+    expect(isCooling(minutes(72))).toBe(false);
+  });
+
+  test('answering a turn starts it over', () => {
+    cool(0);
+    markOwnHealthy({ key: 'own:glm', userId: 'U1' });
+    expect(isCooling(minutes(1))).toBe(false);
+    cool(minutes(20));
+    expect(isCooling(minutes(31))).toBe(false);
   });
 });

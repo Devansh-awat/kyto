@@ -4,6 +4,7 @@ import type { KytoBot } from '@/harness/bot';
 import type { ThreadHandle as Thread } from '@/harness/thread';
 import type { Message } from '@/harness/types';
 import { runTurn, stopTurn } from '@/lib/agent';
+import { isAwaitedReply } from '@/lib/agent/awaited-reply';
 import { isFocusAllowed } from '@/lib/agent/focus';
 import { isUserAllowed } from '@/lib/allowed-users';
 import { activeBan, banNotice, runBanCommand } from '@/lib/bans';
@@ -22,6 +23,7 @@ import {
   knownCodeChannel,
 } from '@/lib/code-channels';
 import { handleCommand } from '@/lib/commands';
+import { withoutFlags } from '@/lib/flags';
 import { helpText } from '@/lib/help';
 import logger from '@/lib/logger';
 import {
@@ -45,6 +47,8 @@ import {
   isHiddenFromBot,
   pingsGroup,
   rawSlackText,
+  rawText,
+  withoutLeadingMentions,
 } from '@/lib/utils/message';
 import '@/features/approvals';
 import '@/features/ask-question';
@@ -186,8 +190,13 @@ async function answerAsAccount({
   }
   const state = await thread.state;
   if (
-    state?.respondOnThreadMessages === true &&
-    state.respondAs === 'user' &&
+    (state?.respondOnThreadMessages === true
+      ? state.respondAs === 'user'
+      : isAwaitedReply({
+          asUserAccount: true,
+          message,
+          selfIds: [slack.botUserId, slack.userAccountId],
+        })) &&
     firstTimeForAccount(message)
   ) {
     await answerThreadMessage({
@@ -552,6 +561,15 @@ async function answerThreadMessage({
     return;
   }
   const state = await thread.state;
+  // Not in a thread some kyto follows: that one answers it already.
+  const awaited =
+    message.author.isBot !== true &&
+    state?.respondOnThreadMessages !== true &&
+    isAwaitedReply({
+      asUserAccount,
+      message,
+      selfIds: [slack.botUserId, slack.userAccountId],
+    });
   const shouldRespondToThread =
     state?.respondOnThreadMessages === true &&
     (state.respondAs ?? 'app') === (asUserAccount ? 'user' : 'app');
@@ -575,7 +593,7 @@ async function answerThreadMessage({
   }
   if (
     !(
-      (shouldRespondToThread || heard.isMention) &&
+      (shouldRespondToThread || heard.isMention || awaited) &&
       isFocusAllowed(state, message.author.userId)
     ) ||
     (await activeBan(message.author.userId)) !== null ||
@@ -615,7 +633,18 @@ async function offerOptInAs({
   thread: Thread;
 }): Promise<void> {
   if (!asUserAccount) {
-    await offerOptIn({ replay, thread, user: message.author });
+    // A bare ping that opened its own thread asks nothing: replayed, it ran a
+    // 39-second turn about an empty message (#378). In a reply it points at the
+    // thread above it, so that one is answered.
+    const empty =
+      rootsNewThread(message) &&
+      message.attachments.length === 0 &&
+      withoutFlags(withoutLeadingMentions(rawText(message))).trim() === '';
+    await offerOptIn({
+      ...(empty ? {} : { replay }),
+      thread,
+      user: message.author,
+    });
     return;
   }
   if (!env.OPT_IN_CHANNEL) {

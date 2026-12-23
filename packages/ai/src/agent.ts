@@ -46,6 +46,7 @@ import {
   type ModelAttempt,
   modelSupportsVision,
   PRIMARY_MODEL,
+  VERCEL_MAX_OUTPUT_TOKENS,
   VERCEL_PROVIDER,
 } from './providers/attempts';
 import {
@@ -296,6 +297,7 @@ export function streamAttempt({
   prompt,
   reasoningEffort,
   resumeFrom,
+  retryAfterCap = false,
   serviceTier,
   source = 'turn',
   system,
@@ -390,6 +392,11 @@ export function streamAttempt({
    */
   compactedPrompt?: string;
   prompt: string;
+  /**
+   * This request re-runs one whose thinking filled the output cap: on Hack
+   * Club, whose cap is the small one, it gets the big one (#73).
+   */
+  retryAfterCap?: boolean;
   /**
    * A failed attempt's last request (see onSentContext): sent as this
    * attempt's messages in place of `priorMessages`/`history`/`continueFrom`,
@@ -620,9 +627,15 @@ export function streamAttempt({
     }
   };
   let defaultOutputTokens =
-    reasoningEffort === 'high'
-      ? HIGH_EFFORT_MAX_OUTPUT_TOKENS
+    attempt.provider === VERCEL_PROVIDER
+      ? VERCEL_MAX_OUTPUT_TOKENS
       : MAX_OUTPUT_TOKENS;
+  if (
+    reasoningEffort === 'high' ||
+    (retryAfterCap && attempt.provider === HACKCLUB_PROVIDER)
+  ) {
+    defaultOutputTokens = HIGH_EFFORT_MAX_OUTPUT_TOKENS;
+  }
   // A key owner's blank cap gets room for its thinking: it's their key. Their
   // own effort counts when the caller chose none (the request tuner sends it).
   if (attempt.byokProvider !== undefined) {

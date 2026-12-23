@@ -71,7 +71,7 @@ export function stopTurn({
         },
         '[agent] stopping turn'
       );
-      turn.controller.abort(new TurnAbort('stop'));
+      turn.controller.abort(new TurnAbort('stop', source));
       stopped = true;
     }
   }

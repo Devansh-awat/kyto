@@ -261,7 +261,6 @@ const RETIRED_FAMILIES: Record<string, string[]> = {
   subagent: ['checkSubagent', 'runSubagent'],
   wake: ['cancelWake', 'listWakes', 'wake'],
 };
-const PROCESS_TOOLS = ['getProcessOutput', 'killProcess'];
 
 // Tools that each make one or more Slack Web API calls. A turn looping over
 // them (every channel's history, one user at a time) spends the app's rate
@@ -469,6 +468,7 @@ export async function buildTools({
   guardCodeTool,
   message,
   onOutputOnly,
+  refuseBorrowed,
   thread,
   maxToolCalls,
   mcpIntent,
@@ -522,9 +522,17 @@ export async function buildTools({
    */
   maxToolCalls?: number;
   /**
-   * The turn author's follow-ups sent mid-turn, rendered for the next tool
-   * result (lib/agent/steering). Only the main turn passes it, so a
-   * subagent's tool call never swallows one.
+   * Refuses a call that would use the asker's access for somebody else whose
+   * message was folded into the turn (lib/agent/borrowed-access). Main turn only.
+   */
+  refuseBorrowed?: (call: {
+    input: unknown;
+    toolName: string;
+  }) => Promise<string | undefined>;
+  /**
+   * Messages sent mid-turn, rendered for the next tool result
+   * (lib/agent/steering). Only the main turn passes it, so a subagent's tool
+   * call never swallows one.
    */
   takeSteering?: () => string | undefined;
   /**
@@ -532,7 +540,7 @@ export async function buildTools({
    * follow-up waiting in `steering` rides on its result instead of
    * interrupting the turn mid-call (steering.ts, #287). Main turn only.
    */
-  trackToolCall?: () => () => void;
+  trackToolCall?: (name: string) => () => void;
   /**
    * A note from the harness itself for the next tool result (the main turn's
    * "they haven't heard from you" nudge), or undefined.
@@ -703,19 +711,12 @@ export async function buildTools({
       extendAttemptDeadline,
       getSandboxContext,
       github: { isOwner, threadId: thread.id, userId: authorUserId },
-      // Its result says "check it with getProcessOutput", which is deferred: the model
-      // called it unloaded and the turn showed "Something went wrong" — the
-      // same failure #58 fixed for wake turns.
-      onBackgrounded: () => {
-        const follow = PROCESS_TOOLS.filter(
-          (name) => deferred[name] && !active.has(name)
-        );
-        for (const name of follow) {
-          active.add(name);
-        }
-        rememberLoadedTools(thread.id, follow);
-      },
     }),
+    // Always visible (owner's call 2026-12-23, #377): bash hands out a job id by
+    // itself once a command passes a minute, and adding these to the tools at
+    // that moment threw the whole cached conversation away.
+    getProcessOutput: background.getProcessOutput,
+    killProcess: background.killProcess,
     codeMode: codeModeTool({
       getSandboxContext,
       github: { isOwner, threadId: thread.id, userId: authorUserId },
@@ -726,6 +727,20 @@ export async function buildTools({
     grep: grepTool({ getSandboxContext }),
     glob: globTool({ getSandboxContext }),
     wait: waitTool({ extendAttemptDeadline, getSandboxContext }),
+    // Core (owner's call 2026-12-23, #413): hidden, it was forgotten, and "I'll
+    // do it when the quota resets" ended the turn with nothing scheduled.
+    // Nobody to wake for an unattended run (a subagent, a reminder job), and a
+    // `!secret` turn's wake would answer in public what was asked in private.
+    ...(unattended || secret
+      ? {}
+      : {
+          wake: wakeTool({
+            asUserAccount,
+            authorUserId,
+            messageId: message.id,
+            thread,
+          }),
+        }),
     react: reactTool({ bot }),
     unreact: unreactTool({ bot }),
     getUser: getUserTool({ getSandboxContext }),
@@ -909,17 +924,9 @@ export async function buildTools({
             userId: authorUserId,
           }),
         }),
-    // Nobody to wake for an unattended run (a subagent, a reminder job), and a
-    // `!secret` turn's wake would answer in public what was asked in private.
     ...(unattended || secret
       ? {}
       : {
-          wake: wakeTool({
-            asUserAccount,
-            authorUserId,
-            messageId: message.id,
-            thread,
-          }),
           listWakes: listWakesTool({ thread }),
           cancelWake: cancelWakeTool({ authorUserId, isOwner, thread }),
         }),
@@ -978,8 +985,6 @@ export async function buildTools({
       ...(secret ? {} : { thread }),
     }),
     runBackgroundProcess: background.runBackgroundProcess,
-    getProcessOutput: background.getProcessOutput,
-    killProcess: background.killProcess,
     canvasDelete: canvasDeleteTool(),
     lookupEmoji: lookupEmojiTool(),
     embed: embedTool({ requestedBy: authorUserId, thread }),
@@ -1004,7 +1009,10 @@ export async function buildTools({
     closeNpsSurvey: closeNpsSurveyTool({ authorUserId, isOwner, thread }),
     askQuestion: askQuestionTool({ extendAttemptDeadline, thread }),
     mermaid: mermaidTool({ thread }),
-    ...(env.GH_TOKEN
+    // Everyone else runs `gh` through bash (owner's call 2026-12-23, #377):
+    // loading this mid-turn threw the cached conversation away, and kyto then
+    // used bash anyway. Kevinton's allowlist still names it.
+    ...(env.GH_TOKEN && authorUserId === KEVINTON_USER_ID
       ? {
           gh: ghTool({
             getSandboxContext,
@@ -1012,6 +1020,10 @@ export async function buildTools({
             threadId: thread.id,
             userId: authorUserId,
           }),
+        }
+      : {}),
+    ...(env.GH_TOKEN
+      ? {
           listGithubRepoClaims: githubAccess.listGithubRepoClaims,
           releaseGithubRepo: githubAccess.releaseGithubRepo,
           setGithubRepoEditors: githubAccess.setGithubRepoEditors,
@@ -1235,6 +1247,7 @@ export async function buildTools({
   const slackReads = new Map<string, { at: number; result: unknown }>();
   let slackCalls = 0;
   let totalCalls = 0;
+  let running = 0;
   const loadedNames = new Set<string>();
   const preloadedNames = new Set<string>();
   let loadToolsCalls = 0;
@@ -1281,7 +1294,9 @@ export async function buildTools({
             };
           }
         }
-        const refusal = await guard?.({ input, toolName: name });
+        const refusal =
+          (await refuseBorrowed?.({ input, toolName: name })) ??
+          (await guard?.({ input, toolName: name }));
         if (refusal) {
           return { error: refusal, success: false };
         }
@@ -1341,7 +1356,8 @@ export async function buildTools({
         const budget = checkpoint
           ? `[From kyto's harness, not from a person: ${totalCalls} tool calls so far this turn${maxToolCalls ? `, of ${maxToolCalls}` : ''}. If what you've found already answers the question, stop and answer now. If not, say in one line what is still missing, and go straight for that.]`
           : undefined;
-        const toolDone = trackToolCall?.();
+        const toolDone = trackToolCall?.(name);
+        running += 1;
         try {
           const result = await original(input, options);
           if (readKey && !isFailedResult(result)) {
@@ -1361,14 +1377,28 @@ export async function buildTools({
                 !Array.isArray(result)));
           const steering = carries ? takeSteering?.() : undefined;
           const reminder = carries ? takeReminder?.() : undefined;
+          // Only once nothing else runs: two commands at once on one sandbox
+          // session can lose output (readManaged).
+          const jobs =
+            carries && running === 1
+              ? await background.takeFinished()
+              : undefined;
           let delivered: unknown = result;
           if (typeof result === 'string') {
-            delivered = [result, steering, reminder, nearDuplicate, budget]
+            delivered = [
+              result,
+              jobs,
+              steering,
+              reminder,
+              nearDuplicate,
+              budget,
+            ]
               .filter(Boolean)
               .join('\n\n');
-          } else if (steering || reminder || nearDuplicate || budget) {
+          } else if (jobs || steering || reminder || nearDuplicate || budget) {
             delivered = {
               ...result,
+              ...(jobs ? { finishedJobs: jobs } : {}),
               ...(steering ? { newMessages: steering } : {}),
               ...(reminder ? { reminder } : {}),
               ...(nearDuplicate ? { nearDuplicate } : {}),
@@ -1384,6 +1414,7 @@ export async function buildTools({
           const clean = redactSecrets(message, `tool ${name} error`);
           throw clean === message ? error : new Error(clean);
         } finally {
+          running -= 1;
           toolDone?.();
         }
       },
@@ -1452,11 +1483,17 @@ export async function buildTools({
           active.add(name);
           loaded.push(name);
           loadedNames.add(name);
+        } else if (core[name]) {
+          // Never "no matching tools" for one it can already call.
+          loaded.push(name);
         } else {
           unknown.push(name);
         }
       }
-      rememberLoadedTools(thread.id, loaded);
+      rememberLoadedTools(
+        thread.id,
+        loaded.filter((name) => deferred[name])
+      );
       return Promise.resolve({
         loaded,
         summary: loaded.length

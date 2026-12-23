@@ -263,6 +263,11 @@ const PRIVATE_TOOLS = new Set([
 const PRIVATE_CONVERSATION =
   /"(?:is_private|isPrivate|is_im|is_mpim)"\s*:\s*true|\b[DG](?=[A-Z0-9]*\d)[A-Z0-9]{8,}\b/;
 
+/** A tool that always reads with the asker's own access. */
+export function readsPrivately(toolName: string): boolean {
+  return PRIVATE_TOOLS.has(toolName) || toolName.startsWith('mcp_');
+}
+
 /**
  * Did this tool result carry someone's private data? Fails closed: anything
  * not known public is private when it names a non-public conversation, and the
@@ -272,10 +277,7 @@ export function isPrivateObservation(result: GatheredResult): boolean {
   if (PUBLIC_TOOLS.has(result.toolName)) {
     return false;
   }
-  if (
-    PRIVATE_TOOLS.has(result.toolName) ||
-    result.toolName.startsWith('mcp_')
-  ) {
+  if (readsPrivately(result.toolName)) {
     return true;
   }
   return PRIVATE_CONVERSATION.test(

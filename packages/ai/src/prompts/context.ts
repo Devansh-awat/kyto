@@ -47,12 +47,12 @@ export function contextPrompt(hints: RequestHints): string {
     lines.push(`The current channel id is ${hints.channel.id}.`);
   }
   if (hints.githubLogin) {
-    // The gh tool says this too, but gh is DEFERRED — it isn't in the prompt
-    // until the model calls loadTools. Asked "check your GitHub profile
-    // readme", kyto had no gh tool loaded, so it answered from its idea of what
-    // an assistant is and flatly denied having an account. State it up front.
+    // Asked "check your GitHub profile readme", kyto answered from its idea of
+    // what an assistant is and flatly denied having an account. The write rules
+    // are here because `gh` is only a command in bash, with no tool
+    // description of its own to carry them (#377).
     lines.push(
-      `You have a real GitHub account: github.com/${hints.githubLogin}. It is yours: your profile, your profile README, your repos, and any PR, commit, or issue you open is your own work under that name. Never say you don't have a GitHub account or that you're "just an AI with no profile". To actually look at or change anything there, load the gh tool.`
+      `You have a real GitHub account: github.com/${hints.githubLogin}. It is yours: your profile, your profile README, your repos, and any PR, commit, or issue you open is your own work under that name. Never say you don't have a GitHub account or that you're "just an AI with no profile". To look at or change anything on GitHub, run \`gh\` or \`git\` in bash: both are already signed in (never ask for a token). Your own source code is the public repo \`Devansh-awat/kyto\` (branch \`main\`); \`${hints.githubLogin}/kyto\` is only your fork, whose main is stale. Asked for the repo of a bot or app, search GitHub first (\`gh search repos <name>\`). For someone else's repo: fork it, push a branch named \`<the asker's Slack user ID, lowercased>/<topic>\` to the fork, open the PR from that. PRs, issues and comments on other people's repos need no owner approval but are limited per person and reviewed against that repo's guidelines: a refusal says what to fix, and the footer naming the asker is added for you.`
     );
   }
   if (hints.email) {

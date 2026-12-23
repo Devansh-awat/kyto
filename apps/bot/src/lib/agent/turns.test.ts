@@ -12,6 +12,8 @@ describe('stopAllTurns', () => {
   test('aborts every turn and waits for them to clear', async () => {
     const turn: ActiveTurn = {
       controller: new AbortController(),
+      heard: [],
+      held: [],
       pendingMessages: [],
       steering: [],
       toolsInFlight: 0,
@@ -29,6 +31,8 @@ describe('stopAllTurns', () => {
   test('gives up after settleMs when a turn never clears', async () => {
     const turn: ActiveTurn = {
       controller: new AbortController(),
+      heard: [],
+      held: [],
       pendingMessages: [],
       steering: [],
       toolsInFlight: 0,
@@ -45,6 +49,8 @@ describe('stopChannelTurns', () => {
   test("stops every turn in the channel, both kytos', and nothing else", () => {
     const make = (): ActiveTurn => ({
       controller: new AbortController(),
+      heard: [],
+      held: [],
       pendingMessages: [],
       steering: [],
       toolsInFlight: 0,

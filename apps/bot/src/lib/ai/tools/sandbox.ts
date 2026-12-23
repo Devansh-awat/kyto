@@ -58,7 +58,6 @@ export function bashTool({
   extendAttemptDeadline,
   getSandboxContext,
   github,
-  onBackgrounded,
 }: {
   /** Holds the attempt's stall watchdog open across a long `timeout`. */
   extendAttemptDeadline?: (extraMs: number) => () => void;
@@ -67,8 +66,6 @@ export function bashTool({
   // auto-backgrounding (then a long command blocks as before).
   background?: BackgroundProcessTools;
   getSandboxContext: () => SandboxContext;
-  /** A command outlived the wait and now needs getProcessOutput / killProcess to follow. */
-  onBackgrounded?: () => void;
   /**
    * Who this turn runs for, so a `gh`/`git push` typed into bash goes through
    * the same repo-ownership gate as the `gh` tool — otherwise the gate would be
@@ -131,9 +128,6 @@ export function bashTool({
           timeoutMs,
           workingDirectory: resolvedDir,
         }).finally(() => release?.());
-        if (backgrounded.running) {
-          onBackgrounded?.();
-        }
         // Only once it has actually finished — a still-running extraction gets
         // disarmed when getProcessOutput reports it done.
         if (!backgrounded.running) {

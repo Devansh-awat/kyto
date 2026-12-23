@@ -104,8 +104,13 @@ export function cachedDeadness(now = Date.now()): {
 // a shared pool 429'd nine times in a day for one person, each turn led with it
 // again and threw minutes of tool work away when it died (#370). It still runs,
 // just after kyto's chain instead of before it, until the cooldown passes.
-const OWN_COOLING_MS = 10 * 60 * 1000;
+// Longer each time in a row (owner's call 2026-12-23): at a flat 10 minutes one
+// person's free model led again as soon as it lapsed, and died again, for days.
+const MINUTE_MS = 60 * 1000;
+const OWN_COOLING_STEPS_MS = [10 * MINUTE_MS, 60 * MINUTE_MS, 360 * MINUTE_MS];
 const coolingOwn = new Map<string, Entry>();
+// Rate limits in a row per person and rung, cleared by a turn it answered.
+const ownStrikes = new Map<string, number>();
 const RATE_LIMITED =
   /rate.?limit|overloaded|too many requests|temporarily unavailable/i;
 
@@ -131,7 +136,30 @@ export function markOwnCooling({
   reason: string;
   userId: string;
 }): void {
-  coolingOwn.set(`${userId}|${key}`, { reason, until: now + OWN_COOLING_MS });
+  const entry = `${userId}|${key}`;
+  // Still cooling: it only ran because kyto's own chain had failed.
+  if ((coolingOwn.get(entry)?.until ?? 0) > now) {
+    return;
+  }
+  const strikes = ownStrikes.get(entry) ?? 0;
+  ownStrikes.set(entry, strikes + 1);
+  coolingOwn.set(entry, {
+    reason,
+    until:
+      now + (OWN_COOLING_STEPS_MS[strikes] ?? OWN_COOLING_STEPS_MS.at(-1) ?? 0),
+  });
+}
+
+/** Their own rung answered a whole turn: the next rate limit starts over. */
+export function markOwnHealthy({
+  key,
+  userId,
+}: {
+  key: string;
+  userId: string;
+}): void {
+  coolingOwn.delete(`${userId}|${key}`);
+  ownStrikes.delete(`${userId}|${key}`);
 }
 
 /** The attempt keys of this person's own rungs that are cooling down. */
@@ -153,4 +181,5 @@ export function clearFallbackCache(): void {
   deadRungs.clear();
   deadTiers.clear();
   coolingOwn.clear();
+  ownStrikes.clear();
 }

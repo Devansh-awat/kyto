@@ -27,6 +27,7 @@ export async function* synthesizeFinalAnswer({
   attempt,
   history,
   knownTools,
+  onFinish,
   onProgress,
   onSkip,
   onTally,
@@ -47,6 +48,7 @@ export async function* synthesizeFinalAnswer({
   cutOff?: boolean;
   history: string[];
   knownTools: Set<string>;
+  onFinish: (reason: string) => void;
   /** A tool call or result: the attempt's stall watchdog re-arms on it. */
   onProgress: () => void;
   /** A skip here is as deliberate as in the attempt it rescues. */
@@ -89,6 +91,9 @@ export async function* synthesizeFinalAnswer({
       // Nothing reads the resolved model back off a nudge.
       holder: {},
       prompt,
+      // Thinking is what filled the cap: at the same effort the nudge filled
+      // it again and wrote 4 characters (#386).
+      ...(cutOff ? { reasoningEffort: 'low', retryAfterCap: true } : {}),
       system,
       toolOrder,
       tools,
@@ -100,6 +105,7 @@ export async function* synthesizeFinalAnswer({
       dropToolComplaints: true,
       emitText: true,
       knownTools,
+      onFinish,
       onSkip,
       onTally,
       onTextDelta: onText,

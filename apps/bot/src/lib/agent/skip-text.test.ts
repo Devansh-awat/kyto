@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { isBareSkipText } from './skip-text';
+import { couldBeSkipText, isBareSkipText } from './skip-text';
 
 // A false positive here silently swallows somebody's reply; a false negative posts
 // a message reading `skip`. Both have happened, so pin the boundary down.
@@ -17,7 +17,7 @@ describe('isBareSkipText', () => {
       '```skip```',
       'skip()',
     ]) {
-      expect(isBareSkipText(text)).toBe(true);
+      expect(isBareSkipText(text, { usedTools: true })).toBe(true);
     }
   });
 
@@ -31,7 +31,7 @@ describe('isBareSkipText', () => {
       'done — i had to skip',
       'no-skip',
     ]) {
-      expect(isBareSkipText(text)).toBe(false);
+      expect(isBareSkipText(text, { usedTools: false })).toBe(false);
     }
   });
 
@@ -40,7 +40,27 @@ describe('isBareSkipText', () => {
     // deliberate silence — conflating them would make an empty response look
     // like a handled turn and leave the user with nothing.
     for (const text of ['', '   ', '\n']) {
-      expect(isBareSkipText(text)).toBe(false);
+      expect(isBareSkipText(text, { usedTools: false })).toBe(false);
+    }
+  });
+
+  test('a skip written with its reason counts only when no tool ran (#59)', () => {
+    for (const text of [
+      'skip, just a thanks.',
+      'skip: nothing to add',
+      'skip - they are talking to each other',
+    ]) {
+      expect(isBareSkipText(text, { usedTools: false })).toBe(true);
+      expect(isBareSkipText(text, { usedTools: true })).toBe(false);
+    }
+  });
+
+  test('a reply being written is held only while it could be a skip', () => {
+    for (const text of ['', 's', 'ski', '`skip', 'skip, just a']) {
+      expect(couldBeSkipText(text)).toBe(true);
+    }
+    for (const text of ['so', 'sure', 'hello', 'skip\n\nactually']) {
+      expect(couldBeSkipText(text)).toBe(false);
     }
   });
 });

@@ -19,11 +19,15 @@ export interface ActiveTurn {
    * the turn it would have had if kyto had been idle, once this one ends.
    */
   deferred?: TurnInput;
+  /** Messages from other people the model has been shown, for `borrowed-access`. */
+  heard: Message[];
+  /** What must wait for this turn to end and then gets its own (steering.ts). */
+  held: TurnInput[];
   /** What the turn is answering; unset for a `!secret` turn, which no check may read. */
   message?: Message;
   pendingMessages: TurnInput[];
-  /** The author's own follow-ups, waiting for the next tool result (steering.ts). */
+  /** Messages waiting for the next tool result to ride on (steering.ts). */
   steering: TurnInput[];
-  /** Tool calls running right now: a follow-up waits for their results. */
+  /** Tool calls running right now: a new message waits for their results. */
   toolsInFlight: number;
 }

@@ -165,6 +165,31 @@ describe('background registry lifetime', () => {
     expect(backgroundRegistrySizes()).toEqual(before);
   });
 
+  test('jobs that finish mid-turn are reported once, together (#392)', async () => {
+    const { context, finishAll } = fakeSandbox();
+    const threadId = 'slack:C1:1.000006';
+    const background = backgroundProcessTools({
+      getSandboxContext: () => context,
+      github: { isOwner: false, threadId, userId: 'U1' },
+      wake: wakeFor(threadId),
+    });
+    await call(background.runBackgroundProcess, { command: 'make one' });
+    await call(background.runBackgroundProcess, { command: 'make two' });
+    finishAll('built\n');
+    const note = await background.takeFinished();
+    expect(note).toContain('make one');
+    expect(note).toContain('make two');
+    expect(note).toContain('FINISHED with exit code 0');
+    // Shown now, so nothing is left to wake the thread about.
+    const later = backgroundProcessTools({
+      getSandboxContext: () => context,
+      github: { isOwner: false, threadId, userId: 'U1' },
+      wake: wakeFor(threadId),
+    });
+    expect(await later.takeFinished()).toBeUndefined();
+    await killThreadProcesses(threadId);
+  });
+
   test('two builds on one thread share its jobs', async () => {
     const before = backgroundRegistrySizes();
     const { context } = fakeSandbox();

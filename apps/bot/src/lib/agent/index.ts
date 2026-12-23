@@ -35,12 +35,15 @@ import { LazySandbox } from '@repo/sandbox';
 import { env } from '@/env';
 import {
   hasBroadcastToken,
+  neutralizeBroadcast,
   restoreAnnotatedMentions,
 } from '@/harness/markdown';
 import type { ThreadHandle } from '@/harness/thread';
 import type { Message, StreamChunk } from '@/harness/types';
 import { addressedState, isAddressedToKyto } from '@/lib/agent/addressed';
 import { createAttemptRouter } from '@/lib/agent/attempt-router';
+import { noteReply } from '@/lib/agent/awaited-reply';
+import { refuseBorrowedAccess } from '@/lib/agent/borrowed-access';
 import {
   carriedMessages,
   type GatheredResult,
@@ -51,6 +54,7 @@ import {
 } from '@/lib/agent/carryover';
 import { saveCompaction } from '@/lib/agent/compaction';
 import { createCompactionReporter } from '@/lib/agent/compaction-card';
+import { cutNote } from '@/lib/agent/cut-note';
 import {
   createRepetitionGuard,
   stripRepeatedLines,
@@ -64,12 +68,14 @@ import {
   isRateLimited,
   markAlive,
   markOwnCooling,
+  markOwnHealthy,
   markRungDead,
   markTierDead,
 } from '@/lib/agent/fallback-cache';
 import {
   checkpointTurn,
   describePriorEffects,
+  parkForNextInstance,
   trackTurn,
 } from '@/lib/agent/inflight';
 import { nameField } from '@/lib/agent/mentions';
@@ -78,6 +84,7 @@ import {
   MODEL_CHOICES,
   threadModelChoice,
 } from '@/lib/agent/model-choice';
+import { createProgress } from '@/lib/agent/progress';
 import { buildPrompt, codingLine } from '@/lib/agent/prompt';
 import {
   continueTruncatedReply,
@@ -92,12 +99,13 @@ import {
 } from '@/lib/agent/routing';
 import { createSegmenter, isVisibleText } from '@/lib/agent/segmentation';
 import { createSideChunks } from '@/lib/agent/side-chunks';
-import { isBareSkipText } from '@/lib/agent/skip-text';
+import { couldBeSkipText, isBareSkipText } from '@/lib/agent/skip-text';
 import {
   abortReasonOf,
   interruptTurn,
   queuedInput,
   steerTurn,
+  TurnAbort,
   takeSteering,
 } from '@/lib/agent/steering';
 import { rememberThinking } from '@/lib/agent/thinking';
@@ -128,7 +136,6 @@ import {
   type ReasoningCounts,
 } from '@/lib/ai/stream/timing';
 import { type EffortPicks, pickPreloadTools } from '@/lib/ai/tool-preload';
-import { WAKE_ID } from '@/lib/ai/tools/background';
 import {
   claimStickyUpgrade,
   type Escalation,
@@ -259,14 +266,12 @@ const THINKING_CAPPED_TTL_MS = 30 * 60 * 1000;
 // unchanged the whole time, which reads as stuck (#74): it is refreshed this
 // often with how long and how much it has thought.
 const THINKING_PROGRESS_MS = 30_000;
-const MS_PER_MINUTE = 60_000;
-// Tool cards alone this long, and the next tool result asks kyto to say in a
-// line what it's doing (a long build or research run read as a stuck bot).
-const SILENCE_NUDGE_MS = 3 * MS_PER_MINUTE;
+// How often a running attempt checks whether an update is due (lib/agent/progress).
+const PROGRESS_TICK_MS = 15_000;
 const thinkingCapped = new Map<string, number>();
 
-// Longer than any text isBareSkipText accepts (e.g. "```skip()```.").
-const BARE_SKIP_MAX_CHARS = 16;
+// A recovery pass that hit the output cap with less text than this said nothing.
+const NUDGE_SCRAP_CHARS = 80;
 
 // Slack caps an ephemeral message's text well below a normal post, and an
 // ephemeral cannot be length-split by createReply (that posts publicly). Cut on
@@ -406,6 +411,18 @@ export async function runTurn(input: {
     threadId: input.thread.id,
   });
   const turn = getTurn({ threadId: slot });
+  // Started now it would only be killed: "Something went wrong", then two
+  // minutes until the next instance noticed (#99).
+  if (
+    !(turn || input.secret) &&
+    (await parkForNextInstance({
+      asUserAccount: input.asUserAccount === true,
+      message: input.message,
+      threadId: input.thread.id,
+    }))
+  ) {
+    return;
+  }
   if (!turn) {
     return runQueuedTurn({
       threadId: slot,
@@ -644,6 +661,10 @@ async function executeTurn(
   });
   const activeTurn: ActiveTurn = {
     controller,
+    // Another person's unanswered message, answered by this turn, is as much
+    // someone else's words as one that arrives while it runs.
+    heard: [...unanswered],
+    held: [],
     message: secret ? undefined : message,
     pendingMessages: [],
     steering: [],
@@ -912,6 +933,14 @@ async function executeTurn(
           .catch(() => undefined);
       }
     }
+    if (!secret) {
+      noteReply({
+        asUserAccount,
+        reply: moderationReply,
+        threadId,
+        userId: message.author.userId,
+      });
+    }
     // Not awaited: the reply is already out, and a flag only pings the owner.
     moderateTurn({
       asUserAccount,
@@ -973,7 +1002,17 @@ async function executeTurn(
     const reason = abortReasonOf(controller.signal);
     if (reason) {
       logger.info(
-        { reason, threadId, timing: timingLog() },
+        {
+          reason,
+          // The stop itself is logged outside this turn, so its thread's log
+          // never said who or what ended it (#66).
+          source:
+            controller.signal.reason instanceof TurnAbort
+              ? controller.signal.reason.source
+              : undefined,
+          threadId,
+          timing: timingLog(),
+        },
         '[agent] turn interrupted'
       );
       if (!secret) {
@@ -1107,7 +1146,16 @@ async function executeTurn(
     const unseen = activeTurn.steering.splice(0);
     if (reason === undefined || reason === 'interrupt') {
       activeTurn.pendingMessages.push(...unseen);
+      activeTurn.pendingMessages.sort(
+        (a, b) => Number(a.message.id) - Number(b.message.id)
+      );
     }
+    // Wakes, and other people's messages with files: one turn each, after
+    // whatever runs below (runTurn queues them behind it).
+    const held =
+      reason === undefined || reason === 'interrupt'
+        ? activeTurn.held.splice(0)
+        : [];
     // An interrupt's follow-up reads the whole thread, the deferred message
     // included, so it only runs on its own after a turn that ended by itself.
     const deferred =
@@ -1126,11 +1174,12 @@ async function executeTurn(
     }
     // Only an interrupt replays queued messages; a rapid burst is merged into a
     // single follow-up so steering does not drop intermediate corrections.
-    const resume =
+    const queued =
       reason === 'interrupt' || (reason === undefined && unseen.length > 0)
         ? queuedInput(activeTurn)
         : undefined;
-    if (resume) {
+    if (queued) {
+      const { input: resume, others } = queued;
       // The follow-up answers the message that interrupted this turn. One that
       // was addressed to kyto and got nothing — not a word, not a skip — is
       // only history to it, and in a busy thread an @mention was dropped for
@@ -1138,12 +1187,18 @@ async function executeTurn(
       // An unpinged reply counts once kyto was already working on it (a tool
       // ran): the owner's "PR it into Devansh-awat/kyto" was cut off mid-run by
       // another person's message, and the follow-up never knew it existed.
+      // Once tools ran, a line of text was only a status line ("on it").
+      const worked = turnTiming.slowestTools.length > 0;
       const addressed =
-        !(secret || answeredBy || moderationReply.trim()) &&
-        (message.isMention ||
-          slack.isDM(threadId) ||
-          turnTiming.slowestTools.length > 0);
-      const carried = [...unanswered, ...(addressed ? [message] : [])]
+        !(secret || answeredBy) &&
+        (worked ||
+          (!moderationReply.trim() &&
+            (message.isMention || slack.isDM(threadId))));
+      const carried = [
+        ...(answeredBy ? [] : unanswered),
+        ...(addressed ? [message] : []),
+        ...others,
+      ]
         .filter(({ id }) => id !== resume.message.id)
         .slice(-MAX_CARRIED_UNANSWERED);
       // #286/#287: an interrupt used to throw the cut turn's work away, and its
@@ -1178,6 +1233,14 @@ async function executeTurn(
         );
       });
     }
+    for (const input of held) {
+      runTurn(input).catch((error: unknown) => {
+        logger.error(
+          { err: error, threadId },
+          '[agent] failed to run a held message'
+        );
+      });
+    }
   }
 
   async function* renderTurn({
@@ -1204,22 +1267,22 @@ async function executeTurn(
     // `--no-redact` is read off THIS message, never the thread's saved
     // settings, so it lasts one turn.
     const turnFlags = parseFlags(withoutLeadingMentions(rawText(turnMessage)));
-    // When the person last saw words from kyto (tool cards don't count), for
-    // the "they haven't heard from you" note on a tool result.
-    let spokeAt = Date.now();
-    let nudgedAt = 0;
-    const takeReminder = (): string | undefined => {
-      const now = Date.now();
-      if (
-        secret ||
-        now - spokeAt < SILENCE_NUDGE_MS ||
-        now - nudgedAt < SILENCE_NUDGE_MS
-      ) {
-        return;
-      }
-      nudgedAt = now;
-      return `[From kyto's harness, not from a person: the person you're working for has seen only tool cards from you for ${Math.round((now - spokeAt) / MS_PER_MINUTE)} minutes. Before your next tool call, write one short line saying what you're doing and what's left, then carry on.]`;
-    };
+    // Shows a harness-written line in the running attempt's stream; unset while
+    // nothing is streaming.
+    let showLine: ((line: string) => void) | undefined;
+    const progress = createProgress({
+      asked: () =>
+        [
+          turnMessage,
+          ...activeTurn.heard.filter(
+            ({ author }) => author.userId === turnMessage.author.userId
+          ),
+        ].map(({ text }) => text),
+      post: (line) => {
+        showLine?.(line);
+        return showLine !== undefined;
+      },
+    });
     const pendingTools = buildTools({
       asUserAccount,
       bot,
@@ -1235,14 +1298,19 @@ async function executeTurn(
       onOutputOnly: () => {
         outputOnly = true;
       },
+      refuseBorrowed: (call) =>
+        refuseBorrowedAccess({ ...call, turn: activeTurn }),
       secret,
-      takeReminder,
+      ...(secret ? {} : { takeReminder: progress.takeReminder }),
       takeSteering: () => takeSteering(activeTurn),
       thread: turnThread,
-      trackToolCall: () => {
+      trackToolCall: (name) => {
         activeTurn.toolsInFlight += 1;
+        const answered =
+          name === 'askQuestion' ? progress.waitForPerson() : undefined;
         return () => {
           activeTurn.toolsInFlight -= 1;
+          answered?.();
         };
       },
       unredactedEmail:
@@ -1299,10 +1367,10 @@ async function executeTurn(
         ({ author, text }) =>
           `- ${nameField({ name: author.fullName ?? author.userName })}: ${clamp(text, UNANSWERED_PREVIEW_LENGTH)}`
       );
-      messageText = `${messageText}\n\n<unanswered_earlier>These earlier messages in the thread were addressed to you, and a newer message interrupted you before you replied to them:\n${lines.join('\n')}\nAnswer them in this reply too, unless the thread has already settled them.</unanswered_earlier>`;
+      messageText = `${messageText}\n\n<unanswered_earlier>These earlier messages in the thread were addressed to you and have no reply yet:\n${lines.join('\n')}\nDo and answer them in this reply too, unless the thread has already settled them or the person who wrote one called it off.</unanswered_earlier>`;
     }
     if (!resumed && priorCheckpoint?.results.length) {
-      messageText = `${messageText}\n\n<interrupted_work>A newer message interrupted your previous turn in this thread before it finished. That turn's tool calls and their full results come right after this message, as real calls: they are done and still valid, and any files they made are still in the sandbox. Reuse them, don't run them again. Answer the newer message, and finish the interrupted work too if it still applies.</interrupted_work>`;
+      messageText = `${messageText}\n\n<interrupted_work>A newer message interrupted your previous turn in this thread before it finished. That turn's tool calls and their full results come right after this message, as real calls: they are done and still valid, and any files they made are still in the sandbox. Reuse them, don't run them again. Answer the newer message AND finish the interrupted work, unless the person who asked for it has called it off.</interrupted_work>`;
     }
     if (resumed) {
       const found = priorCheckpoint?.results.length
@@ -1516,12 +1584,6 @@ async function executeTurn(
         'setCodeChannelContextBar',
         'setCodeChannelCommands',
       ]);
-    }
-    // A background-process wake tells the model to check or kill the process
-    // with getProcessOutput / killProcess, which are deferred: without this the wake turn
-    // called it unloaded and died on AI_NoSuchToolError (#58).
-    if (WAKE_ID.test(message.id)) {
-      built.preload(['getProcessOutput', 'killProcess']);
     }
     const knownTools = new Set(Object.keys(built.tools));
 
@@ -1747,6 +1809,7 @@ async function executeTurn(
       // controller reachable, every attempt's whole run (toolset, messages,
       // steps) stayed in memory: 3.4M Functions and a 1.1 GB heap after one
       // busy morning on 2026-11-18.
+      let progressTimer: ReturnType<typeof setInterval> | undefined;
       const turnSignal = AbortSignal.any([
         controller.signal,
         attemptAbort.signal,
@@ -1868,6 +1931,16 @@ async function executeTurn(
         };
         const attemptStart = Date.now();
         const thinkingProgress = createSideChunks<string | StreamChunk>();
+        // Never on a `!secret` turn: its request must reach no other model.
+        if (!secret) {
+          showLine = (line) =>
+            thinkingProgress.push({ text: line, type: 'markdown_text' });
+          progressTimer = setInterval(() => {
+            progress.tick().catch((error: unknown) => {
+              logger.warn({ err: error, threadId }, '[progress] update failed');
+            });
+          }, PROGRESS_TICK_MS);
+        }
         let thoughtChars = 0;
         let progressAt = attemptStart;
         const compaction = createCompactionReporter({
@@ -1910,6 +1983,7 @@ async function executeTurn(
           history,
           images: modelImages,
           reasoningEffort: effort?.effort,
+          retryAfterCap: effort?.by === 'retry',
           // An image the SDK's schema would reject is dropped rather than
           // allowed to invalidate the whole prompt. Log it: silently ignoring
           // someone's screenshot is confusing enough to be worth a line.
@@ -2200,17 +2274,28 @@ async function executeTurn(
             // doesn't exist and the plan would show a perpetually spinning
             // Thinking. Whitespace-only fragments don't count (see isVisibleText).
             if (isVisibleText(chunk)) {
-              spokeAt = Date.now();
+              progress.spoke();
               const done = completeModelTask();
               if (done) {
                 yield done;
               }
             }
-          } else if (errorStage === 'before_output') {
-            errorStage = 'after_progress';
+          } else {
+            if (errorStage === 'before_output') {
+              errorStage = 'after_progress';
+            }
+            if (
+              chunk.type === 'task_update' &&
+              chunk.status === 'in_progress' &&
+              !chunk.title.startsWith('Thinking')
+            ) {
+              progress.step(chunk.title);
+            }
           }
           yield chunk;
         }
+        // The stream it would be shown in is over.
+        showLine = undefined;
 
         // The attempt ran right up to the agentic-step ceiling with a tool call
         // still pending — the job was cut off mid-work, not finished. This is one
@@ -2250,7 +2335,7 @@ async function executeTurn(
         // follow the stray `skip` message.
         if (
           attemptText &&
-          isBareSkipText(attemptRawText) &&
+          isBareSkipText(attemptRawText, { usedTools: attemptToolActivity }) &&
           reply?.dropTail(attemptRawText)
         ) {
           streamedText = streamedText.slice(
@@ -2433,7 +2518,8 @@ async function executeTurn(
           attemptFinishReason === 'length' &&
           !lastOutputWasText;
         const silentUpload = attemptText && !skipped && endedOnUpload;
-        let nudgeWrote = false;
+        let nudgeText = '';
+        let nudgeFinish: string | undefined;
         if (
           (!(attemptText || skipped) && attemptToolActivity) ||
           cutInWork ||
@@ -2456,8 +2542,11 @@ async function executeTurn(
             activeTools: attemptTools,
             attempt: currentAttempt,
             knownTools,
+            onFinish: (reason) => {
+              nudgeFinish = reason;
+            },
             onText: (text) => {
-              nudgeWrote = true;
+              nudgeText += text;
               producedText = true;
               attemptText = true;
               errorStage = 'after_text';
@@ -2479,12 +2568,17 @@ async function executeTurn(
           // made the attempt count as handled and the turn ended on "let me
           // build it…" — one user asked "conclusion?" / "output?" four
           // times in one day. The next model carries on from what was shown.
+          // A few characters before the cap fell again are not a reply either
+          // (#386: 4 of them ended the turn as answered).
+          const nudgeChars = nudgeText.trim().length;
+          const scrap =
+            nudgeFinish === 'length' && nudgeChars < NUDGE_SCRAP_CHARS;
           if (
-            (cutInWork && !(nudgeWrote || skipped)) ||
+            (!skipped && (scrap || (cutInWork && nudgeChars === 0))) ||
             attemptAbort.signal.reason instanceof AttemptTimeoutError
           ) {
             throw new StreamInterruptedError(
-              `Model ${currentAttempt.model} was cut off mid-work and its continuation wrote nothing`
+              `Model ${currentAttempt.model} was cut off mid-work and its continuation wrote ${nudgeChars} characters`
             );
           }
         }
@@ -2722,7 +2816,12 @@ async function executeTurn(
             threadId,
           });
         }
-        if (!routing.own.includes(currentAttempt)) {
+        if (routing.own.includes(currentAttempt)) {
+          markOwnHealthy({
+            key: attemptKey(currentAttempt),
+            userId: message.author.userId,
+          });
+        } else {
           markAlive({
             key: attemptKey(currentAttempt),
             provider: currentAttempt.provider,
@@ -2876,8 +2975,8 @@ async function executeTurn(
             router.markHackclubFailure();
           }
         }
-        // A person's own model an upstream is rate-limiting cools down for a
-        // few minutes, so their next turns lead with kyto's chain (#370).
+        // A person's own model an upstream is rate-limiting cools down, longer
+        // each time in a row, so their next turns lead with kyto's chain (#370).
         if (
           routing.own.includes(currentAttempt) &&
           isRateLimited({
@@ -3022,6 +3121,8 @@ async function executeTurn(
         attempt = retryAttempt;
       } finally {
         clearTimeout(attemptTimer);
+        clearInterval(progressTimer);
+        showLine = undefined;
         turnSignal.removeEventListener('abort', forwardAbort);
       }
     }
@@ -3152,9 +3253,8 @@ async function executeTurn(
           const visible = accountCards.push(part);
           reply?.append(visible);
           sinceFlush += visible;
-          // Past the length a bare `skip` (backticks, parens and all) can
-          // reach, so a skip streamed a few letters at a time never starts it.
-          if (sinceFlush.trim().length > BARE_SKIP_MAX_CHARS) {
+          // Not while it could still turn out to be a written skip.
+          if (!couldBeSkipText(sinceFlush)) {
             startTyping();
           }
           continue;
@@ -3182,10 +3282,22 @@ async function executeTurn(
             type: 'task_card',
           });
         }
-        if (sinceFlush.trim() && !isBareSkipText(sinceFlush)) {
+        if (sinceFlush.trim() && !couldBeSkipText(sinceFlush)) {
           await postThoughts();
           await reply?.flush({ thread: turnThread });
           sinceFlush = '';
+        }
+        // A harness-written progress line (lib/agent/progress).
+        if (part.type === 'markdown_text') {
+          startTyping();
+          await turnThread
+            .post({ fromUserAccount: true, markdown: part.text })
+            .catch((error: unknown) =>
+              logger.warn(
+                { err: error, threadId },
+                '[agent] account could not post a progress line'
+              )
+            );
         }
       }
       reply?.append(accountCards.flush());
@@ -3278,7 +3390,9 @@ async function executeTurn(
       // What a broadcast ping in the owner's reply has to be posted as, since
       // only a posted `mrkdwn` section resolves one (see harness/thread.ts).
       let broadcast = '';
-      const segment = async function* (): AsyncGenerator<string | StreamChunk> {
+      const segmentParts = async function* (): AsyncGenerator<
+        string | StreamChunk
+      > {
         while (!pending.done) {
           const value = pending.value;
           if (
@@ -3363,6 +3477,31 @@ async function executeTurn(
         const close = reply?.endMessage();
         if (close) {
           yield close;
+        }
+      };
+      // What this message's text reads like so far, for the note on a cut reply.
+      let written = '';
+      const segment = async function* (): AsyncGenerator<string | StreamChunk> {
+        try {
+          for await (const part of segmentParts()) {
+            written = typeof part === 'string' ? written + part : '';
+            yield part;
+          }
+        } catch (error) {
+          // Cut mid-reply (a stop, an interrupt, a restart): what is still held
+          // back goes into this message, marked. Posted by itself afterwards,
+          // it was a stray half sentence under the answer (#231).
+          if (controller.signal.aborted && !outputOnly) {
+            const rest = neutralizeBroadcast(
+              reply?.release({ force: true }) ?? ''
+            );
+            const text = written + rest;
+            const tail = couldBeSkipText(text) ? '' : rest + cutNote(text);
+            if (tail) {
+              yield tail;
+            }
+          }
+          throw error;
         }
       };
       const segmentMessages = await slack.stream(threadId, segment(), {

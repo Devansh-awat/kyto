@@ -236,7 +236,9 @@ const WATCH_POLL_MS = 20 * 1000;
 // A wake turn that starts or re-checks a job may be woken again, but not
 // forever: a model re-arming every half hour would run all day.
 const MAX_WAKE_CHAIN = 3;
-export const WAKE_ID = /^process-report-(\d+)-/;
+const WAKE_ID = /^process-report-(\d+)-/;
+// How often a running turn looks for jobs of its own that finished.
+const FINISHED_CHECK_MS = 15 * 1000;
 const WAKE_QUIET_MAX_MS = 15 * 60 * 1000;
 const OUTPUT_TAIL_CHARS = 3000;
 
@@ -285,6 +287,7 @@ export function backgroundProcessTools({
   // one thread at once (separate turn slots) and must see each other's jobs.
   let own: ThreadProcesses | undefined;
   const sandboxContext = getSandboxContext();
+  let finishedCheckedAt = 0;
   function current(): ThreadProcesses {
     const listed = key ? threadProcesses.get(key) : undefined;
     if (listed) {
@@ -543,12 +546,21 @@ export function backgroundProcessTools({
       if (result.finished) {
         proc.collected = true;
       }
+      // Every other job that has finished by now goes in the same wake: three
+      // jobs used to start three turns, each about one of them (#392).
+      const jobs = [
+        { id, proc, result },
+        ...(await collectFinished({ context, except: id })),
+      ];
+      for (const job of jobs) {
+        await disarmIfFinished(job.id, job.result);
+      }
       const { runTurn } = await import('@/lib/agent');
       logger.info(
         {
           command: proc.command.slice(0, 200),
           finished: result.finished,
-          id,
+          ids: jobs.map((job) => job.id),
           stderrChars: result.stderr.length,
           stdoutChars: result.stdout.length,
           threadId: wake.thread.id,
@@ -557,9 +569,66 @@ export function backgroundProcessTools({
       );
       await runTurn({
         asUserAccount: wake.asUserAccount,
-        message: processReport({ depth, id, proc, result, wake }),
+        message: processReport({ depth, jobs, wake }),
         thread: wake.thread,
       });
+      return;
+    }
+  }
+
+  /** The watched jobs that have finished and that the model hasn't been shown. */
+  async function collectFinished({
+    context,
+    except,
+  }: {
+    context: SandboxContext;
+    except?: string;
+  }): Promise<FinishedJob[]> {
+    const finished: FinishedJob[] = [];
+    for (const [id, proc] of [...current().processes]) {
+      if (id === except || !proc.watching || proc.collected) {
+        continue;
+      }
+      const result = await readManaged(id, context, {
+        whileRunning: 'status',
+      });
+      // Re-checked: getProcessOutput may have shown it during the read.
+      if (result?.finished && !proc.collected) {
+        proc.collected = true;
+        finished.push({ id, proc, result });
+      }
+    }
+    return finished;
+  }
+
+  /**
+   * Jobs that finished while the turn is still working, as a note for its next
+   * tool result, so they never wake the thread afterwards (#392, #238).
+   */
+  async function takeFinished(): Promise<string | undefined> {
+    const now = Date.now();
+    if (now - finishedCheckedAt < FINISHED_CHECK_MS) {
+      return;
+    }
+    finishedCheckedAt = now;
+    try {
+      const context = getSandboxContext();
+      const jobs = await collectFinished({ context });
+      const notes: string[] = [];
+      for (const { id, proc, result } of jobs) {
+        const notice = await disarmIfFinished(id, result);
+        notes.push(
+          `${describeJob({ id, proc, result })}${notice ? `\n\n${notice}` : ''}`
+        );
+      }
+      return notes.length > 0
+        ? `[Automatic note, not from a person: ${notes.join('\n\n')}]`
+        : undefined;
+    } catch (error) {
+      logger.warn(
+        { err: errorMessage(error), threadId: key },
+        '[background] could not check for finished jobs'
+      );
       return;
     }
   }
@@ -647,7 +716,7 @@ export function backgroundProcessTools({
         return {
           id: started.id,
           success: true,
-          summary: `Started background process ${started.id}. Check it with getProcessOutput (id ${started.id}); stop it with killProcess (id ${started.id}). If your turn ends before it does, you'll be woken with its result when it finishes (or told after 30 minutes if it's still going), so don't poll it just to wait.`,
+          summary: `Started background process ${started.id}. Check it with getProcessOutput (id ${started.id}); stop it with killProcess (id ${started.id}). If your turn ends before it does, you'll be woken with its result when it finishes (or told after 30 minutes if it's still going), and if it finishes while you're still working, your next tool result says so. Don't poll it just to wait.`,
         };
       } catch (error) {
         return { error: errorMessage(error), success: false };
@@ -725,6 +794,7 @@ export function backgroundProcessTools({
     killProcess,
     runBackgroundProcess,
     startManaged,
+    takeFinished,
     waitManaged,
     watchManaged,
   };
@@ -732,42 +802,52 @@ export function backgroundProcessTools({
 
 export type BackgroundProcessTools = ReturnType<typeof backgroundProcessTools>;
 
+interface FinishedJob {
+  id: string;
+  proc: BackgroundProcess;
+  result: ManagedResult;
+}
+
+const tail = (text: string) =>
+  text.length > OUTPUT_TAIL_CHARS ? `…${text.slice(-OUTPUT_TAIL_CHARS)}` : text;
+
+/** One job's outcome and the end of its output, in words for the model. */
+function describeJob({ id, proc, result }: FinishedJob): string {
+  const command =
+    proc.command.length > 200 ? `${proc.command.slice(0, 200)}…` : proc.command;
+  const output = `stdout (end):\n\`\`\`\n${tail(result.stdout) || '(empty)'}\n\`\`\`\nstderr (end):\n\`\`\`\n${tail(result.stderr) || '(empty)'}\n\`\`\`\nFull output files in the sandbox: ${proc.outPath} and ${proc.errPath}.`;
+  if (!result.finished) {
+    return `the background command ${id} you started earlier in this thread (\`${command}\`) is STILL RUNNING 30 minutes after your turn ended: time's up for keeping the sandbox awake for it. Once the sandbox pauses it freezes, and it resumes the next time this thread uses the sandbox.\n\n${output}\n\nDecide: if it is worth waiting for, check it with getProcessOutput (id "${id}"), which keeps watching it for another 30 minutes; if it is stuck or no longer needed, kill it (killProcess). Only post if the thread is waiting on its result or it failed in a way someone needs to know; killing a leftover job nobody asked about is housekeeping, so do it and call skip (an unasked "stopped the leftover job" message was noise, issue #71).`;
+  }
+  const silent = !(result.stdout.trim() || result.stderr.trim());
+  return `the background command ${id} you started earlier in this thread (\`${command}\`) has FINISHED with exit code ${result.exitCode ?? 'unknown'}.\n\n${output}${silent ? '\n\nIt printed NOTHING. Exit 0 with no output is not proof it worked (a run that refused every write exited 0 like this): check the files it was meant to produce before you say it did.' : ''}`;
+}
+
 /**
  * The synthetic message a background job's wake runs on. Authored by whoever
  * started the job, so the turn is gated exactly as their own message would be.
  */
 function processReport({
   depth,
-  id,
-  proc,
-  result,
+  jobs,
   wake,
 }: {
   depth: number;
-  id: string;
-  proc: BackgroundProcess;
-  result: ManagedResult;
+  jobs: FinishedJob[];
   wake: ProcessWake;
 }): Message {
-  const command =
-    proc.command.length > 200 ? `${proc.command.slice(0, 200)}…` : proc.command;
-  const tail = (text: string) =>
-    text.length > OUTPUT_TAIL_CHARS
-      ? `…${text.slice(-OUTPUT_TAIL_CHARS)}`
-      : text;
-  const output = `stdout (end):\n\`\`\`\n${tail(result.stdout) || '(empty)'}\n\`\`\`\nstderr (end):\n\`\`\`\n${tail(result.stderr) || '(empty)'}\n\`\`\`\nFull output files in the sandbox: ${proc.outPath} and ${proc.errPath}.`;
-  const silent = !(result.stdout.trim() || result.stderr.trim());
-  const body = result.finished
-    ? `the background command ${id} you started earlier in this thread (\`${command}\`) has FINISHED with exit code ${result.exitCode ?? 'unknown'}.\n\n${output}${silent ? '\n\nIt printed NOTHING. Exit 0 with no output is not proof it worked (a run that refused every write exited 0 like this): check the files it was meant to produce before you say it did.' : ''}\n\nCarry on with the task it was part of if there is more to do, or tell the thread what matters from it.`
-    : `the background command ${id} you started earlier in this thread (\`${command}\`) is STILL RUNNING 30 minutes after your turn ended: time's up for keeping the sandbox awake for it. Once the sandbox pauses it freezes, and it resumes the next time this thread uses the sandbox.\n\n${output}\n\nDecide: if it is worth waiting for, check it with getProcessOutput (id "${id}"), which keeps watching it for another 30 minutes; if it is stuck or no longer needed, kill it (killProcess). Only post if the thread is waiting on its result or it failed in a way someone needs to know; killing a leftover job nobody asked about is housekeeping, so do it and call skip (an unasked "stopped the leftover job" message was noise, issue #71).`;
+  const body = jobs.map(describeJob).join('\n\n');
+  const next = jobs.some(({ result }) => result.finished)
+    ? '\n\nCarry on with the task it was part of if there is more to do, or tell the thread what matters from it, in ONE reply.'
+    : '';
   return {
     attachments: [],
     author: wake.message.author,
-    id: `process-report-${depth + 1}-${id}-${Date.now()}`,
+    id: `process-report-${depth + 1}-${jobs[0]?.id}-${Date.now()}`,
     isMention: false,
     metadata: { dateSent: new Date() },
     raw: {},
-    text: `[Automatic note, not written by a person: ${body} Don't explain that you were woken up. If nothing needs saying, call the skip TOOL. Do not write the word "skip" as your reply.]`,
+    text: `[Automatic note, not written by a person: ${body}${next} Don't explain that you were woken up. If nothing needs saying, call the skip TOOL. Do not write the word "skip" as your reply.]`,
     threadId: wake.thread.id,
   };
 }
