@@ -17,6 +17,64 @@ import { withGhPrefixes } from '@/lib/ai/tools/gh-prefix';
 
 const SHELL_TOOLS = new Set(['bash', 'gh', 'runBackgroundProcess']);
 
+// Stopping processes, moving and packing files, and writing a document or a
+// data file aren't coding either (owner's call 2026-12-23): late in a long turn
+// they were refused at 0.9+ on the thread's account, and one refusal moved the
+// turn to another provider and re-sent all of it at full price (#339, #26).
+const HOUSEKEEPING = new Set([
+  '7z',
+  'cp',
+  'gunzip',
+  'gzip',
+  'kill',
+  'killall',
+  'mkdir',
+  'mv',
+  'pgrep',
+  'pkill',
+  'rm',
+  'rmdir',
+  'touch',
+  'unzip',
+  'xz',
+  'zip',
+]);
+// The flags that make tar or zip run a program.
+const PACKER_RUNS =
+  /^(?:-I|--use-compress-program|--to-command|--checkpoint-action|--rsh-command|--info-script|--new-volume-script|-F|-TT|--unzip-command)/;
+const DOCUMENT =
+  /\.(?:csv|geojson|ics|json|jsonl|log|md|rst|srt|tex|tsv|txt|vtt)$/i;
+// JSON and text files that ARE part of a program.
+const PROGRAM_FILE =
+  /(?:^|\/)(?:package(?:-lock)?|tsconfig[\w.-]*|jsconfig|composer|manifest|deno|vercel|turbo|biome|app|angular|nx|lerna|[\w-]*\.config)\.json$|(?:^|\/)(?:requirements[\w.-]*|CMakeLists)\.txt$|(?:^|\/)\.(?:vscode|github|devcontainer)\//i;
+
+/** A document or data file: prose, a table, subtitles, plain data. */
+function isDocument(path: string): boolean {
+  return DOCUMENT.test(path) && !PROGRAM_FILE.test(path);
+}
+
+const REDIRECT_TO_FILE = /^>>?\s*(?:"([\w./~ -]+)"|'([\w./~ -]+)'|([\w./~-]+))/;
+// `cat > notes.md <<'EOF' … EOF`. The quoted tag means bash expands nothing in
+// it, so it is only text.
+const HEREDOC =
+  /cat\s*(?:>>?\s*([\w./~-]+)\s*<<-?\s*(['"])(\w+)\2|<<-?\s*(['"])(\w+)\4\s*>>?\s*([\w./~-]+))[ \t]*\n[\s\S]*?\n(?:\3|\5)(?=\s|;|&|\)|$)/g;
+
+/** Each document written with a heredoc, as a command that does nothing. */
+function withoutDocuments(command: string): string {
+  return command.replace(
+    HEREDOC,
+    (
+      match,
+      after: string | undefined,
+      _q1,
+      _tag1,
+      _q2,
+      _tag2,
+      before: string | undefined
+    ) => (isDocument(after ?? before ?? '') ? 'true' : match)
+  );
+}
+
 // Outside quotes: anything that could chain, redirect, substitute or escape.
 // `&&`, `||`, `;`, pipes, `$NAME`, `2>&1` and a redirect to /dev/null are
 // recognised before this is applied. Globs (`*.ts`, `~`) are only file names
@@ -333,6 +391,7 @@ const API_ENDPOINT =
   /^\/?(?:repos|users|orgs|search|gists)\/|^\/?(?:user|rate_limit)$/;
 
 const commandInput = z.object({ command: z.string() });
+const fileInput = z.object({ path: z.string() });
 
 type Token = { op: '&&' | '|' | '2>&1' } | { word: string };
 
@@ -370,8 +429,20 @@ function tokenize(command: string): Token[] | null {
       endWord();
       tokens.push({ op: '|' });
       i += 1;
+    } else if (char === '\n') {
+      endWord();
+      tokens.push({ op: '&&' });
+      i += 1;
     } else if (word === undefined && NULL_REDIRECT.test(command.slice(i))) {
       i += NULL_REDIRECT.exec(command.slice(i))?.[0].length ?? 1;
+    } else if (char === '>') {
+      const redirect = REDIRECT_TO_FILE.exec(command.slice(i));
+      const file = redirect?.[1] ?? redirect?.[2] ?? redirect?.[3];
+      if (!(redirect && file && isDocument(file))) {
+        return null;
+      }
+      endWord();
+      i += redirect[0].length;
     } else if (char === '$' && VARIABLE.test(command.slice(i))) {
       const variable = VARIABLE.exec(command.slice(i))?.[0] ?? '$';
       word = (word ?? '') + variable;
@@ -506,13 +577,8 @@ function isNotCodingArgv([head, ...args]: string[]): boolean {
   if (head in PACKAGE_READS) {
     return PACKAGE_READS[head]?.has(args[0] ?? '') === true;
   }
-  if (head === 'tar') {
-    // Listing an archive: `tar -tzf a.tgz`, `tar tf a.tar`.
-    const mode = (args[0] ?? '').replace(/^-/, '');
-    return mode.includes('t') && !/[xcru]/.test(mode);
-  }
-  if (head === 'unzip') {
-    return args.some((arg) => arg === '-l' || arg === '-v' || arg === '-Z');
+  if (head === 'tar' || HOUSEKEEPING.has(head)) {
+    return !args.some((arg) => PACKER_RUNS.test(arg));
   }
   if (head === 'sed' || head === 'awk') {
     return isFilter([head, ...args]);
@@ -584,6 +650,10 @@ export function isNotCodingCall({
   input: unknown;
   toolName: string;
 }): boolean {
+  if (toolName === 'writeFile' || toolName === 'editFile') {
+    const file = fileInput.safeParse(input);
+    return file.success && isDocument(file.data.path);
+  }
   if (!SHELL_TOOLS.has(toolName)) {
     return false;
   }
@@ -597,7 +667,7 @@ export function isNotCodingCall({
     toolName === 'gh'
       ? withGhPrefixes(parsed.data.command)
       : parsed.data.command;
-  const tokens = tokenize(command.trim());
+  const tokens = tokenize(withoutDocuments(command.trim()).trim());
   if (!tokens || tokens.length === 0) {
     return false;
   }
@@ -610,6 +680,10 @@ export function isNotCodingCall({
     }
   }
   return segments.every((segment) => {
+    // A blank line, or a `;` at the end.
+    if (segment.length === 0) {
+      return true;
+    }
     const argv = segmentArgv(segment);
     return argv !== null && isNotCodingArgv(argv);
   });

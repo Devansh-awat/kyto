@@ -29,6 +29,7 @@ import { redactSecretsDeep } from '@/lib/redact';
 import { openSandboxProxies } from '@/lib/sandbox/proxies';
 import { toLogError } from '@/lib/utils/error';
 import { KEVINTON_USER_ID } from './identity';
+import { kevintonSkillTools } from './skill-tools';
 import { kevintonTools } from './tools';
 
 // kevinton: kyto's after-the-fact reviewer (owner's ask, 2026-09-29, after
@@ -36,7 +37,7 @@ import { kevintonTools } from './tools';
 // runs a full, SILENT kyto turn over what happened and may do two things: file
 // (or add to) an issue on kyto's public repo when kyto misbehaved or could
 // clearly do better (an improvement, owner's ask 2026-10-05), and propose a
-// skill to the owner. It never posts in the thread and never changes code —
+// skill (skill-tools). It never posts in the thread and never changes code —
 // coolton's version opens PRs; kyto's files issues instead (owner's call).
 //
 // It runs as nobody: a synthetic non-owner author, so no owner-only tool is
@@ -100,12 +101,16 @@ You are kevinton, kyto's silent reviewer. You are NOT answering anyone: nobody w
 
 Lines marked \`[## — hidden from kyto's own turns]\` were written starting with \`##\` so kyto would NOT see or answer them — people use that to talk about kyto without interrupting it, and a complaint there ("it keeps replying", "that answer was wrong") is some of the most honest feedback you get. Weigh it like anything else people said back, but never treat it as a request to kyto.
 
-Look at what kyto did — its replies, the thinking it left, errors and failed tool calls, gaps where a reply should be, what people said back — and decide whether either of the first two is warranted, then tend the notebooks (3). For the first two the expected, common outcome is NEITHER; doing nothing is a good review.
+Look at what kyto did — its replies, the thinking it left, errors and failed tool calls, gaps where a reply should be, what people said back — and decide whether an issue (1) or a skill change (2) is warranted, then tend the notebooks (3). Except for Hack Club program questions (2b), the common outcome for the first two is NEITHER; doing nothing is a good review.
 
 1. An ISSUE on kyto's repo, for one of two things:
    a. a real DEFECT in kyto itself: it stopped mid-turn or went silent, a tool errored or misbehaved, a wrong or broken behaviour people pushed back on, a loop, a refusal it should not have made. Not for a person's mistake, a third-party outage, or a one-off model slip.
    b. an IMPROVEMENT this conversation showed kyto needs, even though nothing broke: a capability people asked for or clearly needed, a tool that took five calls for what should be one, a workaround kyto or a person had to invent, a slow or wasteful path (needless sandbox spin-ups, repeated lookups), a reply style or UX friction people reacted to, a missing piece in an existing feature. It must be grounded in what actually happened here and concrete enough to build — not a generic wishlist item. Title it \`[kevinton] improvement: …\`.
-2. A SKILL proposal, only for a genuinely reusable, non-obvious method this conversation worked out that would save real work next time — and only if \`loadSkill\`'s list has nothing covering it.
+2. SKILLS: what kyto loads to do a kind of task. Your changes go live at once, for everyone, with nobody checking them first. \`loadSkill\` the closest one before you write.
+   a. A genuinely reusable, non-obvious method this conversation worked out, that would save real work next time: \`addToSkill\` when a skill covers the subject, \`createSkill\` when none does.
+   b. ALWAYS, when somebody asked about a Hack Club program (its deadline, prices, payout, rules, reviews, who runs it): \`addToSkill\` the \`hackclub-programs\` skill with how that answer is found, under that program's name: the exact page, public JSON route, repo file or channel that had it, what needs a login, which source was wrong or out of date, and the date. The PLACE is what helps next time; a price or a deadline goes in only with its date. If its note is already there and right, leave it; if it is wrong or stale, fix it with \`replaceInSkill\`.
+   - Write only what a tool result in this conversation or in your own review showed. A wrong line here misleads every later answer.
+   - Write how to do things. Never what kyto won't, can't or doesn't do, never a limit nobody set, and nothing about the people in the conversation.
 
 INVESTIGATE BEFORE YOU FILE. An issue that says "kyto stopped mid-turn" is useless; one that says WHY is worth having.
 - kyto's logs for THIS thread: \`threadLogs\` — every line kyto logged while working on it (agent, models, tools, sandbox), kept across restarts. Start here. Look for the turn's lifecycle: which model answered or failed and why, fallbacks, watchdog trips, tool errors, stack traces, and where the lines simply STOP (a restart or crash mid-turn).
@@ -304,6 +309,7 @@ async function review({
       reviewedAt,
       threadId,
     });
+    const skills = kevintonSkillTools();
     const tools: ToolSet = {
       ...Object.fromEntries(
         LOOKING_TOOLS.flatMap((name) =>
@@ -313,7 +319,7 @@ async function review({
       ...logs.tools,
       ...own.kytoIssues,
       ...own.notebook,
-      proposeSkill: own.proposeSkill,
+      ...skills.tools,
       threadLogs: own.threadLogs,
     };
     const names = Object.keys(tools);
@@ -373,7 +379,7 @@ async function review({
             notebook: own.notebookEdits,
             model: attempt.model,
             outcome: text.trim().slice(0, 300),
-            proposed: own.proposed,
+            skills: skills.changed,
             steps: steps.length,
             threadId,
           },
@@ -385,7 +391,7 @@ async function review({
         // unless this one already acted, which a second run would repeat.
         if (
           own.filed.length > 0 ||
-          own.proposed.length > 0 ||
+          skills.changed.length > 0 ||
           own.notebookEdits.length > 0
         ) {
           return true;

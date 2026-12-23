@@ -31,6 +31,8 @@ A picture grid ("select all squares with…") that opens in the `browser` page: 
 
 A script rather than clicking by hand: load the `browser-scripting` skill.
 
+A gate in front of an app ("Human verification required", a page that is only a Turnstile box): read the landing page's HTML with `curl` first. It shows which path really holds the widget (`cf-turnstile`), the token field (usually `cf-turnstile-response`), and where the page POSTs the token. A widget with no position on the page means the wrong path, not a dead gate. Its checkbox is in another site's frame, so click by page coordinates, near the widget's left edge, then wait for the token field to fill. Once the app has set its cookie, `curl` with that cookie reads everything behind the gate. Anyone holding the cookie gets in, so never paste it in a message.
+
 **Five rounds, then stop.** After 5 failed rounds of any captcha, whichever way you try it, stop: take a last screenshot, and tell the person what the check was, what happened each time and what you got done before it. If the check never loads or refuses this sandbox's address outright, one try through `getProxies` is worth it before that.
 
 ## Inside Slack

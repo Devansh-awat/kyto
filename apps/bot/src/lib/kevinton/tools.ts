@@ -2,8 +2,7 @@ import { getNotebooks, saveNotebook } from '@repo/db/queries';
 import { tool } from 'ai';
 import { z } from 'zod';
 import { env } from '@/env';
-import { requestApproval } from '@/lib/approvals/request';
-import { bot, slack } from '@/lib/chat';
+import { slack } from '@/lib/chat';
 import logger from '@/lib/logger';
 import {
   applyNotebookEdit,
@@ -12,12 +11,10 @@ import {
   MAX_GLOBAL_NOTEBOOK_CHARS,
 } from '@/lib/notebooks';
 import { redactSecrets } from '@/lib/redact';
-import { getSkill } from '@/lib/skills';
-import { parseSkill } from '@/lib/skills/parse';
 import { threadLogText } from '@/lib/thread-logs';
 import { errorMessage } from '@/lib/utils/error';
 
-// kevinton's ways to leave a mark: an issue, a skill proposal, and kyto's
+// kevinton's ways to leave a mark: an issue and kyto's
 // notebooks (lib/notebooks.ts). Everything else it can do is
 // looking: it never posts in the thread it reviews, and never changes code.
 
@@ -28,7 +25,6 @@ const TITLE_PREFIX = '[kevinton] ';
 // access), so the prefix is what marks them — and what the daily count finds.
 const MAX_ISSUES_PER_REVIEW = 2;
 const MAX_ISSUES_PER_DAY = 20;
-const MAX_SKILLS_PER_REVIEW = 1;
 
 const issueSchema = z.looseObject({
   html_url: z.string(),
@@ -89,9 +85,7 @@ export function kevintonTools({
   threadId: string;
 }) {
   let issuesThisReview = 0;
-  let skillsThisReview = 0;
   const filed: string[] = [];
-  const proposed: string[] = [];
 
   const runIssues = async ({
     action,
@@ -279,55 +273,6 @@ export function kevintonTools({
     }),
   };
 
-  const proposeSkill = tool({
-    description: `Propose a new skill, or an edit to one, for the owner to approve. Nothing goes live until they do. Give the COMPLETE SKILL.md: frontmatter (name: lowercase-hyphenated, description: when to use it), then clear, general instructions. Only for a genuinely reusable method that would save real work next time — the default is to propose nothing. At most ${MAX_SKILLS_PER_REVIEW} per review. Never put anything from the conversation into it.`,
-    inputSchema: z.object({
-      markdown: z.string().max(20_000),
-      why: z
-        .string()
-        .max(500)
-        .describe(
-          'One or two sentences for the owner: why this is worth having.'
-        ),
-    }),
-    execute: async ({ markdown, why }) => {
-      if (skillsThisReview >= MAX_SKILLS_PER_REVIEW) {
-        return { error: 'One proposal per review. Stop here.', success: false };
-      }
-      const parsed = parseSkill(markdown);
-      if (!parsed.ok) {
-        return { error: parsed.error, success: false };
-      }
-      if (!env.OWNER_USER_ID) {
-        return {
-          error: 'No owner is configured to approve it.',
-          success: false,
-        };
-      }
-      try {
-        const existing = await getSkill(parsed.skill.name);
-        // The owner's DM, never the reviewed thread: kevinton is silent there.
-        const dm = await bot.openDM(env.OWNER_USER_ID);
-        await requestApproval({
-          detail: `${redactSecrets(why, 'kevinton skill')}\n\n${redactSecrets(markdown, 'kevinton skill')}`,
-          kind: 'skill',
-          payload: { markdown },
-          requestedBy: slack.botUserId ?? 'kevinton',
-          summary: `${existing ? 'change' : 'add'} the "${parsed.skill.name}" skill (kevinton's proposal)`,
-          threadId: dm.id,
-        });
-        skillsThisReview += 1;
-        proposed.push(parsed.skill.name);
-        return {
-          success: true,
-          summary: `Proposed "${parsed.skill.name}" to the owner. It is NOT live until approved.`,
-        };
-      } catch (error) {
-        return { error: errorMessage(error), success: false };
-      }
-    },
-  });
-
   const threadLogs = tool({
     description:
       "Every log line kyto emitted while working on THIS thread — agent lifecycle, model attempts and failures, tool calls and errors, sandbox — kept across restarts for a week. Start any investigation here. `all: true` includes lines from before your last review. `timing: true` returns ONLY the lines that say where each turn's time went (per turn and per attempt, plus E2B), even ones the full log would cut — ask for it when a turn was slow.",
@@ -465,8 +410,6 @@ export function kevintonTools({
     kytoIssues,
     notebook,
     notebookEdits,
-    proposeSkill,
-    proposed,
     threadLogs,
   };
 }

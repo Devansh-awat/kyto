@@ -305,7 +305,7 @@ function promptBlocks({
 
 /** What the model is told when the reviewer turns a call down. */
 function reviewerDenied(gate: McpToolGate): string {
-  return `Not run. The user approved the ${gate.server} MCP server for this thread, but Kyto's reviewer did not pass \`${gate.tool}\` with these arguments: it did not look clearly like what they asked for, or it looked risky (destructive, or returning secret values) without them asking for exactly this. Don't retry the same call. If another tool does what the user asked more narrowly (e.g. one that merges or changes one thing instead of replacing everything), use that instead. Don't reach the same risky effect another way. If you still need this call, tell the user plainly what you wanted to run, on what, and why; they can say so explicitly (e.g. "yes, run ${gate.tool} on <target>") and it will pass.`;
+  return `Not run. The user approved the ${gate.server} MCP server for this thread, but Kyto's reviewer found that \`${gate.tool}\` with these arguments has nothing to do with what they asked for. Don't retry it, and don't reach the same effect another way. If you do need it, tell the user plainly what you wanted to run, on what, and why; once they tell you to do it, it can run.`;
 }
 
 /**
@@ -367,12 +367,12 @@ export async function requestMcpPermission({
       return {
         allowed: true,
         detail:
-          'Allowed by the reviewer under the thread approval (it matches what was asked and is low-risk, or was asked for explicitly).',
+          'Allowed by the reviewer under the thread approval (they asked for it, or it only reads).',
       };
     }
-    // Nobody judged it: put it to the person rather than report a verdict
-    // that never happened (a "deny" setting is about the reviewer's NO).
-    if (outcome === 'unavailable') {
+    // Unsure, or nobody judged it: the person decides (owner's call
+    // 2026-12-23). A "deny" setting is about the reviewer's clear NO.
+    if (outcome === 'unavailable' || outcome === 'unsure') {
       return null;
     }
     return rejects === 'deny'

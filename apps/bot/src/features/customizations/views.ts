@@ -1410,8 +1410,8 @@ function tokenActionOption(action: 'clear' | 'keep') {
 
 function reviewSelect(rules: McpServerRules): SlackBlock {
   const labels = {
-    ask: 'Reviewer decides, asks me about what it rejects',
-    deny: 'Reviewer decides, denies what it rejects',
+    ask: 'Reviewer decides, asks me about the rest',
+    deny: 'Reviewer decides, asks me when unsure',
     off: 'Always ask me',
   } as const;
   const option = (value: keyof typeof labels) => ({
@@ -1431,7 +1431,7 @@ function reviewSelect(rules: McpServerRules): SlackBlock {
       type: 'static_select',
     },
     hint: plainText(
-      'For "Ask me first" categories. The first call on this server in a thread asks you once (Accept / Deny). After you accept, its reads (sensitive ones too) run, and each write in that thread goes to a reviewer that reads only your own messages and runs what is clearly what you asked for and either low-risk or something you asked for in so many words ("delete X"). What it rejects is denied (Kyto tells you), or put to you, as chosen here. Scheduled jobs use the same reviewer on their instructions and refuse what it rejects. Tools you pin to "ask" below always ask.'
+      'For "Ask me first" categories. The first call on this server in a thread asks you once (Accept / Deny). After you accept, its reads (sensitive ones too) run, and each write in that thread goes to a reviewer. It runs what you told Kyto to do and anything that only reads, and asks you when it isn\'t sure. A call that has nothing to do with your messages is denied (Kyto tells you), or put to you too, as chosen here. Scheduled jobs use the same reviewer on their instructions and refuse what it doesn\'t pass. Tools you pin to "ask" below always ask.'
     ),
     label: plainText('Ask me first — reviewer'),
     type: 'input',

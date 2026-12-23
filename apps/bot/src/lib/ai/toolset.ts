@@ -33,6 +33,7 @@ import {
   reviewUnattendedMcpCall,
 } from '@/lib/mcp-permissions/request';
 import { redactSecrets, redactSecretsDeep } from '@/lib/redact';
+import { exposesShell, SHELL_TUNNEL_REFUSAL } from '@/lib/sandbox/shell-tunnel';
 import { listSkills } from '@/lib/skills';
 import { slackBrowserAvailable } from '@/lib/slack-browser';
 import { slackOauthConfigured } from '@/lib/slack-oauth';
@@ -143,7 +144,11 @@ import {
   editAsUserTool,
   sendAsUserTool,
 } from './tools/send-as-user';
-import { loadSkillTool, manageSkillsTools } from './tools/skills';
+import {
+  listSkillsTool,
+  loadSkillTool,
+  manageSkillsTools,
+} from './tools/skills';
 import { skipTool } from './tools/skip';
 import { slackBrowserTool } from './tools/slack-browser';
 import { slackDocsTool } from './tools/slack-docs';
@@ -242,8 +247,8 @@ const RETIRED_FAMILIES: Record<string, string[]> = {
   ],
   manageSkills: [
     'installSkill',
-    'listSkills',
     'removeSkill',
+    'restoreSkill',
     'showSkill',
     'writeSkill',
   ],
@@ -318,6 +323,26 @@ const REUSED_READ_TOOLS = new Set([
   'fetchUrls',
   'searchWeb',
 ]);
+
+// Every tool that runs a command of the model's, and which input holds it.
+const SHELL_INPUT: Record<string, string> = {
+  bash: 'command',
+  codeMode: 'code',
+  runBackgroundProcess: 'command',
+  slackScript: 'script',
+};
+
+function shellText({
+  field,
+  input,
+}: {
+  field: string;
+  input: unknown;
+}): string {
+  const parsed = z.record(z.string(), z.unknown()).safeParse(input);
+  const text = parsed.success ? parsed.data[field] : undefined;
+  return typeof text === 'string' ? text : '';
+}
 
 const CODE_TOOLS = new Set([
   'bash',
@@ -925,6 +950,7 @@ export async function buildTools({
 
   // Deferred: registered but hidden until loadTools names them.
   const deferred: Record<string, Tool> = {
+    listSkills: listSkillsTool(),
     fetchUrls: fetchUrlsTool({
       getSandboxContext,
       threadId: secret ? undefined : thread.id,
@@ -1156,11 +1182,7 @@ export async function buildTools({
     // loads.
     ...(isOwner
       ? {
-          ...Object.fromEntries(
-            Object.entries(manageSkillsTools({ userId: authorUserId })).map(
-              ([name, skillTool]) => [name, skillTool]
-            )
-          ),
+          ...manageSkillsTools({ userId: authorUserId }),
         }
       : {}),
     ...(slackBrowser
@@ -1358,6 +1380,10 @@ export async function buildTools({
           }
         }
         const refusal =
+          (SHELL_INPUT[name] &&
+          exposesShell(shellText({ field: SHELL_INPUT[name], input }))
+            ? SHELL_TUNNEL_REFUSAL
+            : undefined) ??
           (await refuseBorrowed?.({ input, toolName: name })) ??
           (await guard?.({ input, toolName: name }));
         if (refusal) {

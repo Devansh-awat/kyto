@@ -195,7 +195,17 @@
     "textbbox",
     "venv",
     "wgetrc",
-    "xdev"
+    "xdev",
+    "pixl",
+    "serveo",
+    "pinggy",
+    "ttyd",
+    "wetty",
+    "bunx",
+    "upterm",
+    "gotty",
+    "ayta",
+    "ventilaar"
   ],
   "useGitignore": true
 }

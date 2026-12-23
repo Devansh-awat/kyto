@@ -62,11 +62,11 @@ test('runs what the asker wanted, refuses the rest, and fails closed', async () 
   const says = (text: string) =>
     stream.mockImplementation(() => ({ text: Promise.resolve(text) }) as never);
   const stream = spyOn(ai, 'streamAttempt');
-  says('YES');
+  says('{"asked": 95}');
   expect(
     await refuseBorrowedAccess({ ...call, turn: turn([stranger]) })
   ).toBeUndefined();
-  says('No.');
+  says('{"asked": 5}');
   expect(
     await refuseBorrowedAccess({ ...call, turn: turn([stranger]) })
   ).toContain('only another person');

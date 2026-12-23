@@ -32,16 +32,16 @@ export type McpRule = (typeof MCP_RULES)[number];
 export interface McpServerRules {
   read: McpRule;
   /**
-   * Let kyto's reviewer (Jev) decide a CATEGORY `ask`: a call it judges both
-   * part of what the asker asked for and safe runs with no prompt (owner's call
-   * 2026-12-19). A per-tool `ask` pin always goes to the person.
+   * Let kyto's reviewer (mcp-permissions/review) decide a CATEGORY `ask`: what
+   * the asker told kyto to do, and anything that only reads, runs with no prompt
+   * (owner's call 2026-12-19). A per-tool `ask` pin always goes to the person.
    */
   review: boolean;
   /**
-   * What happens to a call the reviewer turns down once the thread is approved:
-   * `deny` refuses it and tells the model why (the default, owner's call
-   * 2026-12-20: one question per server per thread, not one per rejected call);
-   * `ask` puts it to the person instead.
+   * What happens to a call that has nothing to do with what they asked, once
+   * the thread is approved: `deny` refuses it and tells the model why (the
+   * default), `ask` puts it to the person. One the reviewer is UNSURE about is
+   * always put to them (owner's call 2026-12-23).
    */
   reviewRejects: 'ask' | 'deny';
   sensitive: McpRule;
@@ -206,8 +206,8 @@ export function formatMcpRules(rules: McpServerRules): string {
   if (rules.review) {
     review =
       rules.reviewRejects === 'deny'
-        ? ' · reviewer on, denies what it rejects'
-        : ' · reviewer on, asks about what it rejects';
+        ? ' · reviewer on, asks when unsure'
+        : ' · reviewer on, asks about the rest';
   }
   return pinned === 0
     ? `${categories}${review}`

@@ -13,18 +13,12 @@ import { z } from 'zod';
  * could speak as a person is a different and much worse thing than one that can
  * post as a bot.
  */
-export type ApprovalKind =
-  | 'post'
-  | 'broadcast'
-  | 'github'
-  | 'skill'
-  | 'reminderPost';
+export type ApprovalKind = 'post' | 'broadcast' | 'github' | 'reminderPost';
 
 const APPROVAL_KINDS: readonly ApprovalKind[] = [
   'post',
   'broadcast',
   'github',
-  'skill',
   'reminderPost',
 ];
 
@@ -48,15 +42,6 @@ export interface PostApprovalPayload {
 export interface GithubApprovalPayload {
   command: string;
   repo: string;
-}
-
-/**
- * A skill kevinton proposes (lib/kevinton). Approving saves exactly this text:
- * a skill is prompt text every user's turn may load, so it goes live only on
- * the owner's click, never on kevinton's say-so.
- */
-export interface SkillApprovalPayload {
-  markdown: string;
 }
 
 /**

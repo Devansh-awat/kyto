@@ -6,6 +6,8 @@ import {
   listSkills,
   removeSkill,
   type Skill,
+  skillHistory,
+  skillOrigin,
   writeSkill,
 } from '@/lib/skills';
 import { parseSkill } from '@/lib/skills/parse';
@@ -49,12 +51,29 @@ export function loadSkillTool({ skills }: { skills: Skill[] }) {
       return {
         instructions: skill.body,
         name: skill.name,
+        origin: skillOrigin(skill),
         ...(Object.keys(skill.files).length > 0
           ? { referenceFiles: Object.keys(skill.files) }
           : {}),
         success: true,
       };
     },
+  });
+}
+
+export function listSkillsTool() {
+  return tool({
+    description:
+      "Every skill with where it came from: built in (with its link in kyto's repo), installed from a link, written by the owner, or added by kevinton. Use it for any question about where your skills are or come from.",
+    inputSchema: z.object({}),
+    execute: async () => ({
+      skills: (await listSkills()).map((skill) => ({
+        description: skill.description,
+        name: skill.name,
+        origin: skillOrigin(skill),
+      })),
+      success: true,
+    }),
   });
 }
 
@@ -99,22 +118,9 @@ export function manageSkillsTools({ userId }: { userId: string }) {
         };
       }),
     }),
-    listSkills: tool({
-      description: 'List the skill catalog (owner only).',
-      inputSchema: z.object({}),
-      execute: guarded(async () => ({
-        skills: (await listSkills()).map((skill) => ({
-          builtin: skill.builtin,
-          description: skill.description,
-          name: skill.name,
-          ...(skill.source ? { source: skill.source } : {}),
-        })),
-        success: true,
-      })),
-    }),
     removeSkill: tool({
       description:
-        'Remove an installed or written skill (owner only); a built-in of the same name comes back.',
+        "Remove an installed or written skill, or kevinton's notes on a built-in (owner only). A built-in of the same name comes back, and restoreSkill undoes it.",
       inputSchema: z.object({
         name: z.string().min(1).describe('The skill name.'),
       }),
@@ -127,15 +133,53 @@ export function manageSkillsTools({ userId }: { userId: string }) {
             }
       ),
     }),
+    restoreSkill: tool({
+      description:
+        'Put back an earlier version of a stored skill, or one that was removed (owner only). showSkill lists the versions; 1 is the one before the current.',
+      inputSchema: z.object({
+        name: z.string().min(1).describe('The skill name.'),
+        version: z.number().int().min(1),
+      }),
+      execute: guarded(async ({ name, version }) => {
+        const revision = (await skillHistory(name))[version - 1];
+        if (!revision) {
+          return {
+            error: `"${name}" has no version ${version}.`,
+            success: false,
+          };
+        }
+        await writeSkill({
+          files: revision.files,
+          skill: {
+            body: revision.body,
+            description: revision.description,
+            name,
+          },
+          ...(revision.source ? { source: revision.source } : {}),
+          userId,
+        });
+        return {
+          success: true,
+          summary: `The ${name} skill is back to its earlier version ${version}.`,
+        };
+      }),
+    }),
     showSkill: tool({
-      description: "A skill's full text (owner only).",
+      description: "A skill's full text and its earlier versions (owner only).",
       inputSchema: z.object({
         name: z.string().min(1).describe('The skill name.'),
       }),
       execute: guarded(async ({ name }) => {
-        const skill = await getSkill(name);
-        return skill
-          ? { skill, success: true }
+        const [skill, versions] = await Promise.all([
+          getSkill(name),
+          skillHistory(name),
+        ]);
+        return skill || versions.length > 0
+          ? {
+              earlierVersions: versions,
+              skill: skill ?? 'removed',
+              success: true,
+            }
           : { error: `No skill "${name}".`, success: false };
       }),
     }),

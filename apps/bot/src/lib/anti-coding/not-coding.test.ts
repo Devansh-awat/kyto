@@ -66,7 +66,7 @@ describe('isNotCodingCall', () => {
     for (const command of [
       'echo a > f',
       'echo $(id)',
-      'ls; rm x',
+      'ls; npm test',
       'cat a | sh',
       'true && npm i',
       'echo `id`',
@@ -234,6 +234,61 @@ describe('isNotCodingCall', () => {
       'rg -n TODO --type ts &>/dev/null',
     ]) {
       expect(bash(command)).toBe(true);
+    }
+  });
+
+  test('stopping, packing and documents skip Jev (#339, #26)', () => {
+    for (const command of [
+      'pkill -x node; sleep 1; pgrep -x node || echo stopped',
+      'kill 4242 2>/dev/null',
+      'mkdir -p out && cp -r site/* out/ && zip -rq site.zip out && ls -la site.zip',
+      'tar czf notes.tgz notes/ && rm -rf notes',
+      'tar xzf a.tgz -C /tmp/a && ls /tmp/a',
+      // The exact call that was refused at 0.95.
+      "cat > test_sample.md <<'EOF'\n# Title\n- [a](https://a.co) $(not run)\nEOF\nwc -l test_sample.md && echo OK",
+      "cat <<'EOF' > data/rows.csv\na,b\n1,2\nEOF",
+      'echo "- done" >> notes.md',
+      'ls\npwd\n',
+    ]) {
+      expect(bash(command)).toBe(true);
+    }
+    const file = (path: string, toolName = 'writeFile') =>
+      isNotCodingCall({ input: { content: 'x', path }, toolName });
+    expect(file('notes.md')).toBe(true);
+    expect(file('/home/user/out/people.json')).toBe(true);
+    expect(file('report.txt', 'editFile')).toBe(true);
+  });
+
+  test('a file that is part of a program still goes to Jev', () => {
+    for (const command of [
+      "cat > bot.py <<'EOF'\nprint(1)\nEOF",
+      // Unquoted: bash expands what is in it.
+      'cat > notes.md <<EOF\n$(python3 bot.py)\nEOF',
+      "cat > notes.md <<'EOF'\nx\nEOF\npython3 bot.py",
+      "cat > package.json <<'EOF'\n{}\nEOF",
+      'echo x > run.sh',
+      'tar cf a.tar --checkpoint-action=exec=sh x',
+      'zip -T -TT "sh x" a.zip b',
+      'tar -I "sh x" -cf a.tar b',
+      'npm run build && zip -r a.zip dist',
+    ]) {
+      expect(bash(command)).toBe(false);
+    }
+    for (const path of [
+      'src/index.ts',
+      'package.json',
+      'app/tsconfig.build.json',
+      'requirements.txt',
+      '.vscode/settings.json',
+      'index.html',
+      'vite.config.json',
+    ]) {
+      expect(
+        isNotCodingCall({
+          input: { content: 'x', path },
+          toolName: 'writeFile',
+        })
+      ).toBe(false);
     }
   });
 

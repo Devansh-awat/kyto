@@ -1,6 +1,6 @@
 ---
 name: media-clips
-description: 'Editing an image (recolour, tint, resize, crop), and getting a GIF, clip, meme or video for someone: make it yourself from the source with yt-dlp + ffmpeg and upload it, how to get past YouTube''s "not a bot" wall with the browser''s cookies, and which hosts not to retry. Load before hunting for a GIF or downloading a video.'
+description: 'Editing an image (recolour, tint, resize, crop), and getting a GIF, clip, meme or video for someone: make it yourself from the source with yt-dlp + ffmpeg and upload it, how to get past YouTube''s "not a bot" wall (the browser''s cookies, then an archive mirror), and which hosts not to retry. Load before hunting for a GIF or downloading a video.'
 ---
 
 # GIFs, clips, video and images
@@ -17,9 +17,15 @@ Someone asking for "the GIF" or "a clip of that" wants a FILE in the thread, not
    agent-browser cookies get --json | jq -r '"# Netscape HTTP Cookie File", (.data.cookies[] | [.domain, (if (.domain|startswith(".")) then "TRUE" else "FALSE" end), .path, (if .secure then "TRUE" else "FALSE" end), (if .session then 0 else (.expires|floor) end), .name, .value] | @tsv)' > /tmp/cookies.txt
    yt-dlp --cookies /tmp/cookies.txt ...
    ```
-   These are the sandbox browser's own visitor cookies (it is signed in to nothing), so they help with the bot check, not with private or members-only videos. Still blocked after that: say so, with the source link.
-3. **A host that failed once is done for this turn.** A DNS failure ("Could not resolve"), a Cloudflare 403 ("Attention Required!") or a block page from `fetchUrl` will be the same from the browser a minute later. Don't re-probe it with another tool; go to step 1 with the source instead. GIF aggregators (gifsea, yarn/getyarn, clipzag) are the usual ones that block.
-4. **If every route fails**, say plainly what you have and what you couldn't verify. Never present a GIF or link you couldn't open as if you had checked it.
+   These are the sandbox browser's own visitor cookies (it is signed in to nothing), so they help with the bot check, not with private or members-only videos. If the retry fails with the same message, don't spend calls on `--js-runtimes` or other `player_client=` values: go to the mirror.
+3. **An archive mirror.** AYTA (`archive.ventilaar.net`) serves some YouTube videos as plain MP4 files:
+   ```bash
+   curl -sL 'https://archive.ventilaar.net/watch?v=<VIDEO_ID>' -o /tmp/ayta.html
+   grep -oE 'https://archive\.ventilaar\.net/videos/[^"]+\.mp4' /tmp/ayta.html | head -2
+   ```
+   Download it, and check with `ffprobe` (duration, size) that it is the right video. `https://archive.ventilaar.net/channel/<CHANNEL_ID>` lists what it holds for a channel. It has only what somebody archived: with no mp4 there, say so and give the YouTube link.
+4. **A host that failed once is done for this turn.** A DNS failure ("Could not resolve"), a Cloudflare 403 ("Attention Required!") or a block page from `fetchUrl` will be the same from the browser a minute later. Don't re-probe it with another tool; go to step 1 with the source instead. GIF aggregators (gifsea, yarn/getyarn, clipzag) are the usual ones that block.
+5. **If every route fails**, say plainly what you have and what you couldn't verify. Never present a GIF or link you couldn't open as if you had checked it.
 
 ## Editing an image
 

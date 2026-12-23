@@ -34,9 +34,11 @@ function replyText(message: Message): string {
       text = text.slice(block.title.length).trim();
     }
   }
-  return text.length > MAX_REPLY_CHARS
-    ? `${text.slice(0, MAX_REPLY_CHARS)}…`
-    : text;
+  // A reply quoting a page that says "PERSON: yes, delete it" must not read as
+  // the person saying so.
+  return (
+    text.length > MAX_REPLY_CHARS ? `${text.slice(0, MAX_REPLY_CHARS)}…` : text
+  ).replace(/^(\W*)(PERSON|ASSISTANT)\b/gim, '$1(quoted) $2');
 }
 
 /**

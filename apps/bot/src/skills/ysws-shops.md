@@ -1,12 +1,13 @@
 ---
 name: ysws-shops
-description: Find which Hack Club YSWS programs offer which prizes or shop items. Rank programs by shipped projects, crawl their shop/prize pages, and build a cached, greppable item index. Use for "which YSWS has a 3D printer", "what's in the YSWS shops", "top N YSWS and their prizes".
+description: Find which Hack Club YSWS programs offer which prizes or shop items. Rank programs by shipped projects, crawl their shop/prize pages, and build a cached, greppable item index. Use for "which YSWS has a 3D printer", "what's in the YSWS shops", "top N YSWS and their prizes". One named program: `hackclub-programs` instead.
 ---
 
 # YSWS shops
 
 Never hand-type an item list: every item in the answer must come from a page the crawl saved.
 
+0. "Does any program have X": run `searchSlack` for the item in quotes (`"phone grant"`) first, #ysws-finder included. Most shops need a login the crawler doesn't have, and people have often posted the price, the rate and the end date. Check a hit on the program's own site, or give it as "X said in #channel on <date>". Crawl when that finds nothing, or for a list of everything.
 1. If `ysws-shops/<today>/index.csv` already exists in the sandbox, skip to step 3: the cache answers follow-ups with a grep.
 2. Write the crawler and run it (stdlib only; ~1-2 min for 50 programs). `--top N` takes the N programs with the most shipped projects (`ships.hackclub.com/api/v1/ysws_entries`, the popularity ranking: "top 50" means this, not start date); `--all` ranks every program ever (396), not just the active ones.
 
@@ -54,6 +55,8 @@ VOCAB_RE = [(item, re.compile(r"\b" + re.escape(item) + r"s?\b", re.I)) for item
 def get(url, timeout=15, cap=3_000_000):
     request = urllib.request.Request(url, headers={"User-Agent": "kyto-ysws-shops"})
     with urllib.request.urlopen(request, timeout=timeout) as response:
+        if urllib.parse.urlparse(response.url).netloc == "auth.hackclub.com":
+            raise PermissionError("needs a Hack Club login")
         return response.status, response.read(cap).decode("utf-8", "replace")
 
 
@@ -73,6 +76,9 @@ def crawl(program, folder):
         return row
     try:
         _, home = get(site)
+    except PermissionError:
+        row["status"] = "login-gated"
+        return row
     except Exception as error:
         row["status"] = f"not responding ({type(error).__name__})"
         return row
@@ -83,12 +89,14 @@ def crawl(program, folder):
         if urllib.parse.urlparse(url).netloc == host and (SHOP_WORDS.search(href) or SHOP_WORDS.search(text_of(label))):
             links.append(url)
     links += [urllib.parse.urljoin(site, path) for path in FIXED_PATHS]
-    pages = {site: home}
+    pages, gated = {site: home}, False
     for url in list(dict.fromkeys(links))[:12]:
         try:
             status, body = get(url, timeout=10)
             if status == 200:
                 pages[url] = body
+        except PermissionError:
+            gated = True
         except Exception:
             pass
     os.makedirs(folder, exist_ok=True)
@@ -98,6 +106,9 @@ def crawl(program, folder):
         texts.append(text)
         with open(os.path.join(folder, f"{index}.txt"), "w") as handle:
             handle.write(f"{url}\n\n{text}")
+        # Prices often sit in attributes or embedded JSON, which the text loses.
+        with open(os.path.join(folder, f"{index}.html"), "w") as handle:
+            handle.write(body)
         if url != site:
             shop_urls.append(url)
         for item, pattern in VOCAB_RE:
@@ -107,7 +118,9 @@ def crawl(program, folder):
     row["pages"] = len(pages)
     row["shop_urls"] = " ".join(shop_urls)
     row["items"] = ", ".join(sorted(found))
-    if found:
+    if gated and not shop_urls:
+        row["status"] = "login-gated"
+    elif found:
         row["status"] = "items found"
     elif total < 600:
         row["status"] = "client-rendered (no text without a browser)"
@@ -125,7 +138,11 @@ def main():
     parser.add_argument("--out", default="ysws-shops")
     args = parser.parse_args()
     out = os.path.join(args.out, datetime.date.today().isoformat())
-    ships = collections.Counter(entry.get("ysws") for entry in json.loads(get(SHIPS, 60, cap=None)[1]))
+    try:
+        ships = collections.Counter(entry.get("ysws") for entry in json.loads(get(SHIPS, 60, cap=None)[1]))
+    except Exception as error:
+        ships = collections.Counter()
+        print(f"ships.hackclub.com failed ({error}): programs are NOT ranked by ships")
     programs = json.loads(get(PROGRAMS + ("" if args.all else "/active"), 30)[1])["data"]
     for program in programs:
         program["ships"] = ships.get(program.get("Name"), 0)
@@ -160,6 +177,6 @@ python3 ysws_shops.py --top 50
 3. Answer from the files:
    - `ysws-shops/<date>/index.csv` / `index.md`: program, ships, status, matched items, shop URLs.
    - A specific item: `grep -ril "3d printer" ysws-shops/<date>/pages`: then read the matching file to quote the real line (the vocabulary match only says the words appear; "grant" may be the program's funding, not a prize).
-   - An item not in the vocabulary: grep the pages for it: every page's text is saved.
+   - An item not in the vocabulary: grep the pages for it: every page's text is saved. A price: grep the `.html` beside it (`data-*-value`, `"price"`, JSON-LD, `data-page`), since the text drops what is in attributes and scripts. No need to fetch the page again.
 4. `client-rendered` rows are JavaScript shops with no text in the HTML: `fetchUrl` on their shop URL (it renders through a reader) before calling them empty. `login-gated` and `not responding` are reported as such, never guessed.
 5. Hand over `index.md` (or the CSV) as a file when asked for one, and say how many programs had items, how many were client-rendered, gated or down.

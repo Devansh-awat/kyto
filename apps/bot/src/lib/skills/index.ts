@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import nodePath from 'node:path';
 import {
   deleteSkill,
+  listSkillRevisions,
   listStoredSkills,
   type StoredSkill,
   saveSkill,
@@ -15,15 +16,38 @@ import { githubSkillSource, type ParsedSkill, parseSkill } from './parse';
 // 2026-09-29, after coolton's). The index — name and description of each — is
 // in the `loadSkill` tool's description, and the body is fetched only when used.
 //
-// A skill is prompt text EVERY user's turn may load, so writing one is
-// owner-only (same reasoning as a promoted memory: one stored instruction could
-// steer kyto for everyone). Built-ins ship in the repo; the owner's rows in
-// `skills` add to them or replace one by name.
+// A skill is prompt text EVERY user's turn may load, so only the owner writes
+// one (same reasoning as a promoted memory: one stored instruction could steer
+// kyto for everyone), and kevinton, whose text is checked first
+// (lib/kevinton/skill-tools). Built-ins ship in the repo; the owner's rows in
+// `skills` add to them or replace one by name. Kevinton's row for a built-in
+// is NOTES at the end of it, never a replacement: three replaced ones hid every
+// later change to the file, and one lost a rule the original had.
+
+export const KEVINTON_SOURCE = 'kevinton';
 
 export interface Skill extends ParsedSkill {
   builtin: boolean;
   files: Record<string, string>;
+  /** What kevinton added to a built-in; `body` already ends with it. */
+  notes?: string;
   source?: string;
+}
+
+const REPO_SKILLS =
+  'https://github.com/Devansh-awat/kyto/blob/main/apps/bot/src/skills';
+
+/** Where a skill came from, in words a reply can use. */
+export function skillOrigin({ builtin, name, notes, source }: Skill): string {
+  if (builtin) {
+    return `built in: ${REPO_SKILLS}/${name}.md${notes ? ", plus notes added by kevinton, kyto's reviewer" : ''}`;
+  }
+  if (source === KEVINTON_SOURCE) {
+    return "written by kevinton, kyto's reviewer; kept in kyto's database, so it has no link";
+  }
+  return source
+    ? `installed from ${source}`
+    : "written by the owner; kept in kyto's database, so it has no link";
 }
 
 // Every .md in apps/bot/src/skills. Read once at load; a file that does not
@@ -46,6 +70,14 @@ const CACHE_MS = 60_000;
 let cache: { at: number; skills: Promise<Skill[]> } | undefined;
 
 function fromRow(row: StoredSkill): Skill {
+  const builtin = BUILTINS.find(({ name }) => name === row.name);
+  if (builtin && row.source === KEVINTON_SOURCE) {
+    return {
+      ...builtin,
+      body: `${builtin.body}\n\n${row.body}`,
+      notes: row.body,
+    };
+  }
   return {
     body: row.body,
     builtin: false,
@@ -102,7 +134,20 @@ export async function writeSkill({
   cache = undefined;
 }
 
-/** Removes the owner's row. A built-in of the same name comes back. */
+/** The row's earlier versions, newest first: `1` is the one before now. */
+export async function skillHistory(name: string) {
+  return (await listSkillRevisions(name)).map((row, index) => ({
+    body: row.body,
+    changedAt: row.updatedAt,
+    changedBy: row.updatedBy,
+    description: row.description,
+    files: row.files,
+    source: row.source,
+    version: index + 1,
+  }));
+}
+
+/** Removes the stored row. A built-in of the same name comes back. */
 export async function removeSkill(name: string): Promise<boolean> {
   const removed = await deleteSkill(name);
   cache = undefined;
