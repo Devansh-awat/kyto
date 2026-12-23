@@ -219,6 +219,7 @@
     "gvisor",
     "cret",
     "uasker",
+    "pycache",
     "uowner",
     "ustranger",
     "ufriend",
