@@ -350,6 +350,36 @@ const URL_IN_TEXT = /https?:\/\/[^\s<>[\]]+/g;
 // they are how an already-explicit link ends.
 const AMBIGUOUS_EDGE = /[*_~`]/;
 
+// "[forms.hackclub.com/tty.](https://forms.hackclub.com/tty.)": the sentence's
+// full stop went inside the link, and the click 404s (#331).
+const LINK_ENDING_IN_PUNCTUATION =
+  /\[([^\]\n]*)\]\((https?:\/\/[^)\s]*?)([.,;:!]+)\)/g;
+
+function trimLinkEnds(line: string): string {
+  return line
+    .split(/(`[^`\n]*`)/)
+    .map((segment, index) =>
+      index % 2 === 1
+        ? segment
+        : segment.replace(
+            LINK_ENDING_IN_PUNCTUATION,
+            (match, label: string, url: string, stop: string) => {
+              if (
+                label.endsWith(stop) &&
+                url.endsWith(label.slice(0, -stop.length))
+              ) {
+                return `[${label.slice(0, -stop.length)}](${url})${stop}`;
+              }
+              // "Apple Inc." really does link to `…/Apple_Inc.`
+              return label.endsWith('.') || url.includes('.wikipedia.org/')
+                ? match
+                : `[${label}](${url})`;
+            }
+          )
+    )
+    .join('');
+}
+
 function trimUrlEdge(url: string): { rest: string; url: string } {
   let end = url.length;
   while (end > 0 && AMBIGUOUS_EDGE.test(url[end - 1] as string)) {
@@ -412,7 +442,7 @@ export function disambiguateBareUrls(text: string): string {
         inFence = !inFence;
         return line;
       }
-      return inFence ? line : disambiguateLine(line);
+      return inFence ? line : disambiguateLine(trimLinkEnds(line));
     })
     .join('\n');
 }

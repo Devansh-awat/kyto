@@ -42,6 +42,36 @@ function shellQuote(value: string): string {
   return `'${value.replaceAll("'", String.raw`'\''`)}'`;
 }
 
+/**
+ * Compile a Python file with its project's own interpreter, found by walking up
+ * from it like `tsc` below. The sandbox's Python 3.11 called valid 3.12 syntax
+ * a SyntaxError after every edit (#384), so it stays silent when the project
+ * says it needs a newer one, and otherwise says which version judged.
+ */
+function pythonCheckScript(): string {
+  const script = [
+    'f=$1',
+    'd=$(dirname "$f"); py=; floor=',
+    'while [ "$d" != "/" ] && [ "$d" != "." ]; do',
+    '  for v in "$d/.venv" "$d/venv"; do',
+    '    if [ -z "$py" ] && [ -x "$v/bin/python" ]; then py="$v/bin/python"; fi',
+    '  done',
+    '  if [ -z "$floor" ] && [ -f "$d/pyproject.toml" ]; then',
+    String.raw`    floor=$(sed -n 's/^requires-python *= *[^0-9]*\([0-9]*\.[0-9]*\).*/\1/p' "$d/pyproject.toml" | head -1)`,
+    '  fi',
+    '  d=$(dirname "$d")',
+    'done',
+    '[ -z "$py" ] && py=python3',
+    '"$py" -m py_compile "$f" 2>&1',
+    'code=$?',
+    '[ "$code" -eq 0 ] && exit 0',
+    `if [ -n "$floor" ] && "$py" -c 'import sys; sys.exit(0 if sys.version_info[:2] < tuple(map(int, sys.argv[1].split("."))) else 1)' "$floor"; then exit 0; fi`,
+    'echo "(checked with $("$py" -V 2>&1); newer syntax than that is not an error)"',
+    'exit "$code"',
+  ].join('\n');
+  return `bash -c ${shellQuote(script)} _ %s`;
+}
+
 // Cheap per-file parse checks, by extension. Every command here is either
 // preinstalled in the sandbox image or absent — and absent is handled as "no
 // diagnostics", never as an error. `%s` is the shell-quoted file path.
@@ -66,7 +96,7 @@ const SYNTAX_CHECKS: Record<string, { checker: string; command: string }> = {
     checker: 'bun (parse)',
     command: 'bun build %s --outfile=/dev/null',
   },
-  '.py': { checker: 'py_compile', command: 'python3 -m py_compile %s' },
+  '.py': { checker: 'py_compile', command: pythonCheckScript() },
   '.sh': { checker: 'bash -n', command: 'bash -n %s' },
   '.ts': {
     checker: 'bun (parse)',

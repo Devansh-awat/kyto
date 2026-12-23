@@ -213,6 +213,49 @@ describe('background registry lifetime', () => {
     expect(backgroundRegistrySizes()).toEqual(before);
   });
 
+  test('one call waits for a job to end, or for a new message (#394, #391)', async () => {
+    const { context, finishAll } = fakeSandbox();
+    const threadId = 'slack:C1:1.000005';
+    let wrote = false;
+    let held = 0;
+    const background = backgroundProcessTools({
+      extendAttemptDeadline: () => {
+        held += 1;
+        return () => {
+          held -= 1;
+        };
+      },
+      getSandboxContext: () => context,
+      github: { isOwner: false, threadId, userId: 'U1' },
+      messageWaiting: () => wrote,
+      wake: wakeFor(threadId),
+    });
+    const start = async () =>
+      (await call(background.runBackgroundProcess, {
+        command: 'make',
+      })) as { id: string };
+    const interrupted = await start();
+    setTimeout(() => {
+      wrote = true;
+    }, 200);
+    expect(
+      await call(background.getProcessOutput, {
+        id: interrupted.id,
+        waitSeconds: 600,
+      })
+    ).toMatchObject({ running: true, success: true });
+    expect(held).toBe(0);
+    wrote = false;
+    setTimeout(() => finishAll('built\n'), 200);
+    expect(
+      await call(background.getProcessOutput, {
+        id: interrupted.id,
+        waitSeconds: 600,
+      })
+    ).toMatchObject({ exitCode: 0, running: false, stdout: 'built\n' });
+    await killThreadProcesses(threadId);
+  });
+
   test('a finished turn no longer keeps its scope alive', async () => {
     const { heapStats } = await import('bun:jsc');
     const functions = () => {

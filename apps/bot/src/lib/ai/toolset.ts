@@ -46,7 +46,7 @@ import {
 import { analyzeDataTool } from './tools/analyze-data';
 import { askQuestionTool } from './tools/ask-question';
 import { backgroundProcessTools } from './tools/background';
-import { browserTool } from './tools/browser';
+import { browserTools } from './tools/browser';
 import {
   type CanvasTurn,
   canvasDeleteTool,
@@ -64,6 +64,7 @@ import {
 import { nowTool } from './tools/clock';
 import { codeChannelTools } from './tools/code-channel';
 import { codeModeTool } from './tools/code-mode';
+import { copyFromThreadTool } from './tools/copy-from-thread';
 import {
   deploySiteTool,
   listSitesTool,
@@ -93,6 +94,7 @@ import {
   getChannelsInfoTool,
 } from './tools/get-channel-info';
 import { getFileTool } from './tools/get-file';
+import { getProxiesTool } from './tools/get-proxies';
 import { getUserTool } from './tools/get-user';
 import { getUsergroupTool } from './tools/get-usergroup';
 import { ghTool, githubAccessTools } from './tools/gh';
@@ -489,6 +491,7 @@ export async function buildTools({
   secret = false,
   takeReminder,
   reminderJob,
+  messageWaiting,
   takeSteering,
   trackToolCall,
   unattended = false,
@@ -549,6 +552,8 @@ export async function buildTools({
    * call never swallows one.
    */
   takeSteering?: () => string | undefined;
+  /** Whether `takeSteering` has something: a waiting tool ends for it (#391). */
+  messageWaiting?: () => boolean;
   /**
    * Marks a tool call running until the returned function is called: a
    * follow-up waiting in `steering` rides on its result instead of
@@ -631,7 +636,9 @@ export async function buildTools({
   // It gets the same `github` principal as the other shells: a detached command
   // outlives the turn, so its GitHub write has to be authorized at START time.
   const background = backgroundProcessTools({
+    extendAttemptDeadline,
     getSandboxContext,
+    messageWaiting,
     github: { isOwner, threadId: thread.id, userId: authorUserId },
     // Nobody to wake for an unattended run, and a `!secret` turn's wake would
     // answer in public what was asked in private.
@@ -744,7 +751,11 @@ export async function buildTools({
     editFile: editFileTool({ getSandboxContext, reads: fileReads }),
     grep: grepTool({ getSandboxContext }),
     glob: globTool({ getSandboxContext }),
-    wait: waitTool({ extendAttemptDeadline, getSandboxContext }),
+    wait: waitTool({
+      extendAttemptDeadline,
+      getSandboxContext,
+      messageWaiting,
+    }),
     // Core (owner's call 2026-12-23, #413): hidden, it was forgotten, and "I'll
     // do it when the quota resets" ended the turn with nothing scheduled.
     // Nobody to wake for an unattended run (a subagent, a reminder job), and a
@@ -792,7 +803,10 @@ export async function buildTools({
     joinThread: joinThreadTool({ thread }),
     leaveThread: leaveThreadTool({ thread }),
     getPermalink: getPermalinkTool({ askerUserId: authorUserId, thread }),
-    fetchUrl: fetchUrlTool({ getSandboxContext }),
+    fetchUrl: fetchUrlTool({
+      getSandboxContext,
+      threadId: secret ? undefined : thread.id,
+    }),
     // Keyed off the constant: the stop condition that makes a skip terminal
     // matches on this exact name (see streamAttempt).
     [SKIP_TOOL_NAME]: skipTool({ threadId: thread.id }),
@@ -911,7 +925,10 @@ export async function buildTools({
 
   // Deferred: registered but hidden until loadTools names them.
   const deferred: Record<string, Tool> = {
-    fetchUrls: fetchUrlsTool({ getSandboxContext }),
+    fetchUrls: fetchUrlsTool({
+      getSandboxContext,
+      threadId: secret ? undefined : thread.id,
+    }),
     // Deferred 2026-11-22: not one call in the month before (1,249 turns).
     ...(memoriesOff
       ? {}
@@ -1002,15 +1019,22 @@ export async function buildTools({
       },
     }),
     getUsergroup: getUsergroupTool(),
+    copyFromThread: copyFromThreadTool({
+      askerUserId: authorUserId,
+      currentThreadId: thread.id,
+      getSandboxContext,
+    }),
+    getProxies: getProxiesTool({ getSandboxContext }),
     findChannels: findChannelsTool(),
     getChannelsInfo: getChannelsInfoTool({
       askerUserId: authorUserId,
       currentThreadId: thread.id,
     }),
     findImages: findImagesTool({ askerUserId: authorUserId, thread }),
-    browser: browserTool({
+    ...browserTools({
       asUserAccount,
       getSandboxContext,
+      pushImage: (image) => pendingImages.push(image),
       ...(secret ? {} : { thread }),
     }),
     runBackgroundProcess: background.runBackgroundProcess,
@@ -1300,9 +1324,18 @@ export async function buildTools({
             success: false,
           };
         }
-        const readKey = REUSED_READ_TOOLS.has(name)
-          ? `${name} ${JSON.stringify(input) ?? ''}`
-          : undefined;
+        // `fresh` is a page being watched: the earlier copy is what it is not
+        // asking for.
+        const asked: unknown = input;
+        const fresh =
+          typeof asked === 'object' &&
+          asked !== null &&
+          'fresh' in asked &&
+          asked.fresh === true;
+        const readKey =
+          REUSED_READ_TOOLS.has(name) && !fresh
+            ? `${name} ${JSON.stringify(input) ?? ''}`
+            : undefined;
         const earlier = readKey ? slackReads.get(readKey) : undefined;
         if (earlier && Date.now() - earlier.at < SLACK_READ_REUSE_MS) {
           const note = `Repeated ${name === 'searchWeb' || name === 'searchSlack' ? 'search' : 'call'}: same ${name} input as earlier this turn, so this is that result again, not a fresh one. Use it; don't repeat the call.`;
@@ -1413,10 +1446,14 @@ export async function buildTools({
             carries && running === 1
               ? await background.takeFinished()
               : undefined;
+          const sandbox = carries
+            ? getSandboxContext().session.takeNotice?.()
+            : undefined;
           let delivered: unknown = result;
           if (typeof result === 'string') {
             delivered = [
               result,
+              sandbox,
               jobs,
               steering,
               reminder,
@@ -1425,9 +1462,17 @@ export async function buildTools({
             ]
               .filter(Boolean)
               .join('\n\n');
-          } else if (jobs || steering || reminder || nearDuplicate || budget) {
+          } else if (
+            sandbox ||
+            jobs ||
+            steering ||
+            reminder ||
+            nearDuplicate ||
+            budget
+          ) {
             delivered = {
               ...result,
+              ...(sandbox ? { sandboxNote: sandbox } : {}),
               ...(jobs ? { finishedJobs: jobs } : {}),
               ...(steering ? { newMessages: steering } : {}),
               ...(reminder ? { reminder } : {}),
@@ -1530,6 +1575,13 @@ export async function buildTools({
           ? `Loaded: ${loaded.join(', ')}. They usually stay available on later messages in this thread. If one comes back unavailable, load it again.`
           : 'No matching tools.',
         unknown,
+        // "No matching tools" sent kyto hunting for a tool someone else's
+        // turn had just used in this same thread (#404).
+        ...(unknown.some((name) => name.startsWith('mcp_'))
+          ? {
+              why: `An mcp_ tool runs on a service somebody connected to kyto, and only for them unless they share it. ${unknown.filter((name) => name.startsWith('mcp_')).join(', ')}: not connected by the person asking (<@${authorUserId}>) nor shared with this channel${unknown.some((name) => recallLoadedTools(thread.id).includes(name)) ? ', though someone else used it in this thread' : ''}. Tell them that: they can connect it themselves in App Home, or its owner can share it with this channel there, or ask you themselves.`,
+            }
+          : {}),
       });
     },
   });

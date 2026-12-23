@@ -14,6 +14,9 @@ dotenv.config({
   quiet: true,
 });
 
+const JADX_URL =
+  'https://github.com/skylot/jadx/releases/download/v1.5.7/jadx-1.5.7.zip';
+
 const logger = await createLogger({ fileLogging: false });
 
 function args() {
@@ -86,6 +89,15 @@ async function main(): Promise<void> {
           // question made one "see" the text it was asked about (#291).
           'tesseract-ocr',
           'tesseract-ocr-eng',
+          // Native debugging: without it kyto once wrote a ptrace debugger by
+          // hand (#373).
+          'gdb',
+          // jadx, below, needs a Java runtime (#399).
+          'openjdk-17-jre-headless',
+          // MIDI to audio with a real General MIDI soundfont, for the music
+          // kyto writes itself (#409).
+          'fluidsynth',
+          'fluid-soundfont-gm',
           'sudo',
           // A real display for the stealth browser: some anti-bot checks flag
           // headless Chromium even with CloakBrowser's fingerprint patches. The
@@ -118,7 +130,9 @@ async function main(): Promise<void> {
         'node --version | grep -E "^v2[4-9]" || (echo "ERROR: Node 24+ required, got $(node --version)" && exit 1)',
         'npm config --global set prefix /usr/local',
         'python3 -m pip install --no-cache-dir --break-system-packages --no-user --upgrade pip',
-        'python3 -m pip install --no-cache-dir --break-system-packages --no-user pillow matplotlib numpy pandas requests yt-dlp',
+        'python3 -m pip install --no-cache-dir --break-system-packages --no-user pillow matplotlib numpy pandas requests yt-dlp scipy soundfile mido pretty_midi',
+        // Heap capped under the sandbox's 1 GB, or one APK got it killed (#399).
+        `curl -fsSL -o /tmp/jadx.zip ${JADX_URL} && unzip -q /tmp/jadx.zip -d /opt/jadx && rm /tmp/jadx.zip && printf '#!/bin/sh\\nexport JAVA_OPTS="\${JAVA_OPTS:--Xmx700m}"\\nexec /opt/jadx/bin/jadx -j 1 "$@"\\n' > /usr/local/bin/jadx && chmod +x /usr/local/bin/jadx`,
         // codeMode runs its TypeScript with bun; it installs bun itself into a
         // sandbox from an older template (#63).
         'bash -lc "curl -fsSL https://bun.sh/install | BUN_INSTALL=/usr/local bash"',

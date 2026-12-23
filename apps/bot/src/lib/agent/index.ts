@@ -1302,6 +1302,7 @@ async function executeTurn(
         refuseBorrowedAccess({ ...call, turn: activeTurn }),
       secret,
       ...(secret ? {} : { takeReminder: progress.takeReminder }),
+      messageWaiting: () => activeTurn.steering.length > 0,
       takeSteering: () => takeSteering(activeTurn),
       thread: turnThread,
       trackToolCall: (name) => {
@@ -1729,7 +1730,7 @@ async function executeTurn(
       // without acting is stuck and should trip. Kept separate from `controller`
       // so a timeout is NOT mistaken for a user interrupt; the combined signal
       // also reaches tool execution. The `wait` tool pushes the deadline out for
-      // the length of a deliberate pause (up to an hour) on top of this.
+      // the length of a deliberate pause (up to 45 minutes) on top of this.
       const attemptAbort = new AbortController();
       let attemptTimer: ReturnType<typeof setTimeout> | undefined;
       // An extension is a HOLD the re-arms below cannot shorten. It used to be

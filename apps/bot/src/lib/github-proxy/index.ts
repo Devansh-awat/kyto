@@ -12,7 +12,7 @@ import {
 import { graphqlTarget, type NodeInfo } from '@/lib/github-proxy/graphql';
 import { mayCarryPat } from '@/lib/github-proxy/host';
 import { closeTarget } from '@/lib/github-proxy/own-close';
-import { peekPushRefs } from '@/lib/github-proxy/push-refs';
+import { peekPushRefs, pushRefusalBody } from '@/lib/github-proxy/push-refs';
 import logger from '@/lib/logger';
 
 /**
@@ -638,9 +638,9 @@ function refusal({
   reason: string;
   status: number;
 }): Response {
-  // git prints a text/plain error body as `remote: …` but drops any other kind
-  // and says only "returned error: 403", so a model pushing through here never
-  // learned WHY (e.g. "push to your fork under this branch name") and gave up.
+  // On the request that opens a push or fetch, git prints a text/plain error
+  // body as `remote: …` but drops any other kind and says only "returned error:
+  // 403". The push itself is refused by `refusePush`: git drops every body there.
   if (git) {
     return new Response(`${reason}\n`, {
       headers: { 'Content-Type': 'text/plain; charset=utf-8' },
@@ -657,6 +657,29 @@ function refusal({
       status,
     }
   );
+}
+
+/** Refuse a push in git's own protocol, so its output carries the reason. */
+async function refusePush({
+  push,
+  reason,
+}: {
+  push: Awaited<ReturnType<typeof peekPushRefs>>;
+  reason: string;
+}): Promise<Response> {
+  const body = pushRefusalBody({
+    capabilities: push.capabilities,
+    reason,
+    refs: push.refs ?? [],
+  });
+  if (!body) {
+    return refusal({ git: true, reason, status: 403 });
+  }
+  // git sends the whole pack before it reads the answer.
+  await push.body.pipeTo(new WritableStream());
+  return new Response(new Uint8Array(body), {
+    headers: { 'Content-Type': 'application/x-git-receive-pack-result' },
+  });
 }
 
 /**
@@ -747,13 +770,12 @@ export async function handleGithubProxy(
     const contribution = classifyContribution({ body, method, pathname });
     const placed = contribution ? await contributionTarget(contribution) : null;
     // A push's refs, for the shared-fork rule; its body is replayed after.
-    let pushBody: ReadableStream<Uint8Array> | undefined;
+    let push: Awaited<ReturnType<typeof peekPushRefs>> | undefined;
     let forkRefs: string[] | undefined;
     if (pathname.endsWith('/git-receive-pack') && request.body) {
-      const peeked = await peekPushRefs(request.body);
-      pushBody = peeked.body;
+      push = await peekPushRefs(request.body);
       // Unreadable refs match no prefix, so they only stop a non-claimant.
-      forkRefs = peeked.refs ?? ['(unreadable push)'];
+      forkRefs = push.refs ?? ['(unreadable push)'];
     } else if (isGit || target.fork) {
       // The ref advertisement before a push changes nothing, and neither does
       // forking a repo kyto already forked: GitHub hands back the existing
@@ -800,13 +822,15 @@ export async function handleGithubProxy(
         { method, pathname, repos: target.repos, userId: principal.userId },
         '[github-proxy] refused a write'
       );
-      return refusal({ git: isGit, reason: guard.reason, status: 403 });
+      return push
+        ? await refusePush({ push, reason: guard.reason })
+        : refusal({ git: isGit, reason: guard.reason, status: 403 });
     }
     let sent:
       | ArrayBuffer
       | Uint8Array
       | ReadableStream<Uint8Array>
-      | undefined = pushBody ?? raw;
+      | undefined = push?.body ?? raw;
     let record:
       | ((answer: { ok: boolean; text: string }) => Promise<void>)
       | undefined;

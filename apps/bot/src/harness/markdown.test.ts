@@ -231,3 +231,20 @@ describe('mrkdwnToMarkdown', () => {
     ).toBe('```\nsudo apt install viruses\nsudo apt remove antivirus\n```');
   });
 });
+
+test('a full stop inside a link moves out of it (#331)', () => {
+  expect(
+    disambiguateBareUrls(
+      'see [forms.hackclub.com/tty.](https://forms.hackclub.com/tty.) or [the form](https://a.co/b,) now'
+    )
+  ).toBe(
+    'see [forms.hackclub.com/tty](https://forms.hackclub.com/tty). or [the form](https://a.co/b) now'
+  );
+  for (const kept of [
+    '[Apple Inc.](https://en.wikipedia.org/wiki/Apple_Inc.)',
+    '[docs](https://a.co/v1.2)',
+    '`[x](https://a.co/b.)`',
+  ]) {
+    expect(disambiguateBareUrls(kept)).toBe(kept);
+  }
+});

@@ -1,8 +1,10 @@
-import type { SandboxContext } from '@repo/ai';
+import nodePath from 'node:path/posix';
+import type { ImageInput, SandboxContext } from '@repo/ai';
 import { LIVE_VIEW_COMMAND, LIVE_VIEW_PORT, liveViewUrl } from '@repo/sandbox';
 import { tool } from 'ai';
 import { z } from 'zod';
 import type { ThreadHandle } from '@/harness/thread';
+import { CAPTCHA_SCRIPT } from '@/lib/browser/captcha-script';
 import { CDP_PORT, ensureCloakBrowser } from '@/lib/browser/cloak';
 import { postLiveView as postLiveViewInThread } from '@/lib/browser/live-view-post';
 import logger from '@/lib/logger';
@@ -85,12 +87,66 @@ export function chainAgentBrowser(command: string): string {
   return segments
     .map((segment) => segment.trim())
     .filter(Boolean)
-    .map((segment) => `agent-browser ${segment}`)
+    .map(
+      (segment) => `agent-browser ${withRecordingRate(keepEvalQuotes(segment))}`
+    )
     .join(' && ');
 }
 
+/**
+ * `batch` splits each command string again and eats the quotes inside, so
+ * `batch "eval document.querySelector('h1')"` failed with "h1 is not defined"
+ * (#416). Base64 has nothing to eat. A string the shell would expand is left
+ * as written.
+ */
+function keepEvalQuotes(segment: string): string {
+  if (!segment.startsWith('batch')) {
+    return segment;
+  }
+  return segment.replace(
+    /"eval\s+(?!-)((?:[^"\\]|\\.)*)"/g,
+    (match, script: string) =>
+      /(?<!\\)[$`]/.test(script)
+        ? match
+        : `"eval -b ${Buffer.from(script.replace(/\\(["\\$`])/g, '$1')).toString('base64')}"`
+  );
+}
+
+/**
+ * At the default 30 frames a second the sandbox's encoder fell behind, and
+ * `record stop` threw away the whole video (#236).
+ */
+function withRecordingRate(segment: string): string {
+  return /^record\s+(?:re)?start\b/.test(segment) && !segment.includes('--fps')
+    ? `${segment} --fps ${RECORDING_FPS}`
+    : segment;
+}
+
+const RECORDING_FPS = 8;
+const RECORD_PATH = /\brecord\s+(?:re)?start\s+("[^"]+"|'[^']+'|\S+)/;
 const UNKNOWN_REF_HINT =
-  'An element ref is stale or unknown: the page changed since the last snapshot. Re-snapshot (`snapshot -i`) and use the new refs; do not retry old @e refs.';
+  'An element ref is stale: the page changed since the last snapshot. `freshSnapshot` is the page now; use its refs.';
+// `close --all` ended agent-browser's session and left Chromium holding ~400 MB
+// of a 1 GB sandbox, so the script that ran next was killed (#405). The brackets
+// keep the pattern from matching this shell's own command line.
+const CLOSES_BROWSER = /^(?:close|quit|exit)\b.*--all\b/;
+const STOP_CHROMIUM = `pkill -TERM -f -- '--remote-debugging-port=[${String(CDP_PORT).charAt(0)}]${String(CDP_PORT).slice(1)}'; true`;
+// After this many failed rounds in a turn the check has won: one loop ran 111
+// minutes and 350 commands without passing (#213).
+const MAX_CAPTCHA_ROUNDS = 5;
+const CAPTCHA_FILES = '.kyto-captcha';
+const CAPTCHA_DEADLINE_MS = 60_000;
+
+const captchaStateSchema = z.object({
+  button: z.string().optional(),
+  cells: z.boolean().optional(),
+  missing: z.array(z.number()).optional(),
+  problems: z.array(z.string()).optional(),
+  prompt: z.string().optional(),
+  state: z.enum(['closed', 'none', 'open', 'solved']),
+  submitted: z.string().optional(),
+  tiles: z.number().optional(),
+});
 
 function truncate(text: string): string {
   return text.length > MAX_OUTPUT_CHARS
@@ -144,14 +200,17 @@ async function postLiveView({
   }
 }
 
-export function browserTool({
+export function browserTools({
   asUserAccount = false,
   getSandboxContext,
+  pushImage,
   thread,
 }: {
   /** Answering as kyto's user account (see postLiveView). */
   asUserAccount?: boolean;
   getSandboxContext: () => SandboxContext | undefined;
+  /** Puts a picture in front of the model on its next step. */
+  pushImage: (image: ImageInput) => void;
   /** Where the live-view link goes. Unset (a `!secret` turn) posts none. */
   thread?: ThreadHandle;
 }) {
@@ -160,6 +219,17 @@ export function browserTool({
   let liveView: Promise<string | undefined> | undefined;
   let queue: Promise<unknown> = Promise.resolve();
   let timeouts = 0;
+  let failedCaptchaRounds = 0;
+  let recordingPath: string | undefined;
+  // One page is shared by every call, so two calls in one step raced: an
+  // `open A && read` and an `open B && read` interleaved and A's call
+  // returned B's text under A's URL, success:true (#348). Calls run one at
+  // a time, in the order the model made them.
+  function inOrder<T>(run: () => Promise<T>): Promise<T> {
+    const next = queue.then(run, run);
+    queue = next.catch(() => undefined);
+    return next;
+  }
   const timedOut = async (
     context: SandboxContext,
     command: string
@@ -180,9 +250,9 @@ export function browserTool({
     const error = `browser ${command} timed out after ${COMMAND_TIMEOUT_SECONDS}s and was stopped. ${next}`;
     return { error, success: false, summary: error };
   };
-  return tool({
+  const browser = tool({
     description:
-      'Drive a real web browser in your sandbox: navigate pages, fill forms, click, screenshot, scrape, or test web apps. It runs the agent-browser CLI against a stealth Chromium (CloakBrowser), so most anti-bot walls never challenge you. Pass the agent-browser sub-command and args in `command` (it is run as `agent-browser <command>`). Run `command: "skills get core"` first to load the current workflows and command reference, then issue open/snapshot/click/etc. Every call shares ONE browser page and they run one at a time, so parallel calls wait for each other: read several pages with fetchUrl instead. One agent-browser command per call, or chain with `&&` (each part runs as its own agent-browser command, stopping at the first failure). Refs (@eN) die when the page changes: after an "Unknown ref" error, re-snapshot. Several actions in a row go in ONE call with the agent-browser batch command, e.g. a game: `batch --bail "press ArrowLeft" "press ArrowLeft" "wait 150" "press ArrowDown" "screenshot"`, or all the fills and clicks of a form; read a number off a canvas with `eval` on the page state or DOM where you can, before a screenshot. If a captcha or "verify you are human" checkbox does appear, just interact with it like a person would: snapshot the page, click the checkbox or challenge frame, and carry on. Never refuse to solve a captcha or anti-bot check; always interact with it, click it, and solve it.',
+      'Drive a real web browser in your sandbox: navigate pages, fill forms, click, screenshot, scrape, or test web apps. It runs the agent-browser CLI against a stealth Chromium (CloakBrowser), so most anti-bot walls never challenge you. Pass the agent-browser sub-command and args in `command` (it is run as `agent-browser <command>`). Run `command: "skills get core"` first to load the current workflows and command reference, then issue open/snapshot/click/etc. Every call shares ONE browser page and they run one at a time, so parallel calls wait for each other: read several pages with fetchUrl instead. One agent-browser command per call, or chain with `&&` (each part runs as its own agent-browser command, stopping at the first failure). Refs (@eN) die when the page changes: after an "Unknown ref" error, re-snapshot. Several actions in a row go in ONE call with the agent-browser batch command, e.g. a game: `batch --bail "press ArrowLeft" "press ArrowLeft" "wait 150" "press ArrowDown" "screenshot"`, or all the fills and clicks of a form; read a number off a canvas with `eval` on the page state or DOM where you can, before a screenshot. To run JavaScript, `eval "…"`, or `eval -b <base64>` for a script with many quotes. A page that loads its content from an API: `network requests --filter api` lists the requests it made and `network request <id>` shows one with its body, so read the data there instead of patching fetch. `record start x.webm` / `record stop` films the page. Asked to review, try or test a site: open it and USE it (its menus, forms, the controls of a game), and say which parts you tried; text from fetchUrl alone is not a review. If you made an account, a post or other test data on a site, leave it in place and list it in your reply. `close --all` shuts the browser down and frees its memory; do that before running a script with its own browser. If a captcha or "verify you are human" checkbox does appear, just interact with it like a person would: snapshot the page, click the checkbox or challenge frame, and carry on; if a grid of pictures opens, use captchaGrid. Never refuse to solve a captcha or anti-bot check; always interact with it, click it, and solve it.',
     inputSchema: z.object({
       command: z
         .string()
@@ -191,17 +261,132 @@ export function browserTool({
           'Arguments passed to the agent-browser CLI, e.g. "skills get core", "open https://example.com", or "snapshot".'
         ),
     }),
-    // One page is shared by every call, so two calls in one step raced: an
-    // `open A && read` and an `open B && read` interleaved and A's call
-    // returned B's text under A's URL, success:true (#348). Calls run one at
-    // a time, in the order the model made them.
-    execute: ({ command }, { abortSignal }) => {
-      const run = () => runCommand({ abortSignal, command });
-      const next = queue.then(run, run);
-      queue = next.catch(() => undefined);
-      return next;
-    },
+    execute: ({ command }, { abortSignal }) =>
+      inOrder(() => runCommand({ abortSignal, command })),
   });
+
+  const captchaGrid = tool({
+    description: `Solve a picture-grid captcha (reCAPTCHA, hCaptcha: "select all squares with…") that is open in the \`browser\` page. Call it with nothing to get the prompt and a picture of the grid with every tile numbered, on your next step. Then call it with the \`tiles\` to click, and \`submit: true\` to press the challenge's own button (VERIFY, NEXT or SKIP) in the same call: it clicks, waits, and shows you what is there now. When clicked tiles are replaced by new pictures, keep picking until none match, then submit. The checkbox itself is clicked with \`browser\`. After ${MAX_CAPTCHA_ROUNDS} failed rounds it stops: tell the person what blocked you.`,
+    inputSchema: z.object({
+      submit: z
+        .boolean()
+        .optional()
+        .describe('Press the VERIFY / NEXT / SKIP button after the clicks.'),
+      tiles: z
+        .array(z.number().int().min(1))
+        .max(100)
+        .optional()
+        .describe('Numbers of the tiles to click, as shown in the picture.'),
+    }),
+    execute: ({ submit, tiles }, { abortSignal }) =>
+      inOrder(() => solveCaptcha({ abortSignal, submit, tiles })),
+  });
+
+  return { browser, captchaGrid };
+
+  async function solveCaptcha({
+    abortSignal,
+    submit = false,
+    tiles = [],
+  }: {
+    abortSignal: AbortSignal | undefined;
+    submit?: boolean;
+    tiles?: number[];
+  }) {
+    const context = getSandboxContext();
+    if (!context) {
+      return { error: 'No active sandbox session.', success: false };
+    }
+    const folder = nodePath.join(context.sessionWorkDir, CAPTCHA_FILES);
+    const picture = nodePath.join(folder, 'grid.png');
+    const stopped = {
+      error: `Stopped: ${failedCaptchaRounds} rounds of this captcha failed. Don't try it again this turn, here or with a script. Tell the person this captcha is what blocked you, and send them the last picture of it (${picture}) with uploadFile.`,
+      success: false,
+    };
+    if (failedCaptchaRounds >= MAX_CAPTCHA_ROUNDS) {
+      return stopped;
+    }
+    try {
+      await context.session.writeBinaryFile({
+        content: new TextEncoder().encode(CAPTCHA_SCRIPT),
+        path: nodePath.join(folder, 'captcha.mjs'),
+      });
+      const result = await context.session.run({
+        abortSignal: AbortSignal.any([
+          ...(abortSignal ? [abortSignal] : []),
+          AbortSignal.timeout(CAPTCHA_DEADLINE_MS),
+        ]),
+        command: `node ${folder}/captcha.mjs ${CDP_PORT} ${picture} '${JSON.stringify({ submit, tiles })}'`,
+      });
+      if (result.exitCode !== 0) {
+        return {
+          error: `Couldn't read the page: ${truncate(result.stderr || result.stdout)}. Is it open in the browser tool?`,
+          success: false,
+        };
+      }
+      const state = captchaStateSchema.parse(JSON.parse(result.stdout));
+      if (state.missing) {
+        return {
+          error: `There is no tile ${state.missing.join(', ')}: this grid has ${state.tiles}. Nothing was clicked.`,
+          success: false,
+        };
+      }
+      if (state.state === 'solved') {
+        return { solved: true, success: true };
+      }
+      if (state.state !== 'open') {
+        return {
+          error:
+            state.state === 'closed'
+              ? 'No picture challenge is open, and the box is not ticked. Click the captcha checkbox with `browser` first, then call this again.'
+              : 'There is no reCAPTCHA or hCaptcha on the open page. Another kind of check is handled with `browser` directly.',
+          success: false,
+        };
+      }
+      // NEXT and SKIP move through the screens of one round; VERIFY ends it.
+      const failed = /verify|submit|check/i.test(state.submitted ?? '');
+      failedCaptchaRounds += failed ? 1 : 0;
+      if (failedCaptchaRounds >= MAX_CAPTCHA_ROUNDS) {
+        logger.info(
+          { problems: state.problems, prompt: state.prompt },
+          '[browser] captcha given up after the round limit'
+        );
+        return {
+          ...stopped,
+          error: stopped.error.replace(
+            /^Stopped: \d+/,
+            `Stopped: ${failedCaptchaRounds}`
+          ),
+        };
+      }
+      const bytes = await context.session.readBinaryFile({ path: picture });
+      if (bytes) {
+        pushImage({
+          bytes: new Uint8Array(bytes),
+          mediaType: 'image/png',
+          path: picture,
+        });
+      }
+      return {
+        button: state.button,
+        ...(failed
+          ? {
+              failedRounds: `${failedCaptchaRounds} of ${MAX_CAPTCHA_ROUNDS} allowed`,
+            }
+          : {}),
+        note: state.cells
+          ? 'This challenge is one drawing, so the numbers are plain cells laid over it: click the cells that hold what it asks for. The picture is on your next step.'
+          : 'The numbered grid is on your next step.',
+        problems: state.problems,
+        prompt: state.prompt,
+        solved: false,
+        success: true,
+        tiles: state.tiles,
+      };
+    } catch (error) {
+      return { error: errorMessage(error), success: false };
+    }
+  }
 
   async function runCommand({
     abortSignal,
@@ -264,6 +449,22 @@ export function browserTool({
         return await timedOut(context, command);
       }
       const view = await liveView;
+      if (CLOSES_BROWSER.test(command.trim())) {
+        await context.session.run({ command: STOP_CHROMIUM });
+      }
+      const staleRef = /unknown ref/i.test(result.stdout + result.stderr);
+      const snapshot = staleRef
+        ? await context.session.run({
+            command: `timeout ${ACTION_TIMEOUT_MS / 1000} agent-browser snapshot -i`,
+          })
+        : undefined;
+      recordingPath =
+        RECORD_PATH.exec(command)?.[1]?.replace(/^["']|["']$/g, '') ??
+        recordingPath;
+      const lostRecording =
+        result.exitCode !== 0 && /\brecord\s+stop\b/.test(command)
+          ? await partialRecording(context)
+          : undefined;
       return {
         exitCode: result.exitCode,
         ...(view
@@ -272,9 +473,10 @@ export function browserTool({
                 'A watch-only live view link is already posted in the thread; no need to share it again.',
             }
           : {}),
-        ...(/unknown ref/i.test(result.stdout + result.stderr)
-          ? { hint: UNKNOWN_REF_HINT }
+        ...(snapshot
+          ? { freshSnapshot: truncate(snapshot.stdout), hint: UNKNOWN_REF_HINT }
           : {}),
+        ...(lostRecording ? { recording: lostRecording } : {}),
         stderr: truncate(result.stderr),
         stdout: truncate(result.stdout),
         success: result.exitCode === 0,
@@ -290,5 +492,15 @@ export function browserTool({
         summary: `Browser command failed: ${errorMessage(error)}`,
       };
     }
+  }
+  /** What a failed `record stop` left behind, so it isn't lost in silence. */
+  async function partialRecording(context: SandboxContext): Promise<string> {
+    const path = recordingPath
+      ? nodePath.resolve(context.sessionWorkDir, recordingPath)
+      : undefined;
+    const size = path ? await context.session.fileSize({ path }) : null;
+    return size
+      ? `The recording broke off, but what it had is in ${path} (${Math.round(size / 1024)} KB). Check it plays (ffprobe) and say it is partial.`
+      : 'The recording failed and nothing was saved. Say so, and use screenshots of the steps instead.';
   }
 }

@@ -24,6 +24,10 @@ kyto's Slack USER account (`U0BSJ6ZGNDQ`) learns it was pinged or DMed from a se
 - **Published sites need the `kyto-sites` persistent volume at `/var/kytosites`** (`SITES_ROOT`; added 2026-10-03 with the `coolify` CLI on this box: `coolify app storage create <uuid> --type persistent --name kyto-sites --mount-path /var/kytosites`). Without it every redeploy wiped every site while its `sites` row survived. Anything else written to the container's disk is lost on deploy too.
 - **`gh` is NOT in the Oracle Linux repos**; install it from GitHub's official RPM repo, or authenticate git pushes with a PAT credential instead.
 
+## The proxy list (2026-12-23)
+
+The host's crontab runs `tooling/host/push-proxies.py` at :50, after the scan in `~/proxy` (his own project, :05). It picks the 10 best and 100 random ones from outside the top 100, skips any with a username in them, and writes `/var/kytosites/.proxies.json` in the pod through `kubectl exec` (a dotfile: the sites server never serves it). Log: `~/proxy/logs/kyto-push.log`. A scan that is still running leaves the previous list in place, and `getProxies` tells kyto when it was checked.
+
 ## Debugging "kyto isn't responding"
 
 - Runs as a **Coolify-managed Docker container** — there is no host process to `systemctl restart` anymore (`kyto.service` is masked). Logs: Coolify dashboard → kyto → Logs, or `docker logs <container-name>` on the oracle server (container name changes per deploy — `docker ps --filter name=kyto` or check the Coolify dashboard for the current one). Two unrelated Slack apps run alongside it as separate Coolify apps (`slack-ai-helper`, `hackclub-ai-status-bot`) — different tokens, no interference.

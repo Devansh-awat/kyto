@@ -210,13 +210,21 @@ export async function publicFetch(
   url: string,
   init: RequestInit = {}
 ): Promise<Response> {
+  return (await publicFetchFollowed(url, init)).response;
+}
+
+/** `publicFetch`, and the address the last redirect ended at. */
+export async function publicFetchFollowed(
+  url: string,
+  init: RequestInit = {}
+): Promise<{ finalUrl: string; response: Response }> {
   let current = url;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
     await assertPublicHost(current);
     const response = await fetch(current, { ...init, redirect: 'manual' });
     const location = response.headers.get('location');
     if (response.status < 300 || response.status >= 400 || !location) {
-      return response;
+      return { finalUrl: current, response };
     }
     await response.body?.cancel();
     current = new URL(location, current).toString();

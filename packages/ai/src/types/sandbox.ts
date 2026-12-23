@@ -26,6 +26,16 @@ export interface SandboxContext {
      * long `wait` can suspend it rather than pay for idle compute.
      */
     destroy(): PromiseLike<void>;
+    /**
+     * Before a stretch with no command running: keeps the sandbox, and what
+     * runs in it, going for `ms`. A no-op for one that was never started.
+     */
+    keepAlive?(input: { ms: number }): PromiseLike<void>;
+    /**
+     * What the model must hear about the sandbox itself, once: it is new and
+     * empty, or it was lost with its files.
+     */
+    takeNotice?(): string | undefined;
   };
   sessionWorkDir: string;
 }

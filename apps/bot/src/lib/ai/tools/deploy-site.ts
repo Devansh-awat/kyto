@@ -99,9 +99,6 @@ async function checkSiteAccess({
   return { allowed: true, claimed: false };
 }
 
-const TOO_BIG_FOR_SITE =
-  'A site serves files up to 50 MB each and is not for downloads: to hand someone a big file (a VM disk, a dataset, an archive), send it with uploadFile, which splits anything over 1 GB into parts with the command that joins them.';
-
 export function deploySiteTool({
   getSandboxContext,
   isOwner,
@@ -193,15 +190,7 @@ export function deploySiteTool({
         };
       } catch (error) {
         logger.warn({ error: errorMessage(error) }, '[deploySite] failed');
-        // #254: "work on it inside the sandbox" sent kyto to hand-roll
-        // `split` for a 1.7 GB download; the tool for that exists.
-        const message = errorMessage(error);
-        return {
-          error: /too large/i.test(message)
-            ? `${message} ${TOO_BIG_FOR_SITE}`
-            : message,
-          success: false,
-        };
+        return { error: errorMessage(error), success: false };
       }
     },
   });

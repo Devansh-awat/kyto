@@ -10,6 +10,7 @@ import logger from '@/lib/logger';
 import { disarmFetchedRepos, fetchStart } from '@/lib/sandbox/git-safety';
 import { clipOutput, fullOutputPath } from '@/lib/sandbox/output-clip';
 import { errorMessage } from '@/lib/utils/error';
+import { MAX_WAIT_SECONDS } from './wait';
 
 /**
  * The GitHub ownership gate for a backgrounded command, or undefined to proceed.
@@ -241,6 +242,8 @@ const WAKE_ID = /^process-report-(\d+)-/;
 const FINISHED_CHECK_MS = 15 * 1000;
 const WAKE_QUIET_MAX_MS = 15 * 60 * 1000;
 const OUTPUT_TAIL_CHARS = 3000;
+const MS_PER_SECOND = 1000;
+const JOB_POLL_STEPS_MS = [500, 1000, 2000, 3000, 5000];
 
 export interface ProcessWake {
   asUserAccount: boolean;
@@ -260,11 +263,17 @@ const POLL_STEPS_MS = [250, 500, 1000, 2000];
 // The registry's shape (including the `startManaged`/`waitManaged` helpers the
 // bash tool uses) is inferred from the return below — see the exported type.
 export function backgroundProcessTools({
+  extendAttemptDeadline,
   getSandboxContext,
   github,
+  messageWaiting,
   wake,
 }: {
+  /** Push the attempt watchdog out while a call waits on a job. */
+  extendAttemptDeadline?: (extraMs: number) => () => void;
   getSandboxContext: () => SandboxContext;
+  /** Whether someone wrote while the turn was busy: that ends a wait. */
+  messageWaiting?: () => boolean;
   /**
    * Who to wake when a job finishes after its turn (or runs 30 minutes past
    * it). Absent for unattended runs (a reminder, Kevinton): nobody to tell.
@@ -671,6 +680,43 @@ export function backgroundProcessTools({
     return result;
   }
 
+  /** Seconds waited until the job ended, someone wrote, or time was up. */
+  async function waitForJob({
+    abortSignal,
+    id,
+    seconds,
+  }: {
+    abortSignal?: AbortSignal;
+    id: string;
+    seconds: number;
+  }): Promise<number> {
+    const started = Date.now();
+    const deadline = started + seconds * MS_PER_SECOND;
+    const release = extendAttemptDeadline?.(seconds * MS_PER_SECOND);
+    try {
+      let step = 0;
+      while (Date.now() < deadline && !messageWaiting?.()) {
+        abortSignal?.throwIfAborted();
+        // Each look is a command, which also keeps the sandbox awake and
+        // inside E2B's hour limit.
+        const result = await readManaged(id, undefined, {
+          whileRunning: 'status',
+        });
+        if (!result || result.finished) {
+          break;
+        }
+        await Bun.sleep(
+          JOB_POLL_STEPS_MS[Math.min(step, JOB_POLL_STEPS_MS.length - 1)] ??
+            WATCH_POLL_MS
+        );
+        step += 1;
+      }
+    } finally {
+      release?.();
+    }
+    return Math.round((Date.now() - started) / MS_PER_SECOND);
+  }
+
   // Kill the whole process group the launcher started, so children of the
   // command die too, then forget the handle.
   async function killManaged(id: string): Promise<boolean> {
@@ -716,7 +762,7 @@ export function backgroundProcessTools({
         return {
           id: started.id,
           success: true,
-          summary: `Started background process ${started.id}. Check it with getProcessOutput (id ${started.id}); stop it with killProcess (id ${started.id}). If your turn ends before it does, you'll be woken with its result when it finishes (or told after 30 minutes if it's still going), and if it finishes while you're still working, your next tool result says so. Don't poll it just to wait.`,
+          summary: `Started background process ${started.id}. Check it with getProcessOutput (id ${started.id}); stop it with killProcess (id ${started.id}). If your turn ends before it does, you'll be woken with its result when it finishes (or told after 30 minutes if it's still going), and if it finishes while you're still working, your next tool result says so. To wait for it now, call getProcessOutput once with waitSeconds; don't poll.`,
         };
       } catch (error) {
         return { error: errorMessage(error), success: false };
@@ -726,12 +772,24 @@ export function backgroundProcessTools({
 
   const getProcessOutput = tool({
     description:
-      'Read the output so far of a background process (started with runBackgroundProcess, or a bash command that was auto-moved to the background after running over a minute), and whether it is still running. Reports the exit code once finished.',
+      'Read the output so far of a background process (started with runBackgroundProcess, or a bash command that was auto-moved to the background after running over a minute), and whether it is still running. Reports the exit code once finished. Need the result before you can go on? Pass `waitSeconds`: one call that returns the moment the job ends (or someone writes), instead of checking again and again or sleeping.',
     inputSchema: z.object({
       id: z.string().min(1),
+      waitSeconds: z
+        .number()
+        .int()
+        .min(1)
+        .max(MAX_WAIT_SECONDS)
+        .optional()
+        .describe(
+          `Wait up to this long for it to finish (max ${MAX_WAIT_SECONDS} = 45 minutes). Leave out to look right now.`
+        ),
     }),
-    execute: async ({ id }) => {
+    execute: async ({ id, waitSeconds }, { abortSignal }) => {
       try {
+        const waitedSeconds = waitSeconds
+          ? await waitForJob({ abortSignal, id, seconds: waitSeconds })
+          : undefined;
         const result = await readManaged(id);
         if (!result) {
           return { error: `Unknown process id: ${id}`, success: false };
@@ -755,6 +813,7 @@ export function backgroundProcessTools({
           stderr: await clipManaged(result.stderr, context, 'stderr'),
           stdout: await clipManaged(result.stdout, context, 'stdout'),
           success: true,
+          ...(waitedSeconds === undefined ? {} : { waitedSeconds }),
         };
       } catch (error) {
         return { error: errorMessage(error), success: false };

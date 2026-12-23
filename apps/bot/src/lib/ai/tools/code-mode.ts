@@ -44,12 +44,23 @@ import { promisify } from 'node:util';
 
 const execFile = promisify(execFileCb);
 
-/** Run a shell command, returning its stdout (throws on non-zero exit). */
-export async function sh(command: string): Promise<string> {
-  const { stdout } = await execFile('bash', ['-lc', command], {
-    maxBuffer: 64 * 1024 * 1024,
-  });
-  return stdout;
+/** Run a shell command. Never throws: check exitCode, like the bash tool. */
+export async function sh(
+  command: string
+): Promise<{ exitCode: number; stderr: string; stdout: string }> {
+  try {
+    const { stderr, stdout } = await execFile('bash', ['-lc', command], {
+      maxBuffer: 64 * 1024 * 1024,
+    });
+    return { exitCode: 0, stderr, stdout };
+  } catch (error) {
+    const failed = error as { code?: unknown; stderr?: string; stdout?: string };
+    return {
+      exitCode: typeof failed.code === 'number' ? failed.code : 1,
+      stderr: failed.stderr || String(error),
+      stdout: failed.stdout ?? '',
+    };
+  }
 }
 
 /**
@@ -90,7 +101,7 @@ export function codeModeTool({
 }) {
   return tool({
     description:
-      'Run ONE TypeScript program in your sandbox (via bun: native TS, no build step) to do a whole multi-step job in a single execution instead of many tool round-trips. Use this whenever the task is "do X across N things", involves loops/branching over tool results, or would otherwise be a long series of browser/fetch/file calls (e.g. screenshot every slider position and pick the readable one: script it, don\'t click 50 times). Your code can `import { sh, slack } from "./kyto.ts"` (shell + READ-ONLY Slack), use `fetch`, and drive `cloakbrowser` (stealth Chromium: launch headful on the shared display, `export DISPLAY=$(kyto-display)`, for anti-bot pages). Print your result with console.log; that stdout is what you get back. It runs in the persistent thread sandbox, so files and installed packages carry over. It CANNOT post/DM/edit Slack. Do outward actions with the real tools.',
+      'Run ONE TypeScript program in your sandbox (via bun: native TS, no build step) to do a whole multi-step job in a single execution instead of many tool round-trips. Use this whenever the task is "do X across N things", involves loops/branching over tool results, or would otherwise be a long series of browser/fetch/file calls (e.g. screenshot every slider position and pick the readable one: script it, don\'t click 50 times). Your code can `import { sh, slack } from "./kyto.ts"` (shell + READ-ONLY Slack): `await sh(cmd)` gives `{ stdout, stderr, exitCode }` like the bash tool and never throws, `await slack(method, args)` gives the parsed JSON. It can use `fetch`, and drive `cloakbrowser` (stealth Chromium: launch headful on the shared display, `export DISPLAY=$(kyto-display)`, for anti-bot pages). Print your result with console.log; that stdout is what you get back. It runs in the persistent thread sandbox, so files and installed packages carry over. It CANNOT post/DM/edit Slack. Do outward actions with the real tools.',
     inputSchema: z.object({
       code: z
         .string()

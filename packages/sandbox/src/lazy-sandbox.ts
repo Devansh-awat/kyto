@@ -101,6 +101,14 @@ const holders = new Map<string, number>();
 // paused at turn end. Past this, the next command first pauses and resumes it
 // (owner's number: 50 minutes, 2026-10-08).
 const MAX_CONTINUOUS_RUN_MS = 50 * 60 * 1000;
+// Past what a caller asks for, so the last moments of a wait aren't cut.
+const KEEP_ALIVE_MARGIN_MS = 5 * 60 * 1000;
+// Kyto looked for someone's videos in a new thread's empty sandbox while they
+// sat in the old thread's, and reported them gone (#419).
+const NEW_SANDBOX_NOTICE =
+  "[kyto: this thread's sandbox has just been created and is EMPTY. Files made in another thread are in that thread's own sandbox, not lost: copyFromThread brings them here.]";
+const LOST_SANDBOX_NOTICE =
+  "[kyto: this thread's sandbox had been shut down and was made again, so files from earlier in this thread are gone. Say so if they mattered.]";
 // Per sandbox id, not per instance: both kytos in a thread share one sandbox,
 // and the clock is the sandbox's.
 const runningSince = new Map<string, number>();
@@ -148,6 +156,7 @@ export class LazySandbox {
   private creating: Promise<Sandbox> | null = null;
   private released = false;
   private lateReleaseTimer: ReturnType<typeof setTimeout> | undefined;
+  private notice: string | undefined;
   // `onAbortCommand`s still running; `destroy()` waits for them, or the pause
   // would freeze the very process they were sent to stop.
   private readonly aborting = new Set<Promise<unknown>>();
@@ -208,6 +217,7 @@ export class LazySandbox {
       .load(sessionId)
       .catch(() => store.load(sessionId));
     if (!sandboxId) {
+      this.notice = NEW_SANDBOX_NOTICE;
       return null;
     }
     try {
@@ -228,6 +238,7 @@ export class LazySandbox {
         { err: errorText(error), sandboxId },
         '[sandbox] remembered sandbox is gone; creating a fresh one'
       );
+      this.notice = LOST_SANDBOX_NOTICE;
       await store.clear(sessionId).catch(() => undefined);
       // An unresumable one still exists (and bills storage) until killed.
       try {
@@ -378,35 +389,7 @@ export class LazySandbox {
   }): Promise<{ exitCode: number; stderr: string; stdout: string }> {
     abortSignal?.throwIfAborted();
     let sandbox = await this.ensure();
-    let recreated = false;
-    const since = runningSince.get(sandbox.sandboxId);
-    if (
-      since !== undefined &&
-      Date.now() - since > MAX_CONTINUOUS_RUN_MS &&
-      !inFlight.get(sandbox.sandboxId)
-    ) {
-      // `connect` below resumes it; the processes and files carry over.
-      const pauseStarted = Date.now();
-      await sandbox
-        .pause()
-        .then(() => {
-          runningSince.set(sandbox.sandboxId, Date.now());
-          this.logger.info(
-            {
-              ms: Date.now() - pauseStarted,
-              ranMinutes: Math.round((pauseStarted - since) / 60_000),
-              sandboxId: sandbox.sandboxId,
-            },
-            "[sandbox] paused and resumed to reset E2B's hour limit"
-          );
-        })
-        .catch((error: unknown) => {
-          this.logger.warn(
-            { err: errorText(error), sandboxId: sandbox.sandboxId },
-            '[sandbox] refresh pause failed'
-          );
-        });
-    }
+    await this.resetHourLimit({ aheadMs: 0, sandbox });
     try {
       // `connect`, not `setTimeout`: it also resumes a sandbox that
       // auto-paused while this turn sat idle past the timeout.
@@ -429,12 +412,8 @@ export class LazySandbox {
         await this.store.clear(this.sessionId).catch(() => undefined);
       }
       sandbox = await this.ensure();
-      recreated = true;
+      this.notice = LOST_SANDBOX_NOTICE;
     }
-    // Said in the output, or the model goes looking for files that are gone.
-    const lostNote = recreated
-      ? '[kyto: the sandbox had been shut down and was recreated, so files from earlier in this thread are gone]\n'
-      : '';
     // Aborting only drops E2B's stream; the command runs on. Sent on the
     // sandbox already held, never through ensure(), which would resume one
     // destroy() had just paused and leave it running.
@@ -471,14 +450,14 @@ export class LazySandbox {
       return {
         exitCode: result.exitCode,
         stderr: result.stderr,
-        stdout: lostNote + result.stdout,
+        stdout: result.stdout,
       };
     } catch (error) {
       if (error instanceof CommandExitError) {
         return {
           exitCode: error.exitCode,
           stderr: error.stderr,
-          stdout: lostNote + error.stdout,
+          stdout: error.stdout,
         };
       }
       throw error;
@@ -491,6 +470,69 @@ export class LazySandbox {
         inFlight.delete(runningId);
       }
     }
+  }
+
+  /**
+   * Pauses the sandbox when it would otherwise run past E2B's hour within
+   * `aheadMs`. The `connect` every caller makes next resumes it; processes and
+   * files carry over.
+   */
+  private async resetHourLimit({
+    aheadMs,
+    sandbox,
+  }: {
+    aheadMs: number;
+    sandbox: Sandbox;
+  }): Promise<void> {
+    const { sandboxId } = sandbox;
+    const since = runningSince.get(sandboxId);
+    if (
+      since === undefined ||
+      Date.now() + aheadMs - since <= MAX_CONTINUOUS_RUN_MS ||
+      inFlight.get(sandboxId)
+    ) {
+      return;
+    }
+    const pauseStarted = Date.now();
+    try {
+      await sandbox.pause();
+      runningSince.set(sandboxId, Date.now());
+      this.logger.info(
+        {
+          ms: Date.now() - pauseStarted,
+          ranMinutes: Math.round((pauseStarted - since) / 60_000),
+          sandboxId,
+        },
+        "[sandbox] paused and resumed to reset E2B's hour limit"
+      );
+    } catch (error) {
+      this.logger.warn(
+        { err: errorText(error), sandboxId },
+        '[sandbox] refresh pause failed'
+      );
+    }
+  }
+
+  /**
+   * Keeps the sandbox running through a `wait`: nothing else touches it then,
+   * so it crossed E2B's hour limit, or its own timeout, with a job still in it
+   * (#396).
+   */
+  async keepAlive({ ms }: { ms: number }): Promise<void> {
+    const { sandbox } = this;
+    if (!sandbox) {
+      return;
+    }
+    await this.resetHourLimit({ aheadMs: ms, sandbox });
+    await sandbox.connect({
+      timeoutMs: Math.max(ms + KEEP_ALIVE_MARGIN_MS, commandTimeoutMs()),
+    });
+  }
+
+  takeNotice(): string | undefined {
+    const notice = this.notice;
+    this.notice = undefined;
+    return notice;
   }
 
   /** The public hostname E2B routes to `port` inside this sandbox. */

@@ -6,7 +6,7 @@ import { z } from 'zod';
 import type { ThreadHandle as Thread } from '@/harness/thread';
 import { slack } from '@/lib/chat';
 import logger from '@/lib/logger';
-import { publicFetch } from '@/lib/public-url';
+import { publicFetch, publicFetchFollowed } from '@/lib/public-url';
 import {
   mayReadChannel,
   PRIVATE_CHANNEL_REFUSAL,
@@ -33,6 +33,13 @@ const SHELL_MAX_TEXT_CHARS = 2000;
 const SOFT_404_MAX_CHARS = 3000;
 const SOFT_404 =
   /\b(?:this (?:topic|page) does not exist yet|page not found|404 not found|the page you requested (?:could not be found|does not exist)|there is currently no text in this page)\b/i;
+// A captcha or "checking your browser" page, sometimes served with a 200: it
+// was read as the page, or sent kyto through one mirror after another (#224).
+const HUMAN_CHECK =
+  /performing security verification|verify(?:ing)? (?:that )?you are (?:a )?human|checking (?:if the site connection is secure|your browser before)|just a moment\.\.\.|enable javascript and cookies to continue|complete the (?:captcha|security check)|maybe requiring captcha|unusual traffic from your (?:computer )?network|attention required! \| cloudflare/i;
+const GITHUB_HOSTS = new Set(['github.com', 'raw.githubusercontent.com']);
+const GITHUB_RETRY_MS = 1000;
+const CACHE_FILL_SLACK_MS = 5000;
 // The start of a saved page shown inline, so the model can tell at once
 // whether it got the right document.
 const SAVED_PREVIEW_CHARS = 1500;
@@ -46,10 +53,20 @@ const HTML_ENTITIES: Record<string, string> = {
 };
 
 // Slack workspace/message/file URLs (e.g. foo.slack.com, files.slack.com) —
-// these require an authenticated session, so fetchUrl can't read them.
-function isSlackLink(url: string): boolean {
+// these require an authenticated session, so fetchUrl can't read them. Its
+// developer docs, status page and help center are ordinary public pages (#411).
+const PUBLIC_SLACK_HOSTS = new Set(['api.slack.com', 'status.slack.com']);
+
+export function isSlackLink(url: string): boolean {
   try {
-    const host = new URL(url).hostname.toLowerCase();
+    const { hostname, pathname } = new URL(url);
+    const host = hostname.toLowerCase();
+    if (
+      PUBLIC_SLACK_HOSTS.has(host) ||
+      (host === 'slack.com' && pathname.startsWith('/help'))
+    ) {
+      return false;
+    }
     return host === 'slack.com' || host.endsWith('.slack.com');
   } catch {
     return false;
@@ -155,28 +172,81 @@ export function getPermalinkTool({
   });
 }
 
-/**
- * Fetch a URL as readable text (HTML is stripped to its text content). Throws
- * on a Slack link or a non-OK response. Shared by the `fetchUrl` tool and by
- * 'script' reminders, which post a URL's content on a schedule.
- */
-export async function fetchUrlText({
-  offset = 0,
-  url,
-  whole = false,
-}: {
-  offset?: number;
-  url: string;
-  /** The whole text, not a part (it is going to a file, not the context). */
-  whole?: boolean;
-}): Promise<{
+interface Page {
   content: string;
   contentType: string;
-  nextOffset?: number;
-  totalChars: number;
-  truncated: boolean;
+  /** What the page and the server say about its age (see `pageDates`). */
+  dates?: PageDates;
+  /** Where a redirect ended, when that isn't the address asked for. */
+  finalUrl?: string;
   via: 'direct' | 'r.jina.ai';
-}> {
+  warning?: string;
+}
+
+interface PageDates {
+  etag?: string;
+  lastModified?: string;
+  modified?: string;
+  note?: string;
+  published?: string;
+}
+
+const metaContent = (html: string, names: string): string | undefined => {
+  const tag = new RegExp(
+    `<meta\\b[^>]*(?:property|name|itemprop)=["'](?:${names})["'][^>]*>`,
+    'i'
+  ).exec(html)?.[0];
+  return /content=["']([^"']+)["']/i.exec(tag ?? '')?.[1];
+};
+
+/**
+ * When the page says it was published or changed, and the server's
+ * Last-Modified unless that is only the second a CDN filled its cache: kyto
+ * read one of those as "redeployed today" (#333).
+ */
+export function pageDates({
+  headers,
+  html,
+}: {
+  headers: Headers;
+  html: string;
+}): PageDates | undefined {
+  const published =
+    metaContent(html, 'article:published_time|datePublished') ??
+    /"datePublished"\s*:\s*"([^"]+)"/.exec(html)?.[1];
+  const modified =
+    metaContent(html, 'article:modified_time|og:updated_time|dateModified') ??
+    /"dateModified"\s*:\s*"([^"]+)"/.exec(html)?.[1];
+  const header = headers.get('last-modified');
+  const servedAt = Date.parse(headers.get('date') ?? '');
+  const age = Number(headers.get('age') ?? 0) * 1000;
+  const isCacheTime =
+    header !== null &&
+    Math.abs(servedAt - age - Date.parse(header)) < CACHE_FILL_SLACK_MS;
+  const etag = headers.get('etag');
+  const dates: PageDates = {
+    ...(published ? { published } : {}),
+    ...(modified ? { modified } : {}),
+    ...(header && !isCacheTime ? { lastModified: header } : {}),
+    ...(isCacheTime
+      ? {
+          note: "The server's Last-Modified is only when its cache was filled, so it says nothing about when the page changed. Compare `etag` between two reads for that.",
+        }
+      : {}),
+    ...(etag ? { etag } : {}),
+  };
+  return Object.keys(dates).length > 0 ? dates : undefined;
+}
+
+/** `www.example.com` and `docs.example.com` are one site. */
+const siteOf = (url: string): string =>
+  new URL(url).hostname.split('.').slice(-2).join('.');
+
+/**
+ * Fetch a URL as readable text (HTML is stripped to its text content). Throws
+ * on a Slack link, a non-OK response, or a page that is only a human check.
+ */
+async function readPage(url: string): Promise<Page> {
   // Slack message/file links aren't publicly fetchable (they 302 to a login
   // wall), so callers get pointed at the Slack read tools instead of markup.
   if (isSlackLink(url)) {
@@ -187,17 +257,31 @@ export async function fetchUrlText({
   // publicFetch, not fetch: this runs on kyto's host, so a URL (or a redirect)
   // pointing at the metadata endpoint or another container would be
   // read and printed back.
-  const response = await publicFetch(url, {
-    headers: { 'User-Agent': 'kyto-slack-bot' },
-    signal: AbortSignal.timeout(15_000),
-  });
+  const request = () =>
+    publicFetchFollowed(url, {
+      headers: { 'User-Agent': 'kyto-slack-bot' },
+      signal: AbortSignal.timeout(15_000),
+    });
+  let { finalUrl, response } = await request();
+  // GitHub now and then answers one 404 for a page that is there (#179).
+  const retried =
+    response.status === 404 &&
+    GITHUB_HOSTS.has(new URL(url).hostname.toLowerCase());
+  if (retried) {
+    await response.body?.cancel();
+    await Bun.sleep(GITHUB_RETRY_MS);
+    ({ finalUrl, response } = await request());
+  }
   const botWall = response.status === 401 || response.status === 403;
   if (!(response.ok || botWall)) {
     await response.body?.cancel();
-    throw new Error(`Fetch failed: ${response.status}`);
+    throw new Error(
+      `Fetch failed: ${response.status}${retried ? ' (tried twice, so it really is gone or private)' : ''}`
+    );
   }
   let contentType = response.headers.get('content-type') ?? '';
   let text = '';
+  let raw = '';
   // A PDF comes back as binary bytes, not text: decoding it as a string gave
   // the model `%PDF-1.7` plus mojibake and, when a tool result holding that
   // binary reached the restart checkpoint, broke the Postgres write (#143/#144).
@@ -224,7 +308,7 @@ export async function fetchUrlText({
       );
     }
   } else if (response.ok) {
-    const raw = await readCapped(response);
+    raw = await readCapped(response);
     // Strip tags for HTML so the reader gets readable text, not markup. Block
     // ends become line breaks (one 124k-char line could not be grepped or
     // read in parts), and site chrome goes: a legal page's nav menu was read
@@ -254,7 +338,8 @@ export async function fetchUrlText({
   }
   let via: 'direct' | 'r.jina.ai' = 'direct';
   const shell =
-    contentType.includes('text/html') && text.length < SHELL_MAX_TEXT_CHARS;
+    contentType.includes('text/html') &&
+    (text.length < SHELL_MAX_TEXT_CHARS || isHumanCheck(text));
   if (botWall || shell) {
     const reader = await publicFetch(`${READER_PREFIX}${url}`, {
       headers: { 'User-Agent': 'kyto-slack-bot' },
@@ -279,21 +364,150 @@ export async function fetchUrlText({
       );
     }
   }
+  if (isHumanCheck(text)) {
+    throw new Error(
+      "Blocked: this page sits behind a captcha or human check, through a reader too, so nothing was read. Open it once with the `browser` tool, or use another source and say this one couldn't be read; don't work through its mirrors."
+    );
+  }
   if (text.length < SOFT_404_MAX_CHARS && SOFT_404.test(text)) {
     throw new Error(
       `Fetch failed: the page does not exist (the site answered ${response.status}, but the page says it isn't there). Don't report its text as the page.`
     );
   }
-  const end = whole ? text.length : offset + MAX_CONTENT_CHARS;
-  const truncated = text.length > end;
+  const elsewhere = siteOf(finalUrl) !== siteOf(url);
+  const dates = pageDates({ headers: response.headers, html: raw });
   return {
-    content: text.slice(offset, end),
+    content: text,
     contentType,
-    ...(truncated ? { nextOffset: end } : {}),
-    totalChars: text.length,
-    truncated,
+    ...(dates ? { dates } : {}),
+    ...(elsewhere ? { finalUrl } : {}),
     via,
+    // GoDaddy sent kyto to an ad tracker, whose one-pixel image came back as
+    // the page (#364). A long page behind a short link is just a redirect.
+    ...(elsewhere && text.length < SHELL_MAX_TEXT_CHARS
+      ? {
+          warning: `NOT the page you asked for: the site sent this request to ${new URL(finalUrl).hostname}, and these ${text.length} characters are what is there. Treat the page as unread unless that is plainly it.`,
+        }
+      : {}),
   };
+}
+
+const isHumanCheck = (text: string): boolean =>
+  text.length < SOFT_404_MAX_CHARS && HUMAN_CHECK.test(text);
+
+type PagePart = Page & {
+  nextOffset?: number;
+  totalChars: number;
+  truncated: boolean;
+};
+
+function partOf({ offset, page }: { offset: number; page: Page }): PagePart {
+  const end = offset + MAX_CONTENT_CHARS;
+  const truncated = page.content.length > end;
+  return {
+    ...page,
+    content: page.content.slice(offset, end),
+    ...(truncated ? { nextOffset: end } : {}),
+    totalChars: page.content.length,
+    truncated,
+  };
+}
+
+/** The first part of a page, for 'script' reminders, which post one on a schedule. */
+export async function fetchUrlText({
+  url,
+}: {
+  url: string;
+}): Promise<PagePart> {
+  return partOf({ offset: 0, page: await readPage(url) });
+}
+
+// Pages a thread has read, so a later turn needn't fetch them again and can
+// still quote one the site has since refused (#321). In memory: a restart
+// only costs a refetch.
+const PAGE_TTL_MS = 60 * 60 * 1000;
+const MAX_SAVED_CHARS = 30_000_000;
+const savedPages = new Map<
+  string,
+  { at: number; page: Page; threadId: string; url: string }
+>();
+
+const pageKey = ({ threadId, url }: { threadId: string; url: string }) =>
+  `${threadId} ${url.replace(/#.*$/, '').replace(/\/$/, '')}`;
+
+function savePageForThread(entry: {
+  page: Page;
+  threadId: string;
+  url: string;
+}): void {
+  const key = pageKey(entry);
+  savedPages.delete(key);
+  savedPages.set(key, { ...entry, at: Date.now() });
+  let total = 0;
+  for (const { page } of savedPages.values()) {
+    total += page.content.length;
+  }
+  for (const [old, { at, page }] of savedPages) {
+    if (total <= MAX_SAVED_CHARS && Date.now() - at < PAGE_TTL_MS) {
+      break;
+    }
+    total -= page.content.length;
+    savedPages.delete(old);
+  }
+}
+
+const minutesAgo = (at: number): string => {
+  const minutes = Math.round((Date.now() - at) / 60_000);
+  return minutes < 1 ? 'under a minute' : `${minutes} min`;
+};
+
+/**
+ * A page for a thread: the copy it read within the hour, or a new fetch. When
+ * a fetch fails, the error names the copies of that page the thread does have:
+ * the same document was refused under a slightly different address (#321).
+ */
+export async function pageForThread({
+  fresh = false,
+  threadId,
+  url,
+}: {
+  fresh?: boolean;
+  /** Unset (a `!secret` turn): nothing is kept or looked up. */
+  threadId: string | undefined;
+  url: string;
+}): Promise<{ page: Page; savedCopy?: string }> {
+  if (!threadId) {
+    return { page: await readPage(url) };
+  }
+  const saved = savedPages.get(pageKey({ threadId, url }));
+  if (!fresh && saved && Date.now() - saved.at < PAGE_TTL_MS) {
+    return {
+      page: saved.page,
+      savedCopy: `The copy this thread read ${minutesAgo(saved.at)} ago. Pass fresh: true if it may have changed since.`,
+    };
+  }
+  try {
+    const page = await readPage(url);
+    savePageForThread({ page, threadId, url });
+    return { page };
+  } catch (error) {
+    const wanted = new URL(url);
+    const name = wanted.pathname.split('/').filter(Boolean).at(-1);
+    const copy = [...savedPages.values()].find((entry) => {
+      const other = new URL(entry.url);
+      return (
+        entry.threadId === threadId &&
+        Date.now() - entry.at < PAGE_TTL_MS &&
+        other.hostname === wanted.hostname &&
+        other.pathname.split('/').filter(Boolean).at(-1) === name
+      );
+    });
+    throw copy
+      ? new Error(
+          `${errorMessage(error)}. But this thread read ${copy.url} ${minutesAgo(copy.at)} ago: fetch exactly that (without fresh) for the saved copy.`
+        )
+      : error;
+  }
 }
 
 async function readCappedBytes(response: Response): Promise<ArrayBuffer> {
@@ -392,8 +606,11 @@ const BULK_URL_TIMEOUT_MS = 20_000;
  */
 export function fetchUrlsTool({
   getSandboxContext,
+  threadId,
 }: {
   getSandboxContext: () => SandboxContext | undefined;
+  /** Whose saved pages to use; unset on a `!secret` turn. */
+  threadId: string | undefined;
 }) {
   return tool({
     description: `Fetch up to ${MAX_BULK_URLS} web pages in ONE call, ${BULK_CONCURRENCY} at a time, each saved whole to pages/<host><path>.txt in the sandbox (same reader as fetchUrl, bot-walled and JavaScript pages included). You get back only a table: url, path, totalChars, via, or the error. Then grep the pages directory or readFile what you need. For a survey of many sites (every program's rules, every shop page) use this, never a browser loop.`,
@@ -421,8 +638,8 @@ export function fetchUrlsTool({
           const url = unique[next] ?? '';
           next += 1;
           try {
-            const page = await Promise.race([
-              fetchUrlText({ offset: 0, url, whole: true }),
+            const { page, savedCopy } = await Promise.race([
+              pageForThread({ threadId, url }),
               new Promise<never>((_resolve, reject) =>
                 setTimeout(
                   () =>
@@ -440,9 +657,11 @@ export function fetchUrlsTool({
             });
             results.push({
               path,
-              totalChars: page.totalChars,
+              totalChars: page.content.length,
               url,
               via: page.via,
+              ...(page.warning ? { warning: page.warning } : {}),
+              ...(savedCopy ? { savedCopy: true } : {}),
             });
           } catch (error) {
             results.push({ error: errorMessage(error), url });
@@ -472,13 +691,22 @@ export function fetchUrlsTool({
 
 export function fetchUrlTool({
   getSandboxContext,
+  threadId,
 }: {
   getSandboxContext: () => SandboxContext | undefined;
+  /** Whose saved pages to use; unset on a `!secret` turn. */
+  threadId: string | undefined;
 }) {
   return tool({
     description:
-      "Fetch the text content of a specific URL the user pasted or referenced. Use this instead of a web search when you already have the exact link. A bot-walled or JavaScript-only page is read through a rendering reader automatically (`via` says which route worked). A page longer than 20,000 characters comes in parts: the result's `totalChars` is the whole page and `nextOffset` is where the next part starts (call again with `offset: nextOffset` (several offsets in parallel is fine) until there is no `nextOffset`. Read every part before summarising or quoting a whole page; never present a summary of part of a page as the page's. For a long DOCUMENT (a legal page, a story, docs) pass `toFile: true` instead: the whole cleaned text is saved in the sandbox in one call and you get its path, length and opening) then grep it or read it with readFile, in parallel ranges. Don't curl and convert HTML by hand.",
+      "Fetch the text content of a specific URL the user pasted or referenced. Use this instead of a web search when you already have the exact link. A bot-walled or JavaScript-only page is read through a rendering reader automatically (`via` says which route worked). A page this thread read in the last hour comes from its saved copy (`savedCopy` says how old); `dates` holds what the page and server say about its age. A page longer than 20,000 characters comes in parts: the result's `totalChars` is the whole page and `nextOffset` is where the next part starts: call again with `offset: nextOffset` (several offsets in parallel is fine) until there is no `nextOffset`. Read every part before summarising or quoting a whole page; never present a summary of part of a page as the page's. For a long DOCUMENT (a legal page, a story, docs) pass `toFile: true` instead: the whole cleaned text is saved in the sandbox in one call and you get its path, length and opening), then grep it or read it with readFile, in parallel ranges. Don't curl and convert HTML by hand.",
     inputSchema: z.object({
+      fresh: z
+        .boolean()
+        .optional()
+        .describe(
+          'Fetch it again now, even if this thread has a saved copy: for a page that changes (a status, a price, a deploy you are checking).'
+        ),
       toFile: z
         .boolean()
         .optional()
@@ -495,10 +723,19 @@ export function fetchUrlTool({
         ),
       url: z.string().url().describe('The URL to fetch.'),
     }),
-    execute: async ({ offset, toFile, url }) => {
+    execute: async ({ fresh, offset, toFile, url }) => {
       try {
         if (!toFile) {
-          return { ...(await fetchUrlText({ offset, url })), success: true };
+          const { page, savedCopy } = await pageForThread({
+            fresh,
+            threadId,
+            url,
+          });
+          return {
+            ...partOf({ offset: offset ?? 0, page }),
+            ...(savedCopy ? { savedCopy } : {}),
+            success: true,
+          };
         }
         const context = getSandboxContext();
         if (!context) {
@@ -506,7 +743,11 @@ export function fetchUrlTool({
             'No sandbox in this turn, so the page cannot be saved; fetch it without toFile and read it in parts.'
           );
         }
-        const page = await fetchUrlText({ offset: 0, url, whole: true });
+        const { page, savedCopy } = await pageForThread({
+          fresh,
+          threadId,
+          url,
+        });
         const path = await savePage({ content: page.content, context, url });
         return {
           contentType: page.contentType,
@@ -514,8 +755,11 @@ export function fetchUrlTool({
           path,
           preview: page.content.slice(0, SAVED_PREVIEW_CHARS),
           success: true,
-          totalChars: page.totalChars,
+          totalChars: page.content.length,
           via: page.via,
+          ...(page.dates ? { dates: page.dates } : {}),
+          ...(page.warning ? { warning: page.warning } : {}),
+          ...(savedCopy ? { savedCopy } : {}),
         };
       } catch (error) {
         logger.warn({ error: errorMessage(error) }, '[fetchUrl] failed');

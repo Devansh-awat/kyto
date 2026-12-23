@@ -35,11 +35,11 @@ function isSafeRelative(relative: string): boolean {
 async function listSandboxFiles(
   session: Session,
   sourceDir: string
-): Promise<string[]> {
+): Promise<{ path: string; size: number }[]> {
   // -type f excludes symlinks, so we never copy a link that points outside the
   // build directory. Paths come back relative to sourceDir (find . -type f).
   const result = await session.run({
-    command: 'find . -type f -printf "%P\\n"',
+    command: 'find . -type f -printf "%s\\t%P\\n"',
     workingDirectory: sourceDir,
   });
   if (result.exitCode !== 0) {
@@ -48,7 +48,11 @@ async function listSandboxFiles(
   return result.stdout
     .split('\n')
     .map((line) => line.trim())
-    .filter((line) => line.length > 0);
+    .filter((line) => line.length > 0)
+    .map((line) => {
+      const [size = '', ...path] = line.split('\t');
+      return { path: path.join('\t'), size: Number(size) };
+    });
 }
 
 /**
@@ -83,6 +87,31 @@ export async function deploySiteFromSandbox({
     };
   }
 
+  // Judged by the listing, before a byte is read: a file over the limit used
+  // to be pulled into kyto's own memory first, and the error was the sandbox's
+  // "over 64 MB, too large to read whole" (#421).
+  const megabytes = (bytes: number) => `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  const oversized = files.filter(({ size }) => size > MAX_FILE_BYTES);
+  if (oversized.length > 0) {
+    return {
+      error: `Too big for a site: ${oversized.map(({ path, size }) => `${path} is ${megabytes(size)}`).join(', ')}. A site serves files up to 50 MB each, 200 MB in all. To keep it on the page, make it smaller first (a video: ffmpeg with a lower bitrate or resolution). To hand someone the full file instead, send it with uploadFile, which splits anything over 1 GB itself.`,
+      ok: false,
+    };
+  }
+  const listedBytes = files.reduce((sum, { size }) => sum + size, 0);
+  if (listedBytes > MAX_TOTAL_BYTES) {
+    return {
+      error: `This folder is ${megabytes(listedBytes)}, and a site holds 200 MB in all. The biggest: ${[
+        ...files,
+      ]
+        .sort((a, b) => b.size - a.size)
+        .slice(0, 5)
+        .map(({ path, size }) => `${path} (${megabytes(size)})`)
+        .join(', ')}.`,
+      ok: false,
+    };
+  }
+
   const siteDir = siteRoot(name);
   // Destination is the whole site, or — for a single-page deploy — a contained
   // sub-path within it. resolveWithin rejects any traversal outside the site.
@@ -104,7 +133,7 @@ export async function deploySiteFromSandbox({
   try {
     await mkdir(staging, { recursive: true });
 
-    for (const relative of files) {
+    for (const { path: relative } of files) {
       if (!isSafeRelative(relative)) {
         return { error: `Unsafe path in build: ${relative}`, ok: false };
       }
@@ -119,16 +148,7 @@ export async function deploySiteFromSandbox({
       if (!bytes) {
         return { error: `Could not read ${relative} from sandbox.`, ok: false };
       }
-      if (bytes.byteLength > MAX_FILE_BYTES) {
-        return {
-          error: `File too large: ${relative} (over 50 MB). A site is not for big downloads: send the file with uploadFile, which splits anything over 1 GB itself.`,
-          ok: false,
-        };
-      }
       totalBytes += bytes.byteLength;
-      if (totalBytes > MAX_TOTAL_BYTES) {
-        return { error: 'Site exceeds total size limit.', ok: false };
-      }
 
       await mkdir(nodePath.dirname(dest), { recursive: true });
       await writeFile(dest, bytes);

@@ -125,6 +125,7 @@ export function checkInboxTool({
           limit,
         });
         let redactions = 0;
+        const scrubbed = new Set<string>();
         const rendered = await Promise.all(
           messages.map(async (message) => {
             const redactSecrets = emailRedactor({ from: message.from, redact });
@@ -160,6 +161,9 @@ export function checkInboxTool({
             }).catch(() => null);
             if (body) {
               redactions += body.redactions;
+              if (body.redactions > 0) {
+                scrubbed.add(message.from);
+              }
             }
             return { ...base, body: body?.text };
           })
@@ -167,7 +171,7 @@ export function checkInboxTool({
         return {
           messageCount: rendered.length,
           messages: rendered,
-          note: redactionNote(redactions),
+          note: redactionNote({ from: [...scrubbed], redactions }),
           success: true,
           summary: `Found ${rendered.length} message${rendered.length === 1 ? '' : 's'} in the inbox.`,
         };
@@ -241,7 +245,10 @@ export function readEmailTool({
           cc: message.cc,
           from: message.from,
           id: message.messageId,
-          note: redactionNote(body.redactions + subject.redactions),
+          note: redactionNote({
+            from: [message.from],
+            redactions: body.redactions + subject.redactions,
+          }),
           subject: subject.text,
           success: true,
           // JSON-primitive only — a raw Date here breaks the next step's prompt

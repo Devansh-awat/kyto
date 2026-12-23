@@ -1,5 +1,14 @@
 import { describe, expect, test } from 'bun:test';
-import { parsePushCommands, peekPushRefs } from './push-refs';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import nodePath from 'node:path';
+import { $ } from 'bun';
+import {
+  parsePushCommands,
+  peekPushRefs,
+  pushCapabilities,
+  pushRefusalBody,
+} from './push-refs';
 
 const OLD = '0'.repeat(40);
 const NEW = 'a'.repeat(40);
@@ -48,4 +57,67 @@ describe('peekPushRefs', () => {
     expect(refs).toEqual(['refs/heads/u1/fix']);
     expect(Buffer.from(await new Response(body).arrayBuffer())).toEqual(bytes);
   });
+});
+
+// Real git against a real server: the point is what git PRINTS (#383).
+test('a refused push tells the person why', async () => {
+  const dir = await mkdtemp(nodePath.join(tmpdir(), 'push-'));
+  const reason = 'Refused: push to refs/heads/u1/… instead of main.';
+  const server = Bun.serve({
+    fetch: async (request) => {
+      const { pathname } = new URL(request.url);
+      if (pathname.endsWith('/info/refs')) {
+        const line = `${OLD} capabilities^{}\0report-status side-band-64k delete-refs\n`;
+        return new Response(
+          `${pkt('# service=git-receive-pack\n')}0000${pkt(line)}0000`,
+          {
+            headers: {
+              'Content-Type': 'application/x-git-receive-pack-advertisement',
+            },
+          }
+        );
+      }
+      const push = await peekPushRefs(
+        request.body ?? new ReadableStream<Uint8Array>()
+      );
+      await push.body.pipeTo(new WritableStream());
+      return new Response(
+        new Uint8Array(
+          pushRefusalBody({
+            capabilities: push.capabilities,
+            reason,
+            refs: push.refs ?? [],
+          }) ?? []
+        ),
+        { headers: { 'Content-Type': 'application/x-git-receive-pack-result' } }
+      );
+    },
+    port: 0,
+  });
+  try {
+    const pushed =
+      await $`git init -q -b main . && git -c user.name=t -c user.email=t@t commit -q --allow-empty -m x && git push http://localhost:${server.port}/a/b.git main`
+        .cwd(dir)
+        .nothrow()
+        .quiet();
+    const output = pushed.stderr.toString();
+    expect(pushed.exitCode).not.toBe(0);
+    expect(output).toContain(reason);
+    expect(output).toContain('remote rejected');
+  } finally {
+    server.stop(true);
+    await rm(dir, { force: true, recursive: true });
+  }
+});
+
+test('a git that cannot be told gets no made-up answer', () => {
+  expect(
+    pushRefusalBody({
+      capabilities: pushCapabilities(
+        Buffer.from(pkt(`${OLD} ${NEW} refs/x\n`))
+      ),
+      reason: 'no',
+      refs: ['refs/x'],
+    })
+  ).toBeUndefined();
 });

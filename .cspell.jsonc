@@ -183,7 +183,19 @@
     "isdigit",
     "strptime",
     "unarchived",
-    "unarchive"
+    "unarchive",
+    "bframe",
+    "curlrc",
+    "hcaptcha",
+    "jadx",
+    "mido",
+    "nothrow",
+    "pyproject",
+    "scipy",
+    "textbbox",
+    "venv",
+    "wgetrc",
+    "xdev"
   ],
   "useGitignore": true
 }

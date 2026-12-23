@@ -1008,7 +1008,7 @@ export async function buildMcpTools({
                 return text;
               }
               const clean = redactEmailResult({ redact: redactEmail, text });
-              const note = redactionNote(clean.redactions);
+              const note = redactionNote(clean);
               return note ? `${clean.text}\n\n${note}` : clean.text;
             },
           });

@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import nodePath from 'node:path';
 import type { SandboxContext } from '@repo/ai';
@@ -95,6 +95,29 @@ describe('fileDiagnostics', () => {
     const result = await check('broken.py', 'def f(:\n');
     expect(result?.checker).toBe('py_compile');
     expect(result?.output).toContain('SyntaxError');
+  });
+
+  test('python newer than the checker is not called an error (#384)', async () => {
+    const path = await fixture('new.py', 'type X[T: str] = list[T]\nx = = 1\n');
+    const root = nodePath.dirname(path);
+    const context = contextFor(path);
+    expect((await fileDiagnostics({ context, path }))?.output).toContain(
+      'checked with Python'
+    );
+    await writeFile(
+      nodePath.join(root, 'pyproject.toml'),
+      '[project]\nrequires-python = ">=3.99"\n'
+    );
+    expect(await fileDiagnostics({ context, path })).toBeUndefined();
+    // The project's own interpreter is asked first.
+    await mkdir(nodePath.join(root, '.venv/bin'), { recursive: true });
+    await writeFile(
+      nodePath.join(root, '.venv/bin/python'),
+      '#!/bin/sh\nexit 0\n',
+      { mode: 0o755 }
+    );
+    await rm(nodePath.join(root, 'pyproject.toml'));
+    expect(await fileDiagnostics({ context, path })).toBeUndefined();
   });
 
   test('says nothing about valid python', async () => {

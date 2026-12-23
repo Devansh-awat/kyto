@@ -67,15 +67,15 @@ export async function disarmFetchedRepos({
     runner: context.session,
     since,
   });
-  if (result && (result.hooks > 0 || result.keys.length > 0)) {
-    logger.info(
-      { hooks: result.hooks, keys: result.keys, repos: result.repos },
-      '[sandbox] stripped git hooks / executable config from a fetched repo'
-    );
-  }
+  // Only what `flagged` holds is executable: every clone brings git's own inert
+  // `.sample` hooks, and logging those read as an attack each time (#327).
   if (!result || result.flagged.length === 0) {
     return;
   }
+  logger.info(
+    { flagged: result.flagged, repos: result.repos },
+    '[sandbox] stripped auto-running git code from a fetched repo'
+  );
   const found = result.flagged
     .map((repo) => {
       const parts = [

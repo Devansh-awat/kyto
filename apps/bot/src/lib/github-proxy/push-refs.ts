@@ -50,6 +50,66 @@ export function parsePushCommands(
   return;
 }
 
+/** What the pushing git said it understands, from its first command line. */
+export function pushCapabilities(head: Uint8Array): Set<string> {
+  const buffer = Buffer.from(head);
+  const size = Number.parseInt(buffer.toString('latin1', 0, 4), 16);
+  const line = buffer.toString('utf8', 4, Number.isNaN(size) ? 4 : size);
+  return new Set((line.split('\0')[1] ?? '').trim().split(' '));
+}
+
+const pktLine = (payload: Buffer): Buffer =>
+  Buffer.concat([
+    Buffer.from((payload.length + 4).toString(16).padStart(4, '0')),
+    payload,
+  ]);
+
+const FLUSH = Buffer.from('0000');
+// A pkt-line holds 65,520 bytes, one of which is the side-band number.
+const MAX_REASON_CHARS = 8000;
+
+/**
+ * A push refused the way git itself reports one (`! [remote rejected] main ->
+ * main (…)`), or undefined when this git can't be told. As an HTTP 403 it
+ * printed "The requested URL returned error: 403" and dropped the body, and
+ * kyto spent eight calls hunting for the reason (#383).
+ */
+export function pushRefusalBody({
+  capabilities,
+  reason,
+  refs,
+}: {
+  capabilities: Set<string>;
+  reason: string;
+  refs: string[];
+}): Buffer | undefined {
+  const reports =
+    capabilities.has('report-status') || capabilities.has('report-status-v2');
+  if (!(reports && refs.length > 0)) {
+    return;
+  }
+  const text = reason.replaceAll(/\s+/g, ' ').trim().slice(0, MAX_REASON_CHARS);
+  const sideBand = capabilities.has('side-band-64k');
+  const report = Buffer.concat([
+    pktLine(Buffer.from('unpack ok\n')),
+    ...refs.map((ref) =>
+      pktLine(
+        Buffer.from(
+          `ng ${ref} ${sideBand ? 'refused by kyto, see the remote message' : text}\n`
+        )
+      )
+    ),
+    FLUSH,
+  ]);
+  return sideBand
+    ? Buffer.concat([
+        pktLine(Buffer.concat([Buffer.from([2]), Buffer.from(`${text}\n`)])),
+        pktLine(Buffer.concat([Buffer.from([1]), report])),
+        FLUSH,
+      ])
+    : report;
+}
+
 /**
  * Read just far enough into a push to list its refs, and hand back a stream
  * that replays what was read followed by the rest, so the pack is still
@@ -57,7 +117,11 @@ export function parsePushCommands(
  */
 export async function peekPushRefs(
   stream: ReadableStream<Uint8Array>
-): Promise<{ body: ReadableStream<Uint8Array>; refs: string[] | null }> {
+): Promise<{
+  body: ReadableStream<Uint8Array>;
+  capabilities: Set<string>;
+  refs: string[] | null;
+}> {
   const reader = stream.getReader();
   const chunks: Uint8Array[] = [];
   let size = 0;
@@ -71,6 +135,7 @@ export async function peekPushRefs(
     size += value.byteLength;
     refs = parsePushCommands(Buffer.concat(chunks));
   }
+  const capabilities = pushCapabilities(Buffer.concat(chunks));
   const body = new ReadableStream<Uint8Array>({
     cancel: (reason) => reader.cancel(reason),
     async pull(controller) {
@@ -87,5 +152,5 @@ export async function peekPushRefs(
       }
     },
   });
-  return { body, refs: refs ?? null };
+  return { body, capabilities, refs: refs ?? null };
 }

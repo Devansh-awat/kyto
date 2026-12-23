@@ -19,3 +19,4 @@ export {
   liveViewUrl,
 } from './live-view';
 export { killSandbox, type RunOnceResult, runOnce } from './run-once';
+export { type SandboxVisit, visitSandbox } from './visit';

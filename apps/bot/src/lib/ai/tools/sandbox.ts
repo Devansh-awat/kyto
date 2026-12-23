@@ -3,6 +3,7 @@ import { tool } from 'ai';
 import { z } from 'zod';
 import { githubAuthHint } from '@/lib/github/diagnose';
 import { guardGithubCommand } from '@/lib/github/guard';
+import { wholeDiskWalk } from '@/lib/sandbox/disk-walk';
 import { disarmFetchedRepos, fetchStart } from '@/lib/sandbox/git-safety';
 import { clipOutput, fullOutputPath } from '@/lib/sandbox/output-clip';
 import type { BackgroundProcessTools } from './background';
@@ -97,6 +98,13 @@ export function bashTool({
       { command, timeout, workingDirectory },
       { abortSignal }
     ) => {
+      const walk = wholeDiskWalk(command);
+      if (walk) {
+        return {
+          error: `Not run: \`${walk}\` searches the whole disk from / (every system file, /proc too), which takes minutes and drowns the answer. Give it the folder you mean, like . or ~/repos/name.`,
+          exitCode: 1,
+        };
+      }
       const context = getSandboxContext();
       const since = await fetchStart({ command, context });
       const resolvedDir = workingDirectory
@@ -115,6 +123,7 @@ export function bashTool({
       if (guard?.allowed === false) {
         return { error: guard.reason, exitCode: 1 };
       }
+      const bounded = withArchiveTimeouts(command);
       if (background) {
         const timeoutMs = timeout ? timeout * MS_PER_SECOND : undefined;
         const release = timeoutMs
@@ -123,7 +132,7 @@ export function bashTool({
         const backgrounded = await runWithAutoBackground({
           abortSignal,
           background,
-          command,
+          command: bounded,
           context,
           timeoutMs,
           workingDirectory: resolvedDir,
@@ -149,8 +158,8 @@ export function bashTool({
         abortSignal,
         // No process registry to kill it through: coreutils does it.
         command: timeout
-          ? `timeout -k 5 ${timeout} bash -c ${shellQuote(command)}`
-          : command,
+          ? `timeout -k 5 ${timeout} bash -c ${shellQuote(bounded)}`
+          : bounded,
         workingDirectory: resolvedDir,
       });
       if (result.exitCode === 0) {
@@ -185,6 +194,23 @@ export function bashTool({
       };
     },
   });
+}
+
+const ARCHIVE_DOWNLOAD =
+  /(?=[\s\S]*\b(?:curl|wget)\b)[\s\S]*\barchive\.(?:org|ph|today|is)\b/;
+
+/**
+ * curl and wget give up on an archive that sends nothing for 15 seconds: two
+ * dead snapshots cost 38 and 46 seconds each (#179). Through their config
+ * files, so every call in the command is covered; a download that is moving
+ * runs as long as it needs.
+ */
+export function withArchiveTimeouts(command: string): string {
+  if (!ARCHIVE_DOWNLOAD.test(command)) {
+    return command;
+  }
+  return `mkdir -p /tmp/.kyto-net && printf 'connect-timeout = 15\\nspeed-time = 15\\nspeed-limit = 1\\n' > /tmp/.kyto-net/.curlrc && printf 'timeout = 15\\ntries = 1\\n' > /tmp/.kyto-net/wgetrc; export CURL_HOME=/tmp/.kyto-net WGETRC=/tmp/.kyto-net/wgetrc
+${command}`;
 }
 
 async function runWithAutoBackground({
@@ -240,7 +266,7 @@ async function runWithAutoBackground({
   return {
     backgrounded: true,
     id: started.id,
-    note: `This command was still running after 60s, so it was moved to the background (handle "${started.id}") to keep the turn responsive: it is STILL RUNNING. Check it with getProcessOutput (id "${started.id}") and stop it with killProcess. Don't just re-run it. If you need its result before replying, keep working on other things and check back, or use the wait tool. If your turn ends first, you'll be woken with its result when it finishes (or told after 30 minutes if it's still going).`,
+    note: `This command was still running after 60s, so it was moved to the background (handle "${started.id}") to keep the turn responsive: it is STILL RUNNING. Check it with getProcessOutput (id "${started.id}") and stop it with killProcess. Don't just re-run it. If you need its result before replying, wait for it with one getProcessOutput call (waitSeconds). If your turn ends first, you'll be woken with its result when it finishes (or told after 30 minutes if it's still going).`,
     running: true,
     stderr: await clipStream(result.stderr, context, 'stderr'),
     stdout: await clipStream(result.stdout, context, 'stdout'),

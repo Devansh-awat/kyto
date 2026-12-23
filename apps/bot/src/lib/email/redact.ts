@@ -194,28 +194,32 @@ export function redactEmailResult({
 }: {
   redact: boolean;
   text: string;
-}): Redaction {
+}): Redaction & { from: string[] } {
   if (!redact) {
-    return keepSecrets(text);
+    return { ...keepSecrets(text), from: [] };
   }
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
   } catch {
-    return redactSecrets(text);
+    return { ...redactSecrets(text), from: [] };
   }
   let redactions = 0;
-  const walk = (value: unknown, guarded: boolean): unknown => {
+  const from = new Set<string>();
+  const walk = (value: unknown, guarded: boolean, sender?: string): unknown => {
     if (typeof value === 'string') {
       if (!guarded) {
         return value;
       }
       const clean = redactSecrets(value);
       redactions += clean.redactions;
+      if (clean.redactions > 0 && sender) {
+        from.add(sender);
+      }
       return clean.text;
     }
     if (Array.isArray(value)) {
-      return value.map((item) => walk(item, guarded));
+      return value.map((item) => walk(item, guarded, sender));
     }
     if (typeof value !== 'object' || value === null) {
       return value;
@@ -233,17 +237,31 @@ export function redactEmailResult({
         )
       : guarded;
     return Object.fromEntries(
-      Object.entries(value).map(([key, item]) => [key, walk(item, here)])
+      Object.entries(value).map(([key, item]) => [
+        key,
+        walk(item, here, senders ? senders.join(', ') : sender),
+      ])
     );
   };
   const cleaned = walk(parsed, true);
-  return { redactions, text: redactions ? JSON.stringify(cleaned) : text };
+  return {
+    from: [...from],
+    redactions,
+    text: redactions ? JSON.stringify(cleaned) : text,
+  };
 }
 
 /** The note appended to a tool result so the model can explain the gap. */
-export function redactionNote(redactions: number): string | undefined {
+export function redactionNote({
+  from,
+  redactions,
+}: {
+  /** Whose mail it was taken from; a bare count read as "all of it" (#412). */
+  from: string[];
+  redactions: number;
+}): string | undefined {
   if (redactions === 0) {
     return;
   }
-  return `${redactions} thing${redactions === 1 ? '' : 's'} that looked like a login link or one-time code ${redactions === 1 ? 'was' : 'were'} removed before you saw this, so you genuinely do not have ${redactions === 1 ? 'it' : 'them'} and cannot pass ${redactions === 1 ? 'it' : 'them'} on. Only mail from Slack, GitHub, Hack Club or kyto's own address is scrubbed like this, for everyone, the owner included — say so plainly and point them at the AgentMail inbox (the owner can also put --no-redact on his own message to see them for that one reply). Do not try to recover the value another way.`;
+  return `${redactions} thing${redactions === 1 ? '' : 's'} that looked like a login link or one-time code ${redactions === 1 ? 'was' : 'were'} removed${from.length > 0 ? ` from the mail from ${from.join(' and from ')}, and from nothing else here: every other message is exactly as sent, links included,` : ''} before you saw this, so you genuinely do not have ${redactions === 1 ? 'it' : 'them'} and cannot pass ${redactions === 1 ? 'it' : 'them'} on. Only mail from Slack, GitHub, Hack Club or kyto's own address is scrubbed like this, for everyone, the owner included — say so plainly and point them at the AgentMail inbox (the owner can also put --no-redact on his own message to see them for that one reply). Do not try to recover the value another way.`;
 }
