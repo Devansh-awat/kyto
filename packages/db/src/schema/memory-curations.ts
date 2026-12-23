@@ -16,8 +16,8 @@ export interface MemorySnapshot {
 }
 
 export interface CurationChange {
-  action: 'merge' | 'remove';
-  /** For a merge: the memory that absorbed the others, as it was before. */
+  action: 'fix' | 'merge' | 'remove';
+  /** The memory that was corrected or absorbed the others, as it was before. */
   keptBefore?: MemorySnapshot;
   reason: string;
   /** Deleted by this change: the absorbed memories, or the stale one. */

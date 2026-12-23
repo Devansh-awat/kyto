@@ -31,7 +31,7 @@ export interface RequestHints {
    * memories in the last week, so kyto can say so and offer to restore one —
    * kyto never DMs anyone about it unasked.
    */
-  memoryCuration?: { merged: string[]; removed: string[] };
+  memoryCuration?: { fixed: string[]; merged: string[]; removed: string[] };
   /**
    * The thread's `--no-memory` (`stale`: listed but not to be relied on) or
    * `--NO-MEMORY` (`off`: no memories, notebooks or earlier reasoning at all).

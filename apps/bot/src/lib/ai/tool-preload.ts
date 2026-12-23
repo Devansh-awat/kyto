@@ -97,8 +97,13 @@ const GROUPS = {
   },
   emojiLookup: {
     question:
-      'Does answering it mean knowing what a particular custom emoji looks like? An emoji just used in the message is NO.',
-    tools: ['lookupEmoji'],
+      'Does answering it mean knowing what a particular custom emoji looks like, drawing with custom emoji, or saying which emoji a picture is? An emoji just used in the message is NO.',
+    tools: ['lookupEmoji', 'matchEmoji'],
+  },
+  githubRepoHunt: {
+    question:
+      'Does it ask for GitHub repositories to contribute to, whether a project accepts pull requests from outsiders or AI, or to compare several repositories?',
+    tools: ['auditGithubRepos'],
   },
   githubClaims: {
     question:
@@ -158,6 +163,11 @@ const GROUPS = {
       'resumeReminder',
       'revokeReminderPostPermission',
     ],
+  },
+  shopping: {
+    question:
+      'Does it ask for prices of products to buy, a parts list or build with prices, or the cheapest place to buy something?',
+    tools: ['searchAmazon'],
   },
   sites: {
     question:

@@ -33,6 +33,7 @@ const MAX_EMOJI_BYTES = 512 * 1024;
 const MAX_MATCHES = 200;
 const DEFAULT_MATCHES = 25;
 const CLOSE_NAMES = 10;
+const MAX_NAMES = 100;
 
 // Slack's own limits for a custom emoji image: 128x128 and 128KB. A submission
 // larger than this is rejected by whoever adds it, so it is checked here rather
@@ -56,7 +57,7 @@ const UPLOAD_CONCURRENCY = 4;
 
 let cache: { at: number; emoji: Record<string, string> } | undefined;
 
-async function emojiList(): Promise<Record<string, string>> {
+export async function emojiList(): Promise<Record<string, string>> {
   if (cache && Date.now() - cache.at < EMOJI_LIST_TTL_MS) {
     return cache.emoji;
   }
@@ -90,13 +91,20 @@ function resolveAlias(
 export function lookupEmojiTool() {
   return tool({
     description:
-      "Find out what a workspace custom emoji actually looks like. Give it an emoji name (with or without colons) and it resolves aliases, fetches the image, and describes what it depicts. Use it when someone reacts with, or writes, an emoji whose name doesn't tell you what it is, or when you're picking one to use. Standard unicode emoji (:smile:) aren't here; this is the workspace's own uploaded ones. Pass a partial name to list matching emoji instead of describing one.",
+      "Find out what a workspace custom emoji actually looks like. Give it an emoji name (with or without colons) and it resolves aliases, fetches the image, and describes what it depicts. Use it when someone reacts with, or writes, an emoji whose name doesn't tell you what it is, or when you're picking one to use. Standard unicode emoji (:smile:) aren't here; this is the workspace's own uploaded ones. Pass a partial name to list matching emoji instead of describing one. To DRAW with emoji (a grid, a collage), pass `names` with every distinct name at once: you get each one's image URL to download, and use those pictures, never a drawing of your own. To find which emoji a PICTURE is, use matchEmoji.",
     inputSchema: z.object({
       name: z
         .string()
         .min(1)
         .max(80)
+        .optional()
         .describe('The emoji name, e.g. "shipit" or ":shipit:".'),
+      names: z
+        .array(z.string().min(1).max(80))
+        .min(1)
+        .max(MAX_NAMES)
+        .optional()
+        .describe('Several names: only their image URLs, no descriptions.'),
       search: z
         .boolean()
         .default(false)
@@ -119,7 +127,32 @@ export function lookupEmojiTool() {
         .default(0)
         .describe('With search: skip this many, to page through `total`.'),
     }),
-    execute: async ({ limit, name, offset, search }) => {
+    execute: async ({ limit, name, names, offset, search }) => {
+      if (names) {
+        try {
+          const emoji = await emojiList();
+          const resolved = names.map((given) => {
+            const bare = given.replace(/:/g, '').trim().toLowerCase();
+            return { name: bare, url: resolveAlias(emoji, bare).url };
+          });
+          const missing = resolved.filter(({ url }) => !url);
+          return {
+            emoji: resolved.filter(({ url }) => url),
+            found: missing.length < resolved.length,
+            ...(missing.length > 0
+              ? {
+                  notCustomEmoji: missing.map((entry) => entry.name),
+                  note: "The ones not found are standard unicode emoji or don't exist here.",
+                }
+              : {}),
+          };
+        } catch (error) {
+          return { error: errorMessage(error), found: false };
+        }
+      }
+      if (!name) {
+        return { error: 'Give a name, or names.', found: false };
+      }
       const wanted = name.replace(/:/g, '').trim().toLowerCase();
       try {
         const emoji = await emojiList();

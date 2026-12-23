@@ -28,6 +28,10 @@ kyto's Slack USER account (`U0BSJ6ZGNDQ`) learns it was pinged or DMed from a se
 
 The host's crontab runs `tooling/host/push-proxies.py` at :50, after the scan in `~/proxy` (his own project, :05). It picks the 10 best and 100 random ones from outside the top 100, skips any with a username in them, and writes `/var/kytosites/.proxies.json` in the pod through `kubectl exec` (a dotfile: the sites server never serves it). Log: `~/proxy/logs/kyto-push.log`. A scan that is still running leaves the previous list in place, and `getProxies` tells kyto when it was checked.
 
+## The emoji index (2026-12-24)
+
+`tooling/host/index-emoji.py` runs from the host's crontab at 04:20 IST with its own Python (`~/.cache/kyto-emoji/venv`, Pillow; the pod has no image library). It lists the emoji through the pod's bot token, looks only at new or changed ones, and writes `/var/kytosites/.emoji-index.tsv` in the pod for `matchEmoji`. A first run over all ~69k takes about 15 minutes. Log: `~/.cache/kyto-emoji/index.log`.
+
 ## Debugging "kyto isn't responding"
 
 - Runs as a **Coolify-managed Docker container** — there is no host process to `systemctl restart` anymore (`kyto.service` is masked). Logs: Coolify dashboard → kyto → Logs, or `docker logs <container-name>` on the oracle server (container name changes per deploy — `docker ps --filter name=kyto` or check the Coolify dashboard for the current one). Two unrelated Slack apps run alongside it as separate Coolify apps (`slack-ai-helper`, `hackclub-ai-status-bot`) — different tokens, no interference.

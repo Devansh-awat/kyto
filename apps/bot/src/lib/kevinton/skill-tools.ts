@@ -44,9 +44,7 @@ const REFUSED: Record<keyof typeof QUESTIONS, string> = {
 };
 
 /** Why this text may not go into a skill, or undefined. */
-async function skillTextProblem(
-  text: string
-): Promise<string | undefined> {
+async function skillTextProblem(text: string): Promise<string | undefined> {
   if (PERSON.test(text)) {
     return "it holds a person's Slack id or an email address. Describe their role, or point at where to look it up";
   }

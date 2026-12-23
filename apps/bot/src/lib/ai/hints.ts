@@ -80,6 +80,9 @@ export async function requestHints({
     memories,
     memoryMode,
     memoryCuration: {
+      fixed: changes
+        .filter((change) => change.action === 'fix')
+        .flatMap((change) => change.keptBefore?.title ?? []),
       merged: changes
         .filter((change) => change.action === 'merge')
         .flatMap((change) => change.removed.map((memory) => memory.title)),

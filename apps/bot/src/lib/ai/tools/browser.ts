@@ -9,6 +9,7 @@ import { CDP_PORT, ensureCloakBrowser } from '@/lib/browser/cloak';
 import { postLiveView as postLiveViewInThread } from '@/lib/browser/live-view-post';
 import logger from '@/lib/logger';
 import { errorMessage, toLogError } from '@/lib/utils/error';
+import { searchAmazonTool } from './search-amazon';
 
 // Browser automation runs the preinstalled `agent-browser` CLI inside the
 // sandbox (Chromium + untrusted page automation stay isolated off the host),
@@ -31,6 +32,7 @@ const HOST_DEADLINE_MS = (COMMAND_TIMEOUT_SECONDS + 20) * 1000;
 const ACTION_TIMEOUT_MS = 20_000;
 // After this many timed-out commands in one turn, the page is the problem.
 const MAX_TIMEOUTS_PER_TURN = 2;
+const SEARCH_DEADLINE_MS = 60_000;
 // A timed-out command leaves agent-browser's daemon blocked on the page, and
 // every later command queued behind it: the next snapshot never returned
 // (eaglercraft.com, three turns, 2026-11-03). Kill the daemon, close the
@@ -282,7 +284,18 @@ export function browserTools({
       inOrder(() => solveCaptcha({ abortSignal, submit, tiles })),
   });
 
-  return { browser, captchaGrid };
+  const searchAmazon = searchAmazonTool({
+    runBrowser: (command) =>
+      inOrder(() =>
+        runCommand({
+          abortSignal: AbortSignal.timeout(SEARCH_DEADLINE_MS),
+          command,
+          whole: true,
+        })
+      ),
+  });
+
+  return { browser, captchaGrid, searchAmazon };
 
   async function solveCaptcha({
     abortSignal,
@@ -391,9 +404,12 @@ export function browserTools({
   async function runCommand({
     abortSignal,
     command,
+    whole = false,
   }: {
     abortSignal: AbortSignal | undefined;
     command: string;
+    /** Code reads the output, not the model: leave it uncut. */
+    whole?: boolean;
   }) {
     if (SLACK_WORKSPACE_URL.test(command)) {
       return {
@@ -478,7 +494,7 @@ export function browserTools({
           : {}),
         ...(lostRecording ? { recording: lostRecording } : {}),
         stderr: truncate(result.stderr),
-        stdout: truncate(result.stdout),
+        stdout: whole ? result.stdout : truncate(result.stdout),
         success: result.exitCode === 0,
         summary:
           result.exitCode === 0

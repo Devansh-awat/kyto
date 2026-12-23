@@ -275,6 +275,8 @@ export function scheduleEventReminderTool({ message }: { message: Message }) {
   return tool({
     description: `Set up a reminder that fires when something HAPPENS rather than at a time. It does the same four kinds of thing a recurring reminder does ('message', 'script', 'bash', 'agent'; see scheduleRecurringReminder), once per event, and by default DMs the person who asked (or posts in a channel they and kyto are both in).
 
+THIS is the tool for "tell me / DM me if (when) X happens" whenever X would show up as a Slack message: watch the CHANNEL it would be posted in, with \`fromUser\` (one reminder per likely poster) and a loose \`pattern\`. News is usually a new post, not a reply in the old thread. A job that looks every few hours (scheduleRecurringReminder) is only for what no event covers, such as a web page changing.
+
 Triggers (\`on\`):
 - 'slack_message': a new message in any of \`watchChannels\`, optionally only \`fromUser\` and only matching \`pattern\` (case-insensitive text, or a regex with \`regex: true\`). kyto must be in that channel, and the asker must be able to read it.
 - 'slack_reaction': a reaction added in \`watchChannels\`, optionally only \`emoji\` (name, no colons), \`fromUser\`, on one message (\`messageTs\`) or in one thread (\`threadTs\`). With \`minReactions\` it fires ONCE per message, when that message's reactions reach the number (of \`emoji\` when set, else of every emoji) — "when a message gets 12 reactions".
@@ -761,7 +763,7 @@ export function scheduleRecurringReminderTool({
   message: Message;
 }) {
   return tool({
-    description: `Schedule a RECURRING task for the user who sent the current message: kyto repeatedly posts on the schedule until cancelled or its run cap is reached. By default it DMs that user; it may instead post in a channel they and kyto are both in. For a one-time reminder, use scheduleReminder instead (a one-time JOB, like "in 2 hours check X and tell me", is this tool with maxRuns 1).
+    description: `Schedule a RECURRING task for the user who sent the current message: kyto repeatedly posts on the schedule until cancelled or its run cap is reached. By default it DMs that user; it may instead post in a channel they and kyto are both in. For "tell me if X happens" in Slack, use scheduleEventReminder: it fires at once, and stays quiet otherwise. For a one-time reminder, use scheduleReminder instead (a one-time JOB, like "in 2 hours check X and tell me", is this tool with maxRuns 1).
 
 Four kinds, each recomputing its message at fire time except 'message':
 - 'message': posts \`text\` verbatim and nothing else. Min interval 60s.

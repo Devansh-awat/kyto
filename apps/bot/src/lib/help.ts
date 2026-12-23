@@ -18,6 +18,7 @@ export function helpText({ userId }: { userId: string }): string {
     '',
     '*commands* (never cost a model call)',
     "• `!stop` stops what i'm doing in this thread",
+    '• `!leave` makes me stop following this thread; ping me to bring me back',
     '• `!focusmode @someone` makes me answer only them here; `!focusmode off` clears it',
     '• `!timings` shows how long my last turns here took; `!spend` shows your share of my budget',
     '• `!rfc` shows the agent rules this channel sets in its topic',

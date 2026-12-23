@@ -20,6 +20,7 @@ export * from './mcp';
 export * from './memories';
 export * from './memory-curations';
 export * from './memory-files';
+export * from './memory-suggestions';
 export * from './message-origins';
 export * from './message-revisions';
 export * from './model-credentials';

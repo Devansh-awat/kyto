@@ -59,6 +59,7 @@ import { runCodeChannelCommand } from '@/features/code-channels';
 import '@/features/confirm-post';
 import '@/features/customizations';
 import '@/features/feedback';
+import '@/features/memory-suggestions';
 import '@/features/message-info';
 import '@/features/thread-cleanup';
 import '@/features/mcp-permissions';

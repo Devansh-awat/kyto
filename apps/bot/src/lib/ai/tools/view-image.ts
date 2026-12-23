@@ -40,6 +40,58 @@ function resolvePath(context: SandboxContext, path: string): string {
   );
 }
 
+const VIDEO = /\.(?:mp4|mov|webm|mkv|avi|m4v)$/i;
+const SHEET_COLUMNS = 5;
+const SHEET_FRAMES = 20;
+const SHEET_FRAME_WIDTH = 480;
+
+/**
+ * A video as one picture: frames spread evenly over it, in reading order. Or
+ * one full-size frame. Looking at 12 of 42 extracted frames one by one took a
+ * step each and lost the prompt cache on every one (#278).
+ */
+async function videoPicture({
+  atSeconds,
+  context,
+  path,
+}: {
+  atSeconds?: number;
+  context: SandboxContext;
+  path: string;
+}): Promise<{ bytes: Uint8Array; note: string }> {
+  const out = `/tmp/kyto-view-${crypto.randomUUID()}.jpg`;
+  const file = shellQuote(path);
+  const probed = await context.session.run({
+    command: `ffprobe -v error -show_entries format=duration -of csv=p=0 ${file}`,
+  });
+  const duration = Number.parseFloat(probed.stdout);
+  if (!(duration > 0)) {
+    throw new Error(
+      `ffprobe couldn't read it as a video: ${probed.stderr.trim().slice(0, 300)}`
+    );
+  }
+  const step = duration / SHEET_FRAMES;
+  const command =
+    atSeconds === undefined
+      ? `ffmpeg -v error -y -i ${file} -vf "fps=1/${step.toFixed(3)}:round=up,scale=${SHEET_FRAME_WIDTH}:-2,tile=${SHEET_COLUMNS}x${SHEET_FRAMES / SHEET_COLUMNS}:padding=6" -frames:v 1 -q:v 3 ${out}`
+      : `ffmpeg -v error -y -ss ${atSeconds} -i ${file} -frames:v 1 -q:v 2 ${out}`;
+  const result = await context.session.run({ command });
+  const bytes = await context.session.readBinaryFile({ path: out });
+  await context.session.run({ command: `rm -f ${out}` });
+  if (!bytes) {
+    throw new Error(
+      `ffmpeg got no picture out of it: ${result.stderr.trim().slice(0, 300) || `the video is ${duration.toFixed(1)}s long`}`
+    );
+  }
+  return {
+    bytes: new Uint8Array(bytes),
+    note:
+      atSeconds === undefined
+        ? `Loaded: on your next step you will see ${SHEET_FRAMES} frames of this ${duration.toFixed(1)}s video in one picture, left to right and top to bottom, one every ${step.toFixed(1)}s. That is usually all you need; for one moment in full size pass atSeconds.`
+        : `Loaded: you will see the frame at ${atSeconds}s on your next step.`,
+  };
+}
+
 const regionSchema = z.object({
   height: z.number().int().min(1),
   width: z.number().int().min(1),
@@ -96,23 +148,31 @@ export function viewImageTool({
   const seen = new Map<string, string>();
   return tool({
     description:
-      'Look at an image file in your sandbox so YOU can actually SEE it (a screenshot you took, a downloaded/generated image, an attachment on disk). readFile only gives you the raw bytes as text. Supported: png, jpg, webp, gif; a very big one is shrunk for you. To see detail, pass `region` (in the original pixels): you get that part alone, enlarged if it is small. The image arrives on your next step; look at it yourself. An image you already viewed this turn is still in front of you, so viewing it again is refused (another region of it is fine). For exact text, OCR it in bash (`tesseract`) as well: models misread small text. NOTE: this is for YOUR eyes only: it does NOT send or show the image to anyone in Slack. When the user asks you to SEND/SHOW/SHARE a picture, use uploadFile, not this.',
+      'Look at an image file in your sandbox so YOU can actually SEE it (a screenshot you took, a downloaded/generated image, an attachment on disk). readFile only gives you the raw bytes as text. Supported: png, jpg, webp, gif; a very big one is shrunk for you. A VIDEO (mp4, mov, webm, mkv) comes as one sheet of 20 frames spread over it, so never extract frames to look at one by one; `atSeconds` shows a single moment in full size. To see detail, pass `region` (in the original pixels): you get that part alone, enlarged if it is small. The image arrives on your next step; look at it yourself. An image you already viewed this turn is still in front of you, so viewing it again is refused (another region of it is fine). For exact text, OCR it in bash (`tesseract`) as well: models misread small text. NOTE: this is for YOUR eyes only: it does NOT send or show the image to anyone in Slack. When the user asks you to SEND/SHOW/SHARE a picture, use uploadFile, not this.',
     inputSchema: z.object({
-      path: z.string().describe('Path to the image file in the sandbox.'),
+      atSeconds: z
+        .number()
+        .min(0)
+        .optional()
+        .describe('A video: only the frame at this time.'),
+      path: z
+        .string()
+        .describe('Path to the image or video file in the sandbox.'),
       region: regionSchema
         .optional()
         .describe(
           "Only this part: its top-left corner, width and height, in the original image's pixels."
         ),
     }),
-    execute: async ({ path, region }) => {
+    execute: async ({ atSeconds, path, region }) => {
       const context = getSandboxContext();
       const resolved = resolvePath(context, path);
-      const mediaType = mediaTypeFromPath(resolved);
+      const video = VIDEO.test(resolved);
+      const mediaType = video ? 'image/jpeg' : mediaTypeFromPath(resolved);
       if (!mediaType) {
         return {
           error:
-            'Unsupported image type. Supported: png, jpg, jpeg, webp, gif.',
+            'Unsupported type. Supported: png, jpg, jpeg, webp, gif, and video (mp4, mov, webm, mkv).',
           viewing: false,
         };
       }
@@ -127,7 +187,15 @@ export function viewImageTool({
       };
       let note = 'Loaded: you will see this image on your next step.';
       try {
-        if (region || size > MAX_VISION_BYTES) {
+        if (video) {
+          const picture = await videoPicture({
+            atSeconds,
+            context,
+            path: resolved,
+          });
+          image.bytes = picture.bytes;
+          note = picture.note;
+        } else if (region || size > MAX_VISION_BYTES) {
           const fit = await fitted({ context, path: resolved, region });
           image.bytes = fit.bytes;
           image.mediaType = 'image/jpeg';

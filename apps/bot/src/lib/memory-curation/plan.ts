@@ -3,6 +3,17 @@ import { z } from 'zod';
 // What the curator model may propose. Everything is re-checked by checkPlan:
 // the model's output is a suggestion, never an authority over someone's notes.
 export const planSchema = z.object({
+  fixes: z
+    .array(
+      z.object({
+        id: z.number().int(),
+        new_text: z.string().max(1000),
+        newer: z.number().int(),
+        old_text: z.string().min(10).max(1000),
+        reason: z.string().min(1).max(300),
+      })
+    )
+    .default([]),
   merges: z
     .array(
       z.object({
@@ -31,8 +42,9 @@ const MAX_REMOVE_SHARE = 0.2;
 
 /**
  * The plan, cut down to what is safe to apply: ids that are this author's
- * private memories, each used at most once, removals only of memories older
- * than 30 days and never more than a fifth of them. Anything else is dropped,
+ * private memories, each merged or removed at most once, removals only of
+ * memories older than 30 days and never more than a fifth of them, and a
+ * correction only of one exact passage by a memory that is really newer. Anything else is dropped,
  * not "fixed".
  */
 export function checkPlan({
@@ -40,11 +52,25 @@ export function checkPlan({
   now,
   plan,
 }: {
-  memories: { id: number; updatedAt: Date }[];
+  memories: { body: string; id: number; updatedAt: Date }[];
   now: Date;
   plan: CurationPlan;
 }): CurationPlan {
   const known = new Map(memories.map((memory) => [memory.id, memory]));
+  // One correction per memory: a second `old_text` was found in a body the
+  // first has already changed.
+  const fixes = [
+    ...new Map(plan.fixes.map((fix) => [fix.id, fix])).values(),
+  ].filter((fix) => {
+    const old = known.get(fix.id);
+    const newer = known.get(fix.newer);
+    return (
+      old !== undefined &&
+      newer !== undefined &&
+      newer.updatedAt.getTime() > old.updatedAt.getTime() &&
+      old.body.split(fix.old_text).length === 2
+    );
+  });
   const used = new Set<number>();
   const merges: CurationPlan['merges'] = [];
   for (const merge of plan.merges) {
@@ -75,7 +101,7 @@ export function checkPlan({
     used.add(entry.id);
     remove.push(entry);
   }
-  return { merges, remove };
+  return { fixes, merges, remove };
 }
 
 /**

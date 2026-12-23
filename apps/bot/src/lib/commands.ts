@@ -12,6 +12,7 @@ import {
   type ReasoningEffort,
   updateThreadModelChoice,
 } from '@/lib/agent/model-choice';
+import { leaveThread } from '@/lib/ai/tools/leave-thread';
 import { removeAllowedUser } from '@/lib/allowed-users';
 import { runBanCommand } from '@/lib/bans';
 import { slack } from '@/lib/chat';
@@ -57,6 +58,7 @@ interface BotCommand {
     | 'effort'
     | 'focusmode'
     | 'help'
+    | 'leave'
     | 'optout'
     | 'rfc'
     | 'spend'
@@ -117,6 +119,19 @@ export async function handleCommand({
       text: helpText({ userId: message.author.userId }),
       thread,
       what: 'help',
+    });
+    return true;
+  }
+  if (command.type === 'leave') {
+    // Anyone, like asking kyto to leave in words; it costs no model call (#388).
+    const was = await leaveThread(thread);
+    await tell({
+      message,
+      text: was
+        ? "left this thread: i'll stay quiet here unless someone pings me."
+        : "i wasn't following this thread. i only answer here when someone pings me.",
+      thread,
+      what: 'leave feedback',
     });
     return true;
   }
@@ -564,6 +579,9 @@ function cmd(message: Message): BotCommand | null {
       return { args, type: 'unban' };
     case 'bans':
       return { args, type: 'bans' };
+    case 'leave':
+    case 'unfollow':
+      return { args, type: 'leave' };
     case 'optout':
       return { args, type: 'optout' };
     case 'rfc':

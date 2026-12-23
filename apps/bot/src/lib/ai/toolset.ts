@@ -46,6 +46,7 @@ import {
 } from './loaded-tools';
 import { analyzeDataTool } from './tools/analyze-data';
 import { askQuestionTool } from './tools/ask-question';
+import { auditGithubReposTool } from './tools/audit-github-repos';
 import { backgroundProcessTools } from './tools/background';
 import { browserTools } from './tools/browser';
 import {
@@ -102,6 +103,7 @@ import { ghTool, githubAccessTools } from './tools/gh';
 import { joinThreadTool } from './tools/join-thread';
 import { leaveThreadTool } from './tools/leave-thread';
 import { listThreadsTool } from './tools/list-threads';
+import { matchEmojiTool } from './tools/match-emoji';
 import {
   attachMemoryFilesTool,
   deleteMemoryTool,
@@ -1034,6 +1036,7 @@ export async function buildTools({
     }),
     generateImage: generateImageTool({
       getSandboxContext,
+      pushImage: (image) => pendingImages.push(image),
       upload: async ({ bytes, mediaType, index, total }) => {
         const filename = `kyto-image-${index + 1}.${mediaType.split('/').at(1) ?? 'png'}`;
         await thread.post({
@@ -1065,7 +1068,9 @@ export async function buildTools({
     }),
     runBackgroundProcess: background.runBackgroundProcess,
     canvasDelete: canvasDeleteTool(),
+    auditGithubRepos: auditGithubReposTool(),
     lookupEmoji: lookupEmojiTool(),
+    matchEmoji: matchEmojiTool({ getSandboxContext }),
     embed: embedTool({ requestedBy: authorUserId, thread }),
     removeEmbed: removeEmbedTool(),
     slackDocs: slackDocsTool(),

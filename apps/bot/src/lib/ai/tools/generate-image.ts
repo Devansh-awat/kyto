@@ -1,5 +1,5 @@
 import nodePath from 'node:path/posix';
-import type { SandboxContext } from '@repo/ai';
+import type { ImageInput, SandboxContext } from '@repo/ai';
 import { tool } from 'ai';
 import { z } from 'zod';
 import { env } from '@/env';
@@ -159,12 +159,14 @@ async function runEdit({
   editPaths,
   getSandboxContext,
   prompt,
+  pushImage,
   shouldUpload,
   upload,
 }: {
   editPaths: string[];
   getSandboxContext: () => SandboxContext;
   prompt: string;
+  pushImage: (image: ImageInput) => void;
   shouldUpload: boolean;
   upload: (image: GeneratedImage) => Promise<void>;
 }) {
@@ -209,6 +211,8 @@ async function runEdit({
     if (shouldUpload) {
       await upload({ bytes, index, mediaType, total });
       uploaded += 1;
+    } else {
+      pushImage({ bytes, mediaType, path: saved ?? `edit ${index + 1}` });
     }
   }
   const plural = total === 1 ? '' : 's';
@@ -217,22 +221,25 @@ async function runEdit({
     prompt,
     summary: shouldUpload
       ? `Edited ${editPaths.length} image${editPaths.length === 1 ? '' : 's'} and posted ${total} result${plural} to this Slack thread (also saved: ${paths.join(', ') || 'none'}).`
-      : `Edited ${editPaths.length} image${editPaths.length === 1 ? '' : 's'} into ${total} result${plural} in the sandbox (not posted): ${paths.join(', ') || 'none'}.`,
+      : `Edited ${editPaths.length} image${editPaths.length === 1 ? '' : 's'} into ${total} result${plural}: ${paths.join(', ') || 'none'}. NOT posted: you will see it on your next step. Compare it with what they asked for and with the original, edit again if it is off, then post the right one with uploadFile.`,
     uploaded,
   };
 }
 
 export function generateImageTool({
   getSandboxContext,
+  pushImage,
   upload,
 }: {
   /** Where generated images are saved, so they survive an upload that fails. */
   getSandboxContext: () => SandboxContext;
+  /** Puts a picture in front of the model on its next step. */
+  pushImage: (image: ImageInput) => void;
   upload: (image: GeneratedImage) => Promise<void>;
 }) {
   return tool({
     description:
-      'Generate or EDIT AI images. With just a prompt it generates from scratch. Pass `editPaths` (sandbox file paths to existing images: an image someone sent you is already downloaded into your workspace) to edit them instead: "make the background blue", "add a hat", "combine these two", "turn this sketch into a photo". By default the result is posted to the current Slack thread; pass upload:false to work quietly (e.g. an asset for a site, or an intermediate step). Either way every image is saved into your sandbox workspace and the paths come back in the result, so you can edit it again, reuse it, or upload it later.',
+      'Generate or EDIT AI images. With just a prompt it generates from scratch. Pass `editPaths` (sandbox file paths to existing images: an image someone sent you is already downloaded into your workspace) to edit them instead: "make the background blue", "add a hat", "combine these two", "turn this sketch into a photo". A new image is posted to the current Slack thread; pass upload:false to work quietly (e.g. an asset for a site). An EDIT is shown to you first and not posted: check it, then post the one that is right with uploadFile. Either way every image is saved into your sandbox workspace and the paths come back in the result, so you can edit it again, reuse it, or upload it later.',
     inputSchema: z.object({
       editPaths: z
         .array(z.string())
@@ -255,22 +262,24 @@ export function generateImageTool({
         .describe('What to generate, with the visual details.'),
       upload: z
         .boolean()
-        .default(true)
+        .optional()
         .describe(
-          'Post the images to this Slack thread. Set false to only save them to the sandbox.'
+          'Post straight to this Slack thread. Default: true for a new image, false for an edit.'
         ),
     }),
-    execute: async ({ editPaths, n, prompt, upload: shouldUpload }) => {
+    execute: async ({ editPaths, n, prompt, upload: post }) => {
       try {
         if (editPaths && editPaths.length > 0) {
           return await runEdit({
             editPaths,
             getSandboxContext,
             prompt,
-            shouldUpload,
+            pushImage,
+            shouldUpload: post ?? false,
             upload,
           });
         }
+        const shouldUpload = post ?? true;
         // Chat completions has no `n`; one call per image, in parallel.
         const results = await Promise.all(
           Array.from({ length: n }, () => requestImages({ images: [], prompt }))

@@ -24,6 +24,7 @@ Answer from this, in your own voice, sized to the question: "what can you do" ge
 - `!help`: the short list of everything here.
 - `!stop`: stop what kyto is doing in this thread.
 - `!secret <question>`: kyto deletes the question with the person's own Slack account and answers in a message only they can see. Needs their Slack account connected in App Home.
+- `!leave`: kyto stops following this thread, at once and without using a model. Anyone in it can type this; pinging kyto brings it back.
 - `!focusmode @someone` / `!focusmode off`: in this thread, answer only those people.
 - `!timings`: how long kyto's last turns in this thread took, stage by stage.
 - `!spend`: the person's own share of kyto's daily shared budget.

@@ -11,6 +11,7 @@ import {
 } from '@repo/db/queries';
 import logger from '@/lib/logger';
 import { checkPlan, mergedBody, planSchema } from '@/lib/memory-curation/plan';
+import { suggestPromotions } from '@/lib/memory-curation/suggest';
 import { errorMessage } from '@/lib/utils/error';
 
 const POLL_MS = 60 * 60 * 1000;
@@ -18,7 +19,7 @@ const CURATE_EVERY_MS = 7 * 24 * 60 * 60 * 1000;
 // Below this, there is nothing worth tidying and the pass isn't worth its cost.
 const MIN_MEMORIES = 8;
 const AUTHORS_PER_POLL = 3;
-const PREVIEW_CHARS = 1200;
+const PREVIEW_CHARS = 3000;
 const CURATE_TIMEOUT_MS = 5 * 60 * 1000;
 
 // A standalone curator prompt, no tools — the same deliberate exception as
@@ -27,13 +28,14 @@ const CURATE_TIMEOUT_MS = 5 * 60 * 1000;
 // able to call kyto's tools.
 const CURATOR_SYSTEM = `You tidy one person's saved notes ("memories") for an AI assistant. Each has an id, a title, the date it was last updated, a one-line summary and a preview of its body.
 
-Propose two kinds of change, and only when you are confident:
+Propose three kinds of change, and only when you are confident:
+- FIX a passage that a NEWER memory proves wrong (two notes say opposite things about the same fact, e.g. "still open" and "closed on Dec 10"). Give the older memory's id, the exact passage to replace, copied character for character (old_text, one or two sentences), what it should say now (new_text, or an empty string to drop it), and the id of the newer memory that proves it. Compare the dates: the newer note wins, unless it is plainly the mistaken one, and then leave both.
 - MERGE memories that are about the same thing (the same project, audit, bug, person or decision recorded more than once). Pick the one to keep (its title stays), list the ids it absorbs, and write a new one-line summary (max 200 chars) covering all of them. The bodies are joined for you, nothing is lost.
 - REMOVE a memory that is clearly obsolete: a finished one-off task with no lasting value, a status that a newer memory supersedes, or something the note itself says is done and not to revisit. When in doubt, leave it.
 
 Most passes should change little or nothing. Never merge things that are merely related; never remove a fact, a preference, a how-to or a decision.
 
-Reply with ONLY a JSON object: {"merges":[{"keep":id,"absorb":[ids],"summary":"…","reason":"…"}],"remove":[{"id":id,"reason":"…"}]}`;
+Reply with ONLY a JSON object: {"fixes":[{"id":id,"newer":id,"old_text":"…","new_text":"…","reason":"…"}],"merges":[{"keep":id,"absorb":[ids],"summary":"…","reason":"…"}],"remove":[{"id":id,"reason":"…"}]}`;
 
 function renderMemories(memories: Memory[]): string {
   return memories
@@ -108,6 +110,25 @@ async function curate(author: string): Promise<void> {
   const plan = checkPlan({ memories, now: new Date(), plan: proposed });
   const byId = new Map(memories.map((memory) => [memory.id, memory]));
   const changes: CurationChange[] = [];
+  // First, so a merge joins bodies that already agree.
+  for (const fix of plan.fixes) {
+    const memory = byId.get(fix.id);
+    if (!memory) {
+      continue;
+    }
+    const body = memory.body.replace(fix.old_text, () => fix.new_text).trim();
+    if (!body) {
+      continue;
+    }
+    await updateMemory({ body, id: memory.id });
+    changes.push({
+      action: 'fix',
+      keptBefore: snapshot(memory),
+      reason: fix.reason,
+      removed: [],
+    });
+    byId.set(memory.id, { ...memory, body });
+  }
   for (const merge of plan.merges) {
     const kept = byId.get(merge.keep);
     const absorbed = merge.absorb.flatMap((id) => byId.get(id) ?? []);
@@ -147,6 +168,7 @@ async function curate(author: string): Promise<void> {
   logger.info(
     {
       author,
+      fixed: plan.fixes.length,
       merged: plan.merges.length,
       memories: memories.length,
       removed: plan.remove.length,
@@ -159,7 +181,8 @@ async function curate(author: string): Promise<void> {
  * Boot: once an hour, tidy the memories of up to three people who are due —
  * at least eight private memories, last tidied over a week ago, changed since.
  * Everything merged or removed is kept in `memory_curations`, so the memory
- * tool's `restore` can bring it back.
+ * tool's `restore` can bring it back. Once a week it also suggests which
+ * private ones the owner could share (suggest.ts).
  */
 export function startMemoryCuration(): void {
   if (subagentAttempts.length === 0) {
@@ -179,6 +202,7 @@ export function startMemoryCuration(): void {
         );
       });
     }
+    await suggestPromotions();
   };
   setInterval(() => {
     if (running) {
