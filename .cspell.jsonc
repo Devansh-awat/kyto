@@ -216,7 +216,12 @@
     "nosuid",
     "runsc",
     "tmpl",
-    "gvisor"
+    "gvisor",
+    "cret",
+    "uasker",
+    "ustranger",
+    "ufriend",
+    "pythonunbuffered"
   ],
   "useGitignore": true
 }
