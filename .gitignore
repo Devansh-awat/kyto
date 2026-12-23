@@ -73,3 +73,6 @@ BUGS.md
 
 # Amp orb portal registrations
 .amp/portals/*
+
+# The host scripts import picture.py
+__pycache__/
