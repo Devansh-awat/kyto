@@ -26,6 +26,7 @@ import { withMcpOauth } from '@/lib/ai/mcp-oauth';
 import { resolveTurnMcpServers } from '@/lib/ai/mcp-scope';
 import { slack } from '@/lib/chat';
 import { emojiUploadConfigured } from '@/lib/emoji-upload';
+import { hostingEnabled } from '@/lib/hosting/orchard';
 import { KEVINTON_USER_ID } from '@/lib/kevinton/identity';
 import logger from '@/lib/logger';
 import {
@@ -100,6 +101,7 @@ import { getProxiesTool } from './tools/get-proxies';
 import { getUserTool } from './tools/get-user';
 import { getUsergroupTool } from './tools/get-usergroup';
 import { ghTool, githubAccessTools } from './tools/gh';
+import { hostingTools } from './tools/hosting';
 import { joinThreadTool } from './tools/join-thread';
 import { leaveThreadTool } from './tools/leave-thread';
 import { listThreadsTool } from './tools/list-threads';
@@ -405,6 +407,7 @@ const EFFECT_TOOLS = new Set([
   'deploySite',
   'editAsUser',
   'editReminder',
+  'hostApp',
   'inviteToChannel',
   'joinChannel',
   // Each posts into the thread: re-run after a restart, a user got the
@@ -419,6 +422,7 @@ const EFFECT_TOOLS = new Set([
   'poll',
   'postMessage',
   'removeEmbed',
+  'removeHostedApp',
   'removeSite',
   'replyEmail',
   'resumeReminder',
@@ -429,6 +433,9 @@ const EFFECT_TOOLS = new Set([
   'sendAsUser',
   'sendEmail',
   'setChannelTopic',
+  'setHostedAppPeople',
+  'startHostedApp',
+  'stopHostedApp',
   'submitEmoji',
   'textToSpeech',
   'unpinMessage',
@@ -473,6 +480,7 @@ const PUBLIC_POSTING_TOOLS = [
   'embed',
   'focusMode',
   'generateImage',
+  'hostApp',
   'joinChannel',
   'joinThread',
   'leaveThread',
@@ -1021,6 +1029,14 @@ export async function buildTools({
       userId: authorUserId,
     }),
     listSites: listSitesTool(),
+    // Absent until kyto has its own account on the owner's Orchard.
+    ...(hostingEnabled()
+      ? hostingTools({
+          getSandboxContext,
+          threadId: thread.id,
+          userId: authorUserId,
+        })
+      : {}),
     removeSite: removeSiteTool({ isOwner, userId: authorUserId }),
     siteStats: siteStatsTool({ isOwner, userId: authorUserId }),
     scheduleReminder: scheduleReminderTool({ message }),

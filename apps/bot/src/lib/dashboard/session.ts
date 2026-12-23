@@ -6,7 +6,9 @@ import { env } from '@/env';
 // long-lived credential out of the database entirely.
 
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
-const COOKIE_NAME = 'kyto_dash';
+// `__Host-`: only this exact host can set it, so an app somebody runs on a
+// subdomain (lib/hosting) can't plant one. It needs Path=/.
+const COOKIE_NAME = '__Host-kyto_dash';
 
 // Login throttling. The dashboard sits on a public host behind ONE password, so
 // an unbounded POST endpoint is an offline-speed guessing oracle. After
@@ -90,11 +92,11 @@ export function login(password: string): LoginResult {
 function sessionCookie(token: string): string {
   // Path-scoped so it never rides along on a request for a hosted site, and
   // SameSite=Strict so a link from anywhere else can't drive a form post.
-  return `${COOKIE_NAME}=${token}; HttpOnly; Secure; SameSite=Strict; Path=/_dashboard; Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}`;
+  return `${COOKIE_NAME}=${token}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}`;
 }
 
 export function clearCookie(): string {
-  return `${COOKIE_NAME}=; HttpOnly; Secure; SameSite=Strict; Path=/_dashboard; Max-Age=0`;
+  return `${COOKIE_NAME}=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0`;
 }
 
 function readCookie(request: Request): string | undefined {

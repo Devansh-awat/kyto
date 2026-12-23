@@ -6,6 +6,7 @@ import {
 } from '@repo/db/queries';
 import { executePostMessage } from '@/lib/ai/tools/post-message';
 import { bot } from '@/lib/chat';
+import { startApprovedApp } from '@/lib/hosting';
 import logger from '@/lib/logger';
 import { errorMessage } from '@/lib/utils/error';
 import type { GithubApprovalPayload, PostApprovalPayload } from './types';
@@ -38,6 +39,9 @@ export async function executeApproval(
     }
     if (row.kind === 'reminderPost') {
       return await executeReminderPostApproval(row);
+    }
+    if (row.kind === 'host') {
+      return await startApprovedApp(row.payload);
     }
     return await executeGithubApproval(row);
   } catch (error) {

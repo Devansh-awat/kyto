@@ -32,6 +32,13 @@ The host's crontab runs `tooling/host/push-proxies.py` at :50, after the scan in
 
 `tooling/host/index-emoji.py` runs from the host's crontab at 04:20 IST with its own Python (`~/.cache/kyto-emoji/venv`, Pillow; the pod has no image library). It lists the emoji through the pod's bot token, looks only at new or changed ones, and writes `/var/kytosites/.emoji-index.tsv` in the pod for `matchEmoji`. A first run over all ~69k takes about 15 minutes. Log: `~/.cache/kyto-emoji/index.log`.
 
+## Hosted apps: the server side (2026-12-24)
+
+- **Project** "Kyto hosts stuff" on the self-hosted Orchard (`b85a4ba7-5e13-4503-9601-1dd69515ae87`, namespace `gmail-kyto-hosts-stuff-e71b8b`). kyto signs in as its OWN Orchard account, a member of that project only; its token (scope `deploy`, limited to the project) is `HOSTING_ORCHARD_TOKEN` on kyto's deployment, with `HOSTING_ORCHARD_PROJECT`. Orchard ends every token after 90 days at most: kyto DMs the owner when it stops working.
+- **`tooling/host/hosting.yaml`** (applied by hand with `kubectl apply -f`): RuntimeClass `gvisor`, the 1 CPU / 2 GB / 5 GB quota, and a small webhook in namespace `kyto-hosting` that puts gVisor on the project's pods and the `kyto-hosted` storage class on its volumes. Orchard's own switch (`tenantSandbox`) would move every app on the server to gVisor; the owner's stay on runc. The webhook fails closed: with it down, hosted apps don't start, nothing else is affected.
+- **`tooling/host/hosted-disks.sh`**: five 1 GB file-backed volumes in `/var/lib/kyto-hosted`, because the cluster's own storage has no size limit. Installed as `/usr/local/sbin/kyto-hosted-disks`, in root's crontab at boot and every 15 minutes (it empties the disk of a deleted app). Changed the script? Install it again.
+- **HTTPS**: `*.kyto.devanshx.com` is a name on the shared wildcard certificate `wildcard-devanshx` (namespace `traefik`).
+
 ## Debugging "kyto isn't responding"
 
 - Runs as a **Coolify-managed Docker container** — there is no host process to `systemctl restart` anymore (`kyto.service` is masked). Logs: Coolify dashboard → kyto → Logs, or `docker logs <container-name>` on the oracle server (container name changes per deploy — `docker ps --filter name=kyto` or check the Coolify dashboard for the current one). Two unrelated Slack apps run alongside it as separate Coolify apps (`slack-ai-helper`, `hackclub-ai-status-bot`) — different tokens, no interference.

@@ -114,6 +114,19 @@ const GROUPS = {
       'setGithubRepoEditors',
     ],
   },
+  hosting: {
+    question:
+      'Does it ask for a program (a bot, a server, a watcher) to be kept running all the time by the assistant, or about one the assistant already hosts: its logs, stopping, starting, renewing or removing it?',
+    tools: [
+      'hostApp',
+      'hostedAppLogs',
+      'listHostedApps',
+      'removeHostedApp',
+      'setHostedAppPeople',
+      'startHostedApp',
+      'stopHostedApp',
+    ],
+  },
   images: {
     question: 'Does it ask for an AI image or picture to be generated?',
     tools: ['generateImage'],

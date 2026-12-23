@@ -249,6 +249,8 @@ const PRIVATE_TOOLS = new Set([
   'editMemory',
   'fetchMemory',
   'getFile',
+  'hostedAppLogs',
+  'listHostedApps',
   'readEmail',
   'replyEmail',
   'restoreMemory',

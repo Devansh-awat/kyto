@@ -121,9 +121,9 @@ export async function previewUserData(userId: string): Promise<ErasePreview> {
  * account) — kept separate because someone who wants kyto to forget what it
  * learned about them does not necessarily want their API keys deleted too.
  *
- * Reminders and hosted sites are deliberately NOT touched: those are live things
+ * Reminders, hosted sites and hosted apps are deliberately NOT touched: those are live things
  * other people may depend on, and silently cancelling them is a surprise, not a
- * privacy win. They are already individually deletable from App Home.
+ * privacy win. Each can be deleted on its own (App Home, or by asking kyto).
  */
 export async function eraseUserData({
   includeSettings,

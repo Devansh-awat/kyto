@@ -133,6 +133,7 @@ function hashInput(input: unknown): string {
 const REPEATABLE_EFFECTS = new Set([
   'deploySite',
   'generateImage',
+  'hostApp',
   'textToSpeech',
   'wait',
 ]);

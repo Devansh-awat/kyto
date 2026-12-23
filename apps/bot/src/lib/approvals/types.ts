@@ -13,12 +13,18 @@ import { z } from 'zod';
  * could speak as a person is a different and much worse thing than one that can
  * post as a bot.
  */
-export type ApprovalKind = 'post' | 'broadcast' | 'github' | 'reminderPost';
+export type ApprovalKind =
+  | 'post'
+  | 'broadcast'
+  | 'github'
+  | 'host'
+  | 'reminderPost';
 
 const APPROVAL_KINDS: readonly ApprovalKind[] = [
   'post',
   'broadcast',
   'github',
+  'host',
   'reminderPost',
 ];
 

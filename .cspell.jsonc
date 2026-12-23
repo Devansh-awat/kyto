@@ -210,7 +210,13 @@
     "puis",
     "ponsored",
     "ryzen",
-    "tobytes"
+    "tobytes",
+    "milli",
+    "nodev",
+    "nosuid",
+    "runsc",
+    "tmpl",
+    "gvisor"
   ],
   "useGitignore": true
 }

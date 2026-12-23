@@ -85,6 +85,12 @@ export const env = createEnv({
     // unless it is set, and short passwords are rejected outright.
     DASHBOARD_PASSWORD: z.string().min(12).optional(),
 
+    // kyto's OWN account on the owner's Orchard (lib/hosting): a token limited
+    // to one project. Unset = kyto doesn't offer to keep programs running.
+    HOSTING_ORCHARD_TOKEN: z.string().min(1).optional(),
+    HOSTING_ORCHARD_PROJECT: z.uuid().optional(),
+    HOSTING_ORCHARD_URL: z.url().default('https://orchard.devanshx.com/apiv1'),
+
     E2B_API_KEY: z.string().min(1),
     AGENTMAIL_API_KEY: z.string().min(1).optional(),
     // GitHub CLI token for the `gh` tool (injected per-call into the sandbox,

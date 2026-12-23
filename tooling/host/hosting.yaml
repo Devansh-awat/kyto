@@ -1,0 +1,162 @@
+# What kyto's own Orchard project needs from the cluster (owner's call
+# 2026-12-23: strangers' code runs under gVisor, 1 CPU and 2 GB in all).
+# Its apps' disks are the 1 GB volumes tooling/host/hosted-disks.sh makes.
+# Orchard can only switch gVisor on for EVERY project, which would move his own
+# apps too, so a webhook puts it on pods of this one namespace. It fails closed:
+# with the webhook down nothing new starts there.
+#
+# Apply by hand: sudo k3s kubectl apply -f tooling/host/hosting.yaml
+# The `runsc` handler itself is in /var/lib/rancher/k3s/agent/etc/containerd/config.toml.tmpl.
+apiVersion: node.k8s.io/v1
+kind: RuntimeClass
+metadata:
+  name: gvisor
+handler: runsc
+---
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: kyto-hosted
+provisioner: kubernetes.io/no-provisioner
+volumeBindingMode: WaitForFirstConsumer
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: kyto-total
+  namespace: gmail-kyto-hosts-stuff-e71b8b
+spec:
+  hard:
+    limits.cpu: "1"
+    limits.memory: 2Gi
+    requests.storage: 5Gi
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kyto-hosting
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: self-signed
+  namespace: kyto-hosting
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: gvisor-webhook
+  namespace: kyto-hosting
+spec:
+  secretName: gvisor-webhook-tls
+  dnsNames:
+    - gvisor-webhook.kyto-hosting.svc
+  issuerRef:
+    name: self-signed
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gvisor-webhook
+  namespace: kyto-hosting
+data:
+  server.ts: |
+    // Read again for every restart; cert-manager renews the files in place, and
+    // a daily exit (the pod restarts) is how a renewed one is picked up.
+    const file = (name: string) => Bun.file(`/tls/${name}`);
+    const patches: Record<string, { path: string; value: string }> = {
+      PersistentVolumeClaim: { path: '/spec/storageClassName', value: 'kyto-hosted' },
+      Pod: { path: '/spec/runtimeClassName', value: 'gvisor' },
+    };
+    Bun.serve({
+      fetch: async (request) => {
+        if (request.method !== 'POST') return new Response('ok');
+        const { request: review } = await request.json();
+        return Response.json({
+          apiVersion: 'admission.k8s.io/v1',
+          kind: 'AdmissionReview',
+          response: {
+            allowed: review.kind.kind in patches,
+            patch: btoa(JSON.stringify([{ op: 'add', ...patches[review.kind.kind] }])),
+            patchType: 'JSONPatch',
+            uid: review.uid,
+          },
+        });
+      },
+      port: 8443,
+      tls: { cert: file('tls.crt'), key: file('tls.key') },
+    });
+    setTimeout(() => process.exit(0), 24 * 60 * 60 * 1000);
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gvisor-webhook
+  namespace: kyto-hosting
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: gvisor-webhook }
+  template:
+    metadata:
+      labels: { app: gvisor-webhook }
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: webhook
+          image: oven/bun:1-alpine
+          command: [bun, /app/server.ts]
+          ports: [{ containerPort: 8443 }]
+          readinessProbe:
+            httpGet: { path: /, port: 8443, scheme: HTTPS }
+          resources:
+            requests: { cpu: 5m, memory: 40Mi }
+            limits: { memory: 128Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 1000
+          volumeMounts:
+            - { mountPath: /app, name: app }
+            - { mountPath: /tls, name: tls }
+            - { mountPath: /tmp, name: tmp }
+      volumes:
+        - { name: app, configMap: { name: gvisor-webhook } }
+        - { name: tls, secret: { secretName: gvisor-webhook-tls } }
+        - { name: tmp, emptyDir: {} }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gvisor-webhook
+  namespace: kyto-hosting
+spec:
+  selector: { app: gvisor-webhook }
+  ports: [{ port: 443, targetPort: 8443 }]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingWebhookConfiguration
+metadata:
+  name: kyto-hosting-gvisor
+  annotations:
+    cert-manager.io/inject-ca-from: kyto-hosting/gvisor-webhook
+webhooks:
+  - name: gvisor.kyto-hosting.svc
+    admissionReviewVersions: [v1]
+    clientConfig:
+      service: { name: gvisor-webhook, namespace: kyto-hosting }
+    failurePolicy: Fail
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: gmail-kyto-hosts-stuff-e71b8b
+    rules:
+      - apiGroups: ['']
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [pods, persistentvolumeclaims]
+    sideEffects: None
+    timeoutSeconds: 5

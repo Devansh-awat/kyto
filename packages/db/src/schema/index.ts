@@ -12,6 +12,7 @@ export * from './feedback';
 export * from './github-contributions';
 export * from './github-repos';
 export * from './github-trust';
+export * from './hosted-apps';
 export * from './identity';
 export * from './inflight-turns';
 export * from './kevinton';

@@ -14,6 +14,7 @@ import { buildAllowlist } from '@/lib/allowed-users';
 import { slack, userBot } from '@/lib/chat';
 import { loadCodeChannels } from '@/lib/code-channels';
 import { startDebugSnapshotReaper } from '@/lib/debug-snapshot';
+import { startHosting } from '@/lib/hosting';
 import { startKevinton } from '@/lib/kevinton';
 import logger from '@/lib/logger';
 import { startMemoryCuration } from '@/lib/memory-curation';
@@ -132,6 +133,7 @@ try {
   startDebugSnapshotReaper();
   startKevinton();
   startMemoryCuration();
+  startHosting();
   startChannelPairing();
   startRuleTags();
   startThreadLogs();

@@ -7,6 +7,7 @@ import { handleMcpOauth } from '@/lib/ai/mcp-oauth';
 import { handleDashboard } from '@/lib/dashboard';
 import { ensureEmbedAssets, LIVE_EMBED_PREFIX } from '@/lib/embeds';
 import { handleGithubProxy } from '@/lib/github-proxy';
+import { handleHostedCode } from '@/lib/hosting/bundle';
 import logger from '@/lib/logger';
 import { handleReminderWebhook } from '@/lib/reminders/events';
 import { recordSiteHit, recordSiteView } from '@/lib/sites/analytics';
@@ -215,6 +216,12 @@ export async function startSitesServer(): Promise<void> {
         const slackAuth = await handleSlackOauth(request, pathname);
         if (slackAuth) {
           return slackAuth;
+        }
+
+        // A hosted app fetching its own code at its start (lib/hosting).
+        const hostedCode = await handleHostedCode(request, pathname);
+        if (hostedCode) {
+          return hostedCode;
         }
 
         // MCP server OAuth sign-in callback (lib/ai/mcp-oauth).
