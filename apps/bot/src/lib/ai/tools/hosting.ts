@@ -13,9 +13,7 @@ import {
   hostFolder,
   MAX_RUNNING,
   mayControl,
-  RUN_DAYS,
   removeApp,
-  renewApp,
   startApp,
   stopApp,
 } from '@/lib/hosting';
@@ -52,7 +50,6 @@ function describeApp(app: HostedApp) {
       app.status === 'waiting'
         ? "waiting for the owner's approval"
         : app.status,
-    until: app.expiresAt?.toISOString().slice(0, 10),
     variables: app.envNames,
   };
 }
@@ -104,7 +101,7 @@ export function hostingTools({
 }: HostingActor) {
   return {
     hostApp: tool({
-      description: `Keep a small program running around the clock on kyto's own hosting, after this conversation and your sandbox have ended: a chat bot, a watcher, a small web server. Anyone may ask; the bot owner approves each new app once, and it stops after ${RUN_DAYS} days unless renewed. Only for something that must stay UP: a page of plain files is deploySite, something that runs now and then is a reminder, and a long job is runBackgroundProcess.
+      description: `Keep a small program running around the clock on kyto's own hosting, after this conversation and your sandbox have ended: a chat bot, a watcher, a small web server. Anyone may ask; the bot owner approves each new app once, and it runs until somebody stops it. Only for something that must stay UP: a page of plain files is deploySite, something that runs now and then is a reminder, and a long job is runBackgroundProcess.
 
 It takes a folder from your sandbox that already works there (run it first). Each app gets 0.25 CPU, 512 MB and outgoing internet; ${MAX_RUNNING} run at once for everyone together. At every start its code is unpacked in /app and its package.json or requirements.txt installed. Files it writes are lost on a restart unless \`keepData\` gives it a disk at /data. Secrets go in a \`.env\` file in the folder: they become environment variables and are not stored with the code. A web app must listen on 0.0.0.0:$PORT (${APP_PORT}) and is public at https://<name>.${env.SITES_PUBLIC_HOST}.
 
@@ -180,7 +177,7 @@ With the name of an app this person controls, it puts the new code live straight
       }),
     }),
     listHostedApps: tool({
-      description: `The apps this person can control (with addresses, people, days left), and how many of the ${MAX_RUNNING} places are in use.`,
+      description: `The apps this person can control (with addresses and people), and how many of the ${MAX_RUNNING} places are in use.`,
       inputSchema: z.object({}),
       execute: async () => {
         const apps = await listHostedApps();
@@ -237,27 +234,14 @@ With the name of an app this person controls, it puts the new code live straight
       }),
     }),
     startHostedApp: tool({
-      description: `Start a stopped app, or give a running one another ${RUN_DAYS} days (pass \`restart\` to restart it as well).`,
-      inputSchema: z.object({
-        name: nameSchema,
-        restart: z.boolean().default(false),
-      }),
+      description: 'Start a stopped app, or restart a running one.',
+      inputSchema: z.object({ name: nameSchema }),
       execute: onApp({
-        act: async ({
-          app,
-          input,
-        }: {
-          app: HostedApp;
-          input: { name: string; restart: boolean };
-        }) => {
+        act: async ({ app }) => {
           if (app.status === 'waiting') {
             throw new Error(
               `${app.name} is still waiting for the owner's approval.`
             );
-          }
-          if (app.status === 'running' && !input.restart) {
-            const until = await renewApp(app);
-            return { until: until.toISOString().slice(0, 10) };
           }
           return { summary: await startApp(app) };
         },

@@ -33,7 +33,7 @@ export function getProxiesTool({
   getSandboxContext: () => SandboxContext;
 }) {
   return tool({
-    description: `Get about 110 working public proxies (http, https, socks4, socks5), checked every hour, for when a site blocks or rate-limits this sandbox's address or needs a visitor from another country. Saves them all to ${SANDBOX_FILE} in the sandbox, one URL per line with the best ${BEST} first, and shows you those ${BEST}. Use one with \`curl -x <url>\`, or \`launch({ proxy: { server: '<url>' } })\` in a cloakbrowser script; expect some to be dead, so try a few. They are run by strangers, who can read and change anything not on https: if a password, key or login would go through one, say so to the person first.`,
+    description: `Get about 110 working public proxies (http, https, socks4, socks5), checked every hour, for when a site blocks or rate-limits this sandbox's address or needs a visitor from another country. Saves them all to ${SANDBOX_FILE} in the sandbox, one URL per line with the best ${BEST} first, and shows you those ${BEST}. Use one with \`curl -x <url>\`, or \`launch({ proxy: { server: '<url>' } })\` in a cloakbrowser script (one with a login, http://user:pass@host:port, needs it taken out of \`server\` and passed as \`username\` and \`password\`); expect some to be dead, so try a few. They are run by strangers, who can read and change anything not on https: if a password, key or login would go through one, say so to the person first.`,
     inputSchema: z.object({}),
     execute: async () => {
       try {

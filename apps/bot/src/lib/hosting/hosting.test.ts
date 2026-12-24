@@ -30,10 +30,8 @@ mock.module('@repo/db/queries', () => ({
       editors: [],
       envCiphertext: null,
       envNames: [],
-      expiresAt: null,
       status: 'waiting',
       updatedAt: new Date(),
-      warnedAt: null,
       ...app,
       id: rows.length + 1,
     };
@@ -83,7 +81,7 @@ afterAll(() => {
   globalThis.fetch = realFetch;
 });
 
-const { dueAction, hostFolder, mayControl, startApprovedApp } = await import(
+const { isAbandoned, hostFolder, mayControl, startApprovedApp } = await import(
   '@/lib/hosting'
 );
 const { handleHostedCode, parseEnvFile } = await import('./bundle');
@@ -220,24 +218,14 @@ test('reads a .env file, but not the names kyto sets itself', () => {
   ]);
 });
 
-test('an app is warned a day ahead, stopped, and removed a month later', () => {
+test('an app runs until stopped, and is deleted a month after that', () => {
   const now = Date.now();
   const day = 24 * 60 * 60 * 1000;
-  const app = {
-    expiresAt: new Date(now + 3 * day),
-    status: 'running',
-    updatedAt: new Date(now),
-    warnedAt: null,
-  };
-  expect(dueAction({ app, now })).toBeUndefined();
-  expect(dueAction({ app, now: now + 2.5 * day })).toBe('warn');
-  expect(
-    dueAction({ app: { ...app, warnedAt: new Date() }, now: now + 2.5 * day })
-  ).toBeUndefined();
-  expect(dueAction({ app, now: now + 3 * day })).toBe('stop');
-  const stopped = { ...app, expiresAt: null, status: 'stopped' };
-  expect(dueAction({ app: stopped, now: now + 29 * day })).toBeUndefined();
-  expect(dueAction({ app: stopped, now: now + 31 * day })).toBe('remove');
+  const app = { status: 'running', updatedAt: new Date(now) };
+  expect(isAbandoned({ app, now: now + 400 * day })).toBe(false);
+  const stopped = { ...app, status: 'stopped' };
+  expect(isAbandoned({ app: stopped, now: now + 29 * day })).toBe(false);
+  expect(isAbandoned({ app: stopped, now: now + 31 * day })).toBe(true);
 });
 
 test("the person's command never enters the script itself", () => {

@@ -12,6 +12,16 @@ import {
   withHardBreaks,
   withoutTitle,
 } from '@/lib/slack/canvas-markdown';
+import {
+  mayReadChannel,
+  PRIVATE_CHANNEL_REFUSAL,
+} from '@/lib/slack/channel-access';
+import {
+  askerMayUseFile,
+  type FileNeed,
+  type SlackFile,
+  slackFileSchema,
+} from '@/lib/slack/file-access';
 import { toChatSlackChannelId, toRawSlackChannelId } from '@/lib/slack/ids';
 import { joinRefusal } from '@/lib/slack/rule-tags';
 import { errorMessage } from '@/lib/utils/error';
@@ -23,10 +33,14 @@ const RESULT_CONTENT_MAX = 6000;
 
 /** What this turn knows of the canvases it touched, shared by the tools. */
 export interface CanvasTurn {
+  askerUserId: string;
   /** The last canvas created or edited. */
   last?: string;
+  /** Canvases the asker may use here: made this turn, or checked already. */
+  opened: Map<string, FileNeed>;
   /** Each canvas's markdown as this turn last read or wrote it. */
   seen: Map<string, string>;
+  threadId: string;
 }
 
 const canvasResponseSchema = z.looseObject({
@@ -37,14 +51,7 @@ const canvasResponseSchema = z.looseObject({
 
 const filesInfoSchema = z.looseObject({
   error: z.string().optional(),
-  file: z
-    .looseObject({
-      id: z.string().optional(),
-      permalink: z.string().optional(),
-      title: z.string().optional(),
-      url_private_download: z.string().optional(),
-    })
-    .optional(),
+  file: slackFileSchema.optional(),
   ok: z.boolean(),
 });
 
@@ -132,21 +139,60 @@ async function canvasLink(canvasId: string): Promise<string | undefined> {
   }
 }
 
-/** A canvas as it is now. Throws with Slack's reason when it can't be opened. */
-async function readCanvas(canvasId: string): Promise<{
+/**
+ * A canvas's details, if the asker may have kyto do this with it. Throws what
+ * to tell them if not, or Slack's reason when it can't be opened.
+ */
+async function openCanvas({
+  canvasId,
+  need,
+  turn,
+}: {
+  canvasId: string;
+  need: FileNeed;
+  turn: CanvasTurn;
+}): Promise<SlackFile> {
+  const info = filesInfoSchema.parse(
+    await slack.webClient.apiCall('files.info', { file: canvasId })
+  );
+  if (!(info.ok && info.file)) {
+    throw new Error(`Could not load canvas: ${info.error ?? 'no such file'}`);
+  }
+  const known = turn.opened.get(canvasId);
+  if (known !== 'edit' && known !== need) {
+    const { askerUserId, threadId } = turn;
+    const { file } = info;
+    if (!(await askerMayUseFile({ askerUserId, file, need, threadId }))) {
+      throw new Error(
+        need === 'edit'
+          ? "The person asking can't edit that canvas themselves, so kyto won't change it for them. Someone who can edit it has to ask, or share it with them to edit."
+          : "The person asking can't open that canvas themselves, so kyto won't read it for them. It has to be shared with them, or in a conversation they are in, first."
+      );
+    }
+    turn.opened.set(canvasId, need);
+  }
+  return info.file;
+}
+
+/** A canvas as it is now. */
+async function readCanvas({
+  canvasId,
+  need = 'edit',
+  turn,
+}: {
+  canvasId: string;
+  need?: FileNeed;
+  turn: CanvasTurn;
+}): Promise<{
   blocks: CanvasBlock[];
   link?: string;
   title?: string;
 }> {
-  const info = filesInfoSchema.parse(
-    await slack.webClient.apiCall('files.info', { file: canvasId })
-  );
-  if (!(info.ok && info.file?.url_private_download)) {
-    throw new Error(
-      `Could not load canvas: ${info.error ?? 'no downloadable content'}`
-    );
+  const file = await openCanvas({ canvasId, need, turn });
+  if (!file.url_private_download) {
+    throw new Error('Could not load canvas: no downloadable content');
   }
-  const response = await fetch(info.file.url_private_download, {
+  const response = await fetch(file.url_private_download, {
     headers: { Authorization: `Bearer ${env.SLACK_BOT_TOKEN}` },
     signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
   });
@@ -155,8 +201,8 @@ async function readCanvas(canvasId: string): Promise<{
   }
   return {
     blocks: parseCanvas(await response.text()),
-    link: info.file.permalink,
-    title: info.file.title,
+    link: file.permalink,
+    title: file.title,
   };
 }
 
@@ -203,7 +249,7 @@ async function readBack({
   canvasId: string;
   turn: CanvasTurn;
 }) {
-  const { blocks, link } = await readCanvas(canvasId);
+  const { blocks, link } = await readCanvas({ canvasId, turn });
   const content = renderCanvas(blocks);
   turn.last = canvasId;
   turn.seen.set(canvasId, content);
@@ -235,7 +281,13 @@ function channelIdFromThread(thread: Thread): string | undefined {
   return platform === 'slack' ? channelId : undefined;
 }
 
-export function canvasListTool({ thread }: { thread: Thread }) {
+export function canvasListTool({
+  askerUserId,
+  thread,
+}: {
+  askerUserId: string;
+  thread: Thread;
+}) {
   return tool({
     description:
       'List existing Slack canvases in a channel so you can discover one to read or edit. Defaults to the current channel; pass channelId to inspect another channel (e.g. to review a canvas in #some-channel). Returns canvas ids, titles and links.',
@@ -258,6 +310,12 @@ export function canvasListTool({ thread }: { thread: Thread }) {
             error: 'Could not resolve a Slack channel for this thread.',
             success: false,
           };
+        }
+        const currentChannelId = channelIdFromThread(thread);
+        if (
+          !(await mayReadChannel({ askerUserId, channelId, currentChannelId }))
+        ) {
+          return { error: PRIVATE_CHANNEL_REFUSAL, success: false };
         }
         const listCanvases = async () =>
           filesListSchema.parse(
@@ -369,7 +427,7 @@ export function canvasWriteTool({
           let body = markdown;
           if (editOperation === 'replace') {
             // Someone else's edits since it was read would be gone for good.
-            const { blocks } = await readCanvas(targetId);
+            const { blocks } = await readCanvas({ canvasId: targetId, turn });
             const current = renderCanvas(blocks);
             const seen = turn.seen.get(targetId);
             if (blocks.length > 1 && current !== seen) {
@@ -381,6 +439,8 @@ export function canvasWriteTool({
               };
             }
             body = withoutTitle({ blocks, markdown });
+          } else {
+            await openCanvas({ canvasId: targetId, need: 'edit', turn });
           }
           await changeCanvas({
             canvasId: targetId,
@@ -432,6 +492,7 @@ export function canvasWriteTool({
             : false;
           if (result.canvas_id) {
             turn.last = result.canvas_id;
+            turn.opened.set(result.canvas_id, 'edit');
           }
           return {
             canvasId: result.canvas_id,
@@ -457,6 +518,7 @@ export function canvasWriteTool({
         }
         if (result.canvas_id) {
           turn.last = result.canvas_id;
+          turn.opened.set(result.canvas_id, 'edit');
         }
         return {
           canvasId: result.canvas_id,
@@ -516,7 +578,7 @@ export function canvasEditTool({ turn }: { turn: CanvasTurn }) {
         for (const { find, replace } of edits) {
           // Read for each one: it is always applied to the canvas as it is now,
           // and an edit gives sections new ids.
-          const { blocks } = await readCanvas(targetId);
+          const { blocks } = await readCanvas({ canvasId: targetId, turn });
           const plan = planCanvasEdit({ blocks, find, replace });
           if ('error' in plan) {
             return {
@@ -548,7 +610,7 @@ export function canvasEditTool({ turn }: { turn: CanvasTurn }) {
   });
 }
 
-export function canvasDeleteTool() {
+export function canvasDeleteTool({ turn }: { turn: CanvasTurn }) {
   return tool({
     description:
       'Delete a Slack canvas by its canvas/file id. This is permanent. Only use when explicitly asked to remove a canvas.',
@@ -560,6 +622,7 @@ export function canvasDeleteTool() {
     }),
     execute: async ({ canvasId }) => {
       try {
+        await openCanvas({ canvasId, need: 'edit', turn });
         const result = canvasResponseSchema.parse(
           await slack.webClient.apiCall('canvases.delete', {
             canvas_id: canvasId,
@@ -593,7 +656,11 @@ export function canvasReadTool({ turn }: { turn: CanvasTurn }) {
     }),
     execute: async ({ canvasId }) => {
       try {
-        const { blocks, link, title } = await readCanvas(canvasId);
+        const { blocks, link, title } = await readCanvas({
+          canvasId,
+          need: 'read',
+          turn,
+        });
         const content = renderCanvas(blocks);
         turn.seen.set(canvasId, content);
         // The link too: "give me the link" answered from a read used to

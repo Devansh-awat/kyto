@@ -13,13 +13,14 @@ const answerSchema = z.record(z.string(), z.number().min(0).max(100));
 
 /**
  * Yes/no questions about untrusted text, each scored 0 to 1 for "yes" by kyto's
- * own small model. Slower than Jev (2-4s) and much surer, and it still answers
- * once Hack Club's cap is spent, when every Jev check is out until midnight.
+ * main model. Slower than Jev and much surer, and it still answers once Hack
+ * Club's cap is spent, when every Jev check is out until midnight.
  * `refused` = nobody judged, which a gate must never treat as a yes.
  */
 export async function judge({
   anyModel = false,
   questions,
+  reasoningEffort = 'low',
   source,
   state,
   timeoutMs = MODEL_TIMEOUT_MS,
@@ -32,6 +33,8 @@ export async function judge({
    */
   anyModel?: boolean;
   questions: Record<string, string>;
+  /** `none` answers at once, for a check somebody is waiting on. */
+  reasoningEffort?: 'low' | 'none';
   /** The `model_spend` source, e.g. `mcp-review`. */
   source: string;
   state: string;
@@ -65,7 +68,7 @@ Reply with one JSON object and nothing else, like ${JSON.stringify(Object.fromEn
         attempt,
         holder: {},
         prompt: state,
-        reasoningEffort: 'low',
+        reasoningEffort,
         source,
         system,
         tools: {},

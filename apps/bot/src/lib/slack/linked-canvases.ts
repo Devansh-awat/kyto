@@ -3,9 +3,8 @@
 // rubric: [canvas]" and kyto answered from the message alone, never opening it,
 // while the other bots read it (#76).
 //
-// Only canvases the ASKER could open themselves: one shared in a public channel
-// or in a conversation they are a member of. Otherwise linking a canvas id
-// would be a way to have kyto read out a private one. Fails closed.
+// Only canvases the ASKER could open themselves (file-access.ts). Otherwise
+// linking a canvas id would be a way to have kyto read out a private one.
 
 import { z } from 'zod';
 import { env } from '@/env';
@@ -13,7 +12,7 @@ import type { MessageAttachment } from '@/harness/types';
 import { slack } from '@/lib/chat';
 import logger from '@/lib/logger';
 import { parseCanvas, renderCanvas } from '@/lib/slack/canvas-markdown';
-import { mayReadChannel } from '@/lib/slack/channel-access';
+import { askerMayUseFile, slackFileSchema } from '@/lib/slack/file-access';
 import { errorMessage } from '@/lib/utils/error';
 
 const MAX_CANVASES = 2;
@@ -24,16 +23,7 @@ const FILE_URL_ID = /\/files-pri\/T[A-Z0-9]+-(F[A-Z0-9]{6,})\//;
 const CANVAS_MIME = 'application/vnd.slack-docs';
 
 const filesInfoSchema = z.looseObject({
-  file: z
-    .looseObject({
-      channels: z.array(z.string()).optional(),
-      groups: z.array(z.string()).optional(),
-      ims: z.array(z.string()).optional(),
-      permalink: z.string().optional(),
-      title: z.string().optional(),
-      url_private_download: z.string().optional(),
-    })
-    .optional(),
+  file: slackFileSchema.optional(),
   ok: z.boolean(),
 });
 
@@ -67,11 +57,11 @@ export function canvasIdsIn({
 async function readOne({
   askerUserId,
   canvasId,
-  currentChannelId,
+  threadId,
 }: {
   askerUserId: string;
   canvasId: string;
-  currentChannelId: string | undefined;
+  threadId: string;
 }): Promise<string> {
   const info = filesInfoSchema.parse(
     await slack.webClient.apiCall('files.info', { file: canvasId })
@@ -80,19 +70,7 @@ async function readOne({
   if (!(info.ok && file?.url_private_download)) {
     return `<linked_canvas id="${canvasId}">kyto could not open this canvas.</linked_canvas>`;
   }
-  const sharedIn = [
-    ...(file.channels ?? []),
-    ...(file.groups ?? []),
-    ...(file.ims ?? []),
-  ];
-  let allowed = false;
-  for (const channelId of sharedIn) {
-    if (await mayReadChannel({ askerUserId, channelId, currentChannelId })) {
-      allowed = true;
-      break;
-    }
-  }
-  if (!allowed) {
+  if (!(await askerMayUseFile({ askerUserId, file, need: 'read', threadId }))) {
     return `<linked_canvas id="${canvasId}">Not read: it isn't shared anywhere the person asking can see. Read it only if they share it somewhere they are a member.</linked_canvas>`;
   }
   const response = await fetch(file.url_private_download, {
@@ -124,12 +102,12 @@ async function readOne({
 export async function renderLinkedCanvases({
   askerUserId,
   attachments,
-  currentChannelId,
   text,
+  threadId,
 }: {
   askerUserId: string;
   attachments: MessageAttachment[];
-  currentChannelId: string | undefined;
+  threadId: string;
   text: string;
 }): Promise<string> {
   const ids = canvasIdsIn({ attachments, text });
@@ -138,15 +116,13 @@ export async function renderLinkedCanvases({
   }
   const rendered = await Promise.all(
     ids.map((canvasId) =>
-      readOne({ askerUserId, canvasId, currentChannelId }).catch(
-        (error: unknown) => {
-          logger.warn(
-            { canvasId, err: errorMessage(error) },
-            '[linked-canvases] read failed'
-          );
-          return `<linked_canvas id="${canvasId}">kyto could not open this canvas.</linked_canvas>`;
-        }
-      )
+      readOne({ askerUserId, canvasId, threadId }).catch((error: unknown) => {
+        logger.warn(
+          { canvasId, err: errorMessage(error) },
+          '[linked-canvases] read failed'
+        );
+        return `<linked_canvas id="${canvasId}">kyto could not open this canvas.</linked_canvas>`;
+      })
     )
   );
   return [

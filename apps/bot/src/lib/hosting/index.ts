@@ -9,7 +9,6 @@ import {
 } from '@repo/db/queries';
 import { z } from 'zod';
 import { env } from '@/env';
-import { mrkdwn, plainText } from '@/harness/views';
 import { requestApproval } from '@/lib/approvals/request';
 import { decryptSecret, encryptSecret } from '@/lib/byok/crypto';
 import { bot } from '@/lib/chat';
@@ -36,15 +35,13 @@ import { bootCommand, isRuntime, RUNTIMES, type RuntimeName } from './runtimes';
 
 // Programs kyto keeps running for people, on the owner's own server (owner's
 // call 2026-12-23): anyone may ask, the owner approves each app once, only the
-// person who asked and the people they add can control it, and it stops after a
-// week unless one of them renews it.
+// person who asked and the people they add can control it, and it runs until
+// one of them stops it (no time limit: owner's call 2026-12-24).
 
 /** Four at 0.25 CPU and 512 MB each is the project's whole 1 CPU / 2 GB. */
 export const MAX_RUNNING = 4;
 const MAX_PER_PERSON = 2;
-export const RENEW_ACTION = 'hosted_app_renew';
 const DAY_MS = 24 * 60 * 60 * 1000;
-export const RUN_DAYS = 7;
 const KEEP_STOPPED_DAYS = 30;
 const CHECK_EVERY_MS = 60 * 60 * 1000;
 const variablesSchema = z.array(
@@ -55,8 +52,6 @@ const hostApprovalSchema = z.object({
   appId: z.number().int(),
   bundleHash: z.string(),
 });
-
-const nextExpiry = () => new Date(Date.now() + RUN_DAYS * DAY_MS);
 
 export const appHost = (name: string) => `${name}.${env.SITES_PUBLIC_HOST}`;
 
@@ -101,13 +96,10 @@ async function noRoom(app: Pick<HostedApp, 'id'>): Promise<string | undefined> {
   if (running.length < MAX_RUNNING) {
     return;
   }
-  const next = running
-    .flatMap(({ expiresAt }) => expiresAt ?? [])
-    .sort((a, b) => a.getTime() - b.getTime())[0];
-  return `All ${MAX_RUNNING} places are taken (${running.map(({ name }) => name).join(', ')}).${next ? ` The next one frees up on ${next.toISOString().slice(0, 10)} unless it is renewed.` : ''}`;
+  return `All ${MAX_RUNNING} places are taken: ${running.map(({ name, ownerId }) => `${name} (<@${ownerId}>)`).join(', ')}. One of them has to be stopped first.`;
 }
 
-/** Puts an approved or stopped app to work, with a fresh week. */
+/** Puts an approved or stopped app to work, or restarts a running one. */
 export async function startApp(app: HostedApp): Promise<string> {
   const full = await noRoom(app);
   if (full) {
@@ -139,28 +131,16 @@ export async function startApp(app: HostedApp): Promise<string> {
       id: app.id,
     });
   }
-  const expiresAt = nextExpiry();
-  await updateHostedApp({
-    expiresAt,
-    id: app.id,
-    status: 'running',
-    warnedAt: null,
-  });
+  await updateHostedApp({ id: app.id, status: 'running' });
   logger.info({ app: app.name }, '[hosting] started');
-  return `${app.name} is starting${app.web ? ` at https://${appHost(app.name)}` : ''}. It runs until ${expiresAt.toISOString().slice(0, 10)} unless it is renewed.`;
-}
-
-export async function renewApp(app: HostedApp): Promise<Date> {
-  const expiresAt = nextExpiry();
-  await updateHostedApp({ expiresAt, id: app.id, warnedAt: null });
-  return expiresAt;
+  return `${app.name} is starting${app.web ? ` at https://${appHost(app.name)}` : ''}. It runs until somebody stops it.`;
 }
 
 export async function stopApp(app: HostedApp): Promise<void> {
   if (app.deploymentId) {
     await switchDeployment({ id: app.deploymentId, to: 'stop' });
   }
-  await updateHostedApp({ expiresAt: null, id: app.id, status: 'stopped' });
+  await updateHostedApp({ id: app.id, status: 'stopped' });
   logger.info({ app: app.name }, '[hosting] stopped');
 }
 
@@ -186,7 +166,7 @@ export interface AppRequest {
   web: boolean;
 }
 
-/** A new version of an app that was approved: live at once, same week. */
+/** A new version of an app that was approved: live at once. */
 async function updateApp({
   app,
   request: { bundle, startCommand },
@@ -329,71 +309,16 @@ export async function startApprovedApp(
   }
 }
 
-async function tell({
-  app,
-  renew,
-  text,
-}: {
-  app: HostedApp;
-  renew: boolean;
-  text: string;
-}): Promise<void> {
-  for (const userId of [app.ownerId, ...app.editors]) {
-    try {
-      const dm = await bot.openDM(userId);
-      await dm.post({
-        blocks: [
-          { text: mrkdwn(text), type: 'section' },
-          ...(renew
-            ? [
-                {
-                  elements: [
-                    {
-                      action_id: RENEW_ACTION,
-                      style: 'primary',
-                      text: plainText(`Keep it ${RUN_DAYS} more days`),
-                      type: 'button',
-                      value: String(app.id),
-                    },
-                  ],
-                  type: 'actions',
-                },
-              ]
-            : []),
-        ],
-        fallbackText: text,
-      });
-    } catch (error) {
-      logger.warn(
-        { ...toLogError(error), app: app.name },
-        '[hosting] could not DM about an app'
-      );
-    }
-  }
-}
-
-/** What is due for one app at `now`. */
-export function dueAction({
+/** A stopped app is deleted, disk and all, once nobody has wanted it back. */
+export const isAbandoned = ({
   app,
   now,
 }: {
-  app: Pick<HostedApp, 'expiresAt' | 'status' | 'updatedAt' | 'warnedAt'>;
+  app: Pick<HostedApp, 'status' | 'updatedAt'>;
   now: number;
-}): 'remove' | 'stop' | 'warn' | undefined {
-  if (app.status === 'stopped') {
-    return now - app.updatedAt.getTime() > KEEP_STOPPED_DAYS * DAY_MS
-      ? 'remove'
-      : undefined;
-  }
-  if (app.status !== 'running' || !app.expiresAt) {
-    return;
-  }
-  const left = app.expiresAt.getTime() - now;
-  if (left <= 0) {
-    return 'stop';
-  }
-  return left < DAY_MS && !app.warnedAt ? 'warn' : undefined;
-}
+}): boolean =>
+  app.status === 'stopped' &&
+  now - app.updatedAt.getTime() > KEEP_STOPPED_DAYS * DAY_MS;
 
 let tokenReportedAt = 0;
 
@@ -410,36 +335,22 @@ async function checkToken(): Promise<void> {
   const dm = await bot.openDM(env.OWNER_USER_ID);
   await dm.post({
     markdown:
-      'Orchard doesn\'t accept my hosting token any more (they last 90 days at most), so I can\'t update, stop or start the apps I host. Sign in to Orchard with my account, make a new token for the "Kyto hosts stuff" project with the `deploy` scope, and put it in `HOSTING_ORCHARD_TOKEN`.',
+      'Orchard doesn\'t accept my hosting token any more (they last 90 days at most), so I can\'t update, stop or start the apps I host. Sign in to Orchard as `kyto@agentmail.to` (the code comes to that inbox, in its spam folder), make a new token for the "Kyto hosts stuff" project with the `deploy` scope, and put it in `HOSTING_ORCHARD_TOKEN`.',
   });
 }
 
 async function checkApps(): Promise<void> {
   await checkToken();
   for (const app of await listHostedApps()) {
-    const due = dueAction({ app, now: Date.now() });
+    if (!isAbandoned({ app, now: Date.now() })) {
+      continue;
+    }
     try {
-      if (due === 'warn') {
-        await updateHostedApp({ id: app.id, warnedAt: new Date() });
-        await tell({
-          app,
-          renew: true,
-          text: `*${app.name}*, the app i run for you, stops within a day. press the button if you still need it.`,
-        });
-      } else if (due === 'stop') {
-        await stopApp(app);
-        await tell({
-          app,
-          renew: false,
-          text: `i stopped *${app.name}* because its ${RUN_DAYS} days were up. ask me to start it again if you need it; otherwise it's deleted in ${KEEP_STOPPED_DAYS} days${app.keepData ? ', its data too' : ''}.`,
-        });
-      } else if (due === 'remove') {
-        await removeApp(app);
-      }
+      await removeApp(app);
     } catch (error) {
       logger.warn(
-        { app: app.name, due, err: errorMessage(error) },
-        '[hosting] could not do what was due'
+        { app: app.name, err: errorMessage(error) },
+        '[hosting] could not delete an app stopped long ago'
       );
     }
   }

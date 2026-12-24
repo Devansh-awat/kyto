@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { env } from '@/env';
 import { isSlackFileHost } from '@/harness/file-host';
 import { slack } from '@/lib/chat';
+import { askerMayUseFile, slackFileSchema } from '@/lib/slack/file-access';
 import { askerSlackToken, slackAuthorizeUrl } from '@/lib/slack-oauth';
 import { errorMessage } from '@/lib/utils/error';
 import { sanitizeFilename } from '@/lib/utils/sanitize';
@@ -28,13 +29,13 @@ type FileInfo = NonNullable<
 async function openFile({
   askerUserId,
   asUserAccount,
-  currentChannelId,
   fileId,
+  threadId,
 }: {
   askerUserId: string;
   asUserAccount: boolean;
-  currentChannelId: string;
   fileId: string;
+  threadId: string;
 }): Promise<{
   /** Opened with the asker's own account: nobody else here may see it. */
   asAsker?: boolean;
@@ -43,7 +44,18 @@ async function openFile({
 }> {
   try {
     const { file } = await slack.webClient.files.info({ file: fileId });
-    return { headers: appHeaders, info: file };
+    // The app also sees files in private places the asker isn't in; for those
+    // only the asker's own account, below, says whether they may.
+    if (
+      await askerMayUseFile({
+        askerUserId,
+        file: slackFileSchema.parse(file),
+        need: 'read',
+        threadId,
+      })
+    ) {
+      return { headers: appHeaders, info: file };
+    }
   } catch (error) {
     if (!NOT_VISIBLE.test(errorMessage(error))) {
       throw error;
@@ -65,7 +77,7 @@ async function openFile({
         ...(file?.channels ?? []),
         ...(file?.groups ?? []),
         ...(file?.ims ?? []),
-      ].includes(currentChannelId);
+      ].includes(slack.decodeThreadId(threadId).channel);
     if (file && (file.is_public === true || here)) {
       return {
         headers: (url) => slack.userAccountFileHeaders(url),
@@ -96,7 +108,7 @@ async function openFile({
     ? undefined
     : slackAuthorizeUrl(askerUserId);
   throw new Error(
-    `kyto can't open ${fileId}: it isn't in a public channel or anywhere kyto is, and ${reason}. The same id won't work on a retry.${connect ? ` They can connect it here: ${connect}` : ' Ask them to upload the file here, or check the link.'}`
+    `kyto can't open ${fileId} for this person: it isn't in a public channel or anywhere both they and kyto are, and ${reason}. The same id won't work on a retry.${connect ? ` They can connect it here: ${connect}` : ' Ask them to upload the file here, or check the link.'}`
   );
 }
 
@@ -158,8 +170,8 @@ export function getFileTool({
             openFile({
               askerUserId,
               asUserAccount,
-              currentChannelId: slack.channelIdFromThreadId(currentThreadId),
               fileId,
+              threadId: currentThreadId,
             }),
             timedOut,
           ])

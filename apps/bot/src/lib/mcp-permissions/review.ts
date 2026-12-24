@@ -146,6 +146,10 @@ export async function reviewMcpCall({
   ].join('\n');
   const judged = await judge({
     questions: QUESTIONS,
+    // Too slow and dear with thinking (owner's ask 2026-12-24). Without it: the
+    // same verdicts on the 28 calls it was tuned on, four times each, in under
+    // a second instead of about two.
+    reasoningEffort: 'none',
     source: 'mcp-review',
     state,
   });

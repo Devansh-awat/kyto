@@ -684,7 +684,12 @@ export async function buildTools({
 
   // What this turn has read, for the read-before-write rule (tools/sandbox).
   const fileReads = createFileReads();
-  const canvasTurn: CanvasTurn = { seen: new Map() };
+  const canvasTurn: CanvasTurn = {
+    askerUserId: authorUserId,
+    opened: new Map(),
+    seen: new Map(),
+    threadId: thread.id,
+  };
   // The app isn't in a conversation answered as kyto's user account, and every
   // file it tried to post there was channel_not_found (#408).
   const sender = asUserAccount ? { fromUserAccount: true } : {};
@@ -1022,7 +1027,7 @@ export async function buildTools({
     canvasRead: canvasReadTool({ turn: canvasTurn }),
     canvasWrite: canvasWriteTool({ thread, turn: canvasTurn }),
     canvasEdit: canvasEditTool({ turn: canvasTurn }),
-    canvasList: canvasListTool({ thread }),
+    canvasList: canvasListTool({ askerUserId: authorUserId, thread }),
     deploySite: deploySiteTool({
       getSandboxContext,
       isOwner,
@@ -1083,7 +1088,7 @@ export async function buildTools({
       ...(secret ? {} : { thread }),
     }),
     runBackgroundProcess: background.runBackgroundProcess,
-    canvasDelete: canvasDeleteTool(),
+    canvasDelete: canvasDeleteTool({ turn: canvasTurn }),
     auditGithubRepos: auditGithubReposTool(),
     lookupEmoji: lookupEmojiTool(),
     matchEmoji: matchEmojiTool({ getSandboxContext }),

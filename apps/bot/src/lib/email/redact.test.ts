@@ -90,6 +90,7 @@ describe('sender scoping', () => {
     expect(isGuardedSender('GitHub <noreply@github.com>')).toBe(true);
     expect(isGuardedSender('Slack <no-reply-abc@slack.com>')).toBe(true);
     expect(isGuardedSender('auth@hackclub.com')).toBe(true);
+    expect(isGuardedSender('Orchard <orchard@devanshx.com>')).toBe(true);
     expect(isGuardedSender('AgentMail <kyto@agentmail.to>')).toBe(true);
     expect(isGuardedSender('x <a@mail.github.com>')).toBe(true);
     expect(isGuardedSender('nobody')).toBe(true);

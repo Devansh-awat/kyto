@@ -39,9 +39,6 @@ export const hostedApps = pgTable(
     envNames: text('env_names').array().notNull().default([]),
     /** Its variables until the first deploy; from then on Orchard has them. */
     envCiphertext: text('env_ciphertext'),
-    /** Stopped at this time unless somebody renews it. */
-    expiresAt: timestamp('expires_at', { withTimezone: true }),
-    warnedAt: timestamp('warned_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
       .defaultNow(),

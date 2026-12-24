@@ -29,7 +29,9 @@
 
 // The services kyto has an account on (checked against the inbox 2026-12-20):
 // Slack (its user account), GitHub (`kyto-agent`, holding PATs and SSH keys),
-// Hack Club (auth login codes, Nest). `agentmail.to` is kyto's OWN address: a
+// Hack Club (auth login codes, Nest), the owner's Orchard (`devanshx.com`, whose
+// emailed code is the whole sign-in to the account that runs the apps kyto
+// hosts). `agentmail.to` is kyto's OWN address: a
 // guarded mail forwarded back into the inbox arrives from it, and would
 // otherwise launder a reset link past this check. Add a domain here whenever
 // kyto signs up somewhere new.
@@ -38,6 +40,7 @@ const GUARDED_SENDER_DOMAINS = [
   'github.com',
   'hackclub.com',
   'hackclub.app',
+  'devanshx.com',
   'agentmail.to',
 ];
 

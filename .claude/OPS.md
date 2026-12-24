@@ -26,7 +26,7 @@ kyto's Slack USER account (`U0BSJ6ZGNDQ`) learns it was pinged or DMed from a se
 
 ## The proxy list (2026-12-23)
 
-The host's crontab runs `tooling/host/push-proxies.py` at :50, after the scan in `~/proxy` (his own project, :05). It picks the 10 best and 100 random ones from outside the top 100, skips any with a username in them, and writes `/var/kytosites/.proxies.json` in the pod through `kubectl exec` (a dotfile: the sites server never serves it). Log: `~/proxy/logs/kyto-push.log`. A scan that is still running leaves the previous list in place, and `getProxies` tells kyto when it was checked.
+The host's crontab runs `tooling/host/push-proxies.py` at :50, after the scan in `~/proxy` (his own project, :05). It picks the 10 best and 100 random ones from outside the top 100, those that carry a login included (owner's call 2026-12-24), and writes `/var/kytosites/.proxies.json` in the pod through `kubectl exec` (a dotfile: the sites server never serves it). Log: `~/proxy/logs/kyto-push.log`. A scan that is still running leaves the previous list in place, and `getProxies` tells kyto when it was checked.
 
 ## The emoji index (2026-12-24)
 
@@ -34,7 +34,7 @@ The host's crontab runs `tooling/host/push-proxies.py` at :50, after the scan in
 
 ## Hosted apps: the server side (2026-12-24)
 
-- **Project** "Kyto hosts stuff" on the self-hosted Orchard (`b85a4ba7-5e13-4503-9601-1dd69515ae87`, namespace `gmail-kyto-hosts-stuff-e71b8b`). kyto signs in as its OWN Orchard account, a member of that project only; its token (scope `deploy`, limited to the project) is `HOSTING_ORCHARD_TOKEN` on kyto's deployment, with `HOSTING_ORCHARD_PROJECT`. Orchard ends every token after 90 days at most: kyto DMs the owner when it stops working.
+- **Project** "Kyto hosts stuff" on the self-hosted Orchard (`b85a4ba7-5e13-4503-9601-1dd69515ae87`, namespace `gmail-kyto-hosts-stuff-e71b8b`). kyto signs in as its OWN Orchard account, a member of that project only; its token (scope `deploy`, limited to the project) is `HOSTING_ORCHARD_TOKEN` on kyto's deployment, with `HOSTING_ORCHARD_PROJECT`. Orchard ends every token after 90 days at most (this one on 2027-03-23): kyto DMs the owner when it stops working. The account is `kyto@agentmail.to` with no password: Orchard emails a code, which lands in that inbox's spam folder. A project member, not an organization of its own: the caps and gVisor hang on this one project's namespace, and an organization would let kyto make projects without them.
 - **`tooling/host/hosting.yaml`** (applied by hand with `kubectl apply -f`): RuntimeClass `gvisor`, the 1 CPU / 2 GB / 5 GB quota, and a small webhook in namespace `kyto-hosting` that puts gVisor on the project's pods and the `kyto-hosted` storage class on its volumes. Orchard's own switch (`tenantSandbox`) would move every app on the server to gVisor; the owner's stay on runc. The webhook fails closed: with it down, hosted apps don't start, nothing else is affected.
 - **`tooling/host/hosted-disks.sh`**: five 1 GB file-backed volumes in `/var/lib/kyto-hosted`, because the cluster's own storage has no size limit. Installed as `/usr/local/sbin/kyto-hosted-disks`, in root's crontab at boot and every 15 minutes (it empties the disk of a deleted app). Changed the script? Install it again.
 - **HTTPS**: `*.kyto.devanshx.com` is a name on the shared wildcard certificate `wildcard-devanshx` (namespace `traefik`).

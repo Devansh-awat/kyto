@@ -2,8 +2,8 @@
 """Give kyto a small slice of the proxy scan in ~/proxy (owner's call 2026-12-23):
 the 10 best by reputation, and 100 random ones from outside the top 100.
 
-Runs on the host from cron, after the scan (see .claude/OPS.md). Proxies with a
-username in them are skipped: that is somebody's own account, not an open proxy.
+Runs on the host from cron, after the scan (see .claude/OPS.md). Proxies that
+carry a login are in too (owner's call 2026-12-24).
 """
 
 import csv
@@ -23,7 +23,7 @@ def main() -> None:
     ranked = [
         line.strip()
         for line in (LATEST / "by_reputation.txt").read_text().splitlines()
-        if line.strip() and "@" not in line
+        if line.strip()
     ]
     rest = ranked[NOT_FROM_TOP:]
     chosen = ranked[:BEST] + random.sample(rest, min(RANDOM, len(rest)))

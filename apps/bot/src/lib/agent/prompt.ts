@@ -306,8 +306,8 @@ export async function buildPrompt(
     renderLinkedCanvases({
       askerUserId: message.author.userId,
       attachments: message.attachments,
-      currentChannelId,
       text: rawSlackText(message) ?? message.text,
+      threadId: message.threadId,
     }).catch((error: unknown) => {
       logger.warn({ err: error }, '[prompt] could not read linked canvases');
       return '';
