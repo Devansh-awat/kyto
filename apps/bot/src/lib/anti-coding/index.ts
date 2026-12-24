@@ -135,6 +135,8 @@ export interface CodingMonitor {
   recordResult: (action: Required<CodingAction>) => void;
   /** The thread as the model sees it — set once the prompt is built. */
   setConversation: (text: string) => void;
+  /** Nobody judged the turn (Jev is out): only the prompt rule holds then. */
+  readonly unchecked: boolean;
 }
 
 interface CodeToolCall {
@@ -186,6 +188,7 @@ export function createCodingMonitor({
   const actions: CodingAction[] = [];
   let conversation = '';
   let codingWork = false;
+  let unchecked = false;
   // Caught, and only waiting for the step's results to move.
   let moving = false;
 
@@ -218,12 +221,16 @@ export function createCodingMonitor({
 
   return {
     checkTurn: async () => {
-      const { coding } = await judge();
+      const { coding, probability } = await judge();
       codingWork ||= coding;
+      unchecked = probability === null;
       return coding;
     },
     get codingWork() {
       return codingWork;
+    },
+    get unchecked() {
+      return unchecked;
     },
     guardTool: async ({ input, subagentOnHackclub, toolName }) => {
       const onHackclub = subagentOnHackclub ?? isOnHackclub();

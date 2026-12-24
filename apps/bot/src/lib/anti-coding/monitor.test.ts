@@ -4,10 +4,14 @@ import type { Message } from '@/harness/types';
 import * as realJev from '@/lib/jev';
 
 let judged = 0;
+let jevOut = false;
 mock.module('@/lib/jev', () => ({
   ...realJev,
   askJev: () => {
     judged += 1;
+    if (jevOut) {
+      return Promise.resolve({ refused: '402 no credits' });
+    }
     return Promise.resolve({
       body: { answers: { request: { noul: 0.2 }, work: { noul: 0.9 } } },
     });
@@ -19,6 +23,7 @@ afterAll(() => {
 });
 beforeEach(() => {
   judged = 0;
+  jevOut = false;
 });
 
 const call = (command: string) => ({ input: { command }, toolName: 'bash' });
@@ -61,4 +66,14 @@ test("a subagent's call is refused: it cannot be moved", async () => {
     })
   ).toContain('subagent');
   expect(moves()).toBe(0);
+});
+
+test('with Jev out nothing is refused, and the turn says nobody checked it', async () => {
+  const { monitor } = monitorWith({ canCode: false });
+  await monitor.checkTurn();
+  expect(monitor.unchecked).toBe(false);
+  jevOut = true;
+  expect(await monitor.checkTurn()).toBe(false);
+  expect(monitor.unchecked).toBe(true);
+  expect(await monitor.guardTool(call('node bot.mjs'))).toBeNull();
 });

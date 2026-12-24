@@ -1656,7 +1656,7 @@ async function executeTurn(
           ? `${compactedTail}${messageText.slice(tail.length)}`
           : messageText,
         `This reply is being written by the model \`${model}\`; asked which model you are, that's the answer.`,
-        codingLine({ mayCode }),
+        codingLine({ mayCode, unchecked: codingMonitor.unchecked }),
       ];
       if (visionDescription) {
         blocks.push(
@@ -2590,7 +2590,7 @@ async function executeTurn(
             signal: sdkAbort.signal,
             history,
             system: systemPrompt({ hints }),
-            task: `${messageText}\n\n${codingLine({ mayCode })}`,
+            task: `${messageText}\n\n${codingLine({ mayCode, unchecked: codingMonitor.unchecked })}`,
             toolOrder: built.toolOrder,
             tools: built.tools,
           });
@@ -2655,7 +2655,7 @@ async function executeTurn(
               streamedText,
               history,
               system: systemPrompt({ hints }),
-              task: `${messageText}\n\n${codingLine({ mayCode })}`,
+              task: `${messageText}\n\n${codingLine({ mayCode, unchecked: codingMonitor.unchecked })}`,
               toolOrder: built.toolOrder,
               tools: built.tools,
             });

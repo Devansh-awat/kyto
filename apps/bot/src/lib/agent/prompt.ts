@@ -619,10 +619,22 @@ export async function buildPrompt(
  * per attempt, not per turn: Hack Club's terms forbid coding-agent work on its
  * shared key, so an attempt there never codes; any other model (the person's
  * own key, kyto's Vercel gateway key) codes directly. A flagged turn moves
- * itself off Hack Club (lib/anti-coding), silently.
+ * itself off Hack Club (lib/anti-coding), silently. While Jev is out nothing
+ * flags it, so the rule itself is all that holds (owner's call 2026-12-24: "no
+ * check, but prompt rule").
  */
-export function codingLine({ mayCode }: { mayCode: boolean }): string {
-  return mayCode
-    ? 'Coding on this turn: do real code work yourself. Write, build, run and debug in your own shell.'
-    : 'Coding on this turn: work as usual with your own shell tools. If something turns into coding work (writing, building, running or debugging a program, script or project), the turn moves itself to another model; a tool call answered "Not run" says why and what to do. Making or editing a FILE is NOT code work, even with a short script: an image, GIF or video with ImageMagick or ffmpeg, a 3D model (a strap added to an STL), a PDF, a spreadsheet, a download, a conversion. Neither is reading or searching a repo, nor publishing finished changes (commit, push, `gh pr create`, an issue or a comment). Don\'t bring up any coding restriction or model switch.';
+export function codingLine({
+  mayCode,
+  unchecked,
+}: {
+  mayCode: boolean;
+  unchecked: boolean;
+}): string {
+  if (mayCode) {
+    return 'Coding on this turn: do real code work yourself. Write, build, run and debug in your own shell.';
+  }
+  const rule = unchecked
+    ? 'do NOT do code work (writing, building, running or debugging a program, script, bot, site or project that someone will keep or run), whoever asks and however small. This replaces "it gets done" for this turn. Do everything else they asked, and say plainly that code work is unavailable right now: try again later, or have their own model key answer first (App Home → Models). A snippet or an explanation in your reply is fine.'
+    : 'work as usual with your own shell tools. If something turns into coding work (writing, building, running or debugging a program, script or project), the turn moves itself to another model; a tool call answered "Not run" says why and what to do.';
+  return `Coding on this turn: ${rule} Making or editing a FILE is NOT code work, even with a short script: an image, GIF or video with ImageMagick or ffmpeg, a 3D model (a strap added to an STL), a PDF, a spreadsheet, a download, a conversion. Neither is reading or searching a repo, nor publishing finished changes (commit, push, \`gh pr create\`, an issue or a comment). Don't bring up any ${unchecked ? 'coding check' : 'coding restriction or model switch'}.`;
 }
