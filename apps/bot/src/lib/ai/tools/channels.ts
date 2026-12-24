@@ -3,7 +3,6 @@ import { z } from 'zod';
 import type { ThreadHandle as Thread } from '@/harness/thread';
 import { slack } from '@/lib/chat';
 import logger from '@/lib/logger';
-import { creditChange } from '@/lib/slack/change-notice';
 import { isMember } from '@/lib/slack/channel-access';
 import { joinRefusal } from '@/lib/slack/rule-tags';
 import { errorMessage } from '@/lib/utils/error';
@@ -157,11 +156,6 @@ export function setChannelTopicTool({
             return { error: `Failed to set topic: ${error}`, success: false };
           }
           applied.push('topic');
-          await creditChange({
-            channel: targetChannel,
-            requesterId: authorUserId,
-            subtype: 'channel_topic',
-          });
         }
         if (purpose) {
           const error = await applyChannelField({
@@ -173,16 +167,12 @@ export function setChannelTopicTool({
             return { error: `Failed to set purpose: ${error}`, success: false };
           }
           applied.push('purpose');
-          await creditChange({
-            channel: targetChannel,
-            requesterId: authorUserId,
-            subtype: 'channel_purpose',
-          });
         }
 
         return {
           success: true,
-          summary: `Set channel ${applied.join(' and ')}.`,
+          // Slack's own line names only kyto, and takes no reply (#431).
+          summary: `Set channel ${applied.join(' and ')}. Slack shows it as changed by kyto, so say in your reply that <@${authorUserId}> asked for it.`,
         };
       } catch (error) {
         logger.warn({ error: errorMessage(error) }, '[setChannelTopic] failed');

@@ -7,6 +7,7 @@ import {
   sanitizeGitRepos,
 } from '@repo/sandbox';
 import { env } from '@/env';
+import { shellQuote } from '@/lib/ai/tools/workspace-files';
 import { sandboxKey } from '@/lib/code-channels';
 import logger from '@/lib/logger';
 import { openSandboxProxies } from '@/lib/sandbox/proxies';
@@ -37,8 +38,13 @@ function format({
   return exitCode === 0 ? output : `${output}\n\n(exit code ${exitCode})`;
 }
 
+/** Run a bash reminder's command and return its exact output, as one text. */
+export async function runReminderBash(reminder: Reminder): Promise<string> {
+  return format(await runReminderCommand({ reminder }));
+}
+
 /**
- * Run a bash reminder's command and return its exact output.
+ * Run a bash reminder's command. `ms` is how long the sandbox was awake for it.
  *
  * It runs in the PERSISTENT SANDBOX OF THE THREAD the reminder was created in,
  * so the command can use scripts and data kyto wrote while setting the reminder
@@ -53,16 +59,28 @@ function format({
  * A reminder created before thread sandboxes existed (no `threadId`) falls back
  * to a throwaway sandbox, which starts empty every fire.
  */
-export async function runReminderBash(reminder: Reminder): Promise<string> {
-  const command = reminder.command;
-  if (!command) {
+export async function runReminderCommand({
+  limitSeconds,
+  reminder,
+}: {
+  /** Kill it after this long. */
+  limitSeconds?: number;
+  reminder: Reminder;
+}): Promise<{ exitCode: number; ms: number; stderr: string; stdout: string }> {
+  if (!reminder.command) {
     throw new Error("Bash reminder is missing a 'command'.");
   }
+  const command = limitSeconds
+    ? `timeout -k 5 ${limitSeconds} bash -c ${shellQuote(reminder.command)}`
+    : reminder.command;
   if (!reminder.threadId) {
-    return format(await runOnce(command, env.E2B_API_KEY));
+    const started = Date.now();
+    const result = await runOnce(command, env.E2B_API_KEY);
+    return { ...result, ms: Date.now() - started };
   }
   const threadId = reminder.threadId;
   return await withThreadSandbox(threadId, async () => {
+    const started = Date.now();
     // A GitHub write from a reminder is guarded as the person who CREATED it —
     // the job outlives the turn, so there is no other principal to check.
     const proxies = openSandboxProxies({
@@ -92,7 +110,7 @@ export async function runReminderBash(reminder: Reminder): Promise<string> {
           since,
         }).catch(() => undefined);
       }
-      return format(result);
+      return { ...result, ms: Date.now() - started };
     } finally {
       proxies.revoke();
       // Pauses (not kills) the thread's sandbox — same as a turn does.

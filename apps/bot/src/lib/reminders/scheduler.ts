@@ -12,6 +12,7 @@ import { reminderOrigin } from '@/lib/message-origins';
 import { runReminderAgent } from '@/lib/reminders/agent';
 import { runReminderBash } from '@/lib/reminders/bash';
 import { reminderChannelRefusal } from '@/lib/reminders/channel';
+import { checkWatch, WatchEndedError } from '@/lib/reminders/watch';
 import { errorMessage } from '@/lib/utils/error';
 
 // Every reminder, one-time ones included, is a row of kyto's own that this loop
@@ -30,6 +31,9 @@ const POST_RETRY_DELAYS_MS = [0, 2000, 8000];
 async function buildReminderMessage(
   reminder: Reminder
 ): Promise<string | null> {
+  if (reminder.watch) {
+    return await checkWatch({ reminder, watch: reminder.watch });
+  }
   if (reminder.kind === 'script') {
     if (!reminder.url) {
       throw new Error("Script reminder is missing a 'url'.");
@@ -64,11 +68,23 @@ async function notifyFailure({
     reminder.text.length > FAILURE_PREVIEW_CHARS
       ? `${reminder.text.slice(0, FAILURE_PREVIEW_CHARS)}…`
       : reminder.text;
-  const where = reminder.channelId ? ` for <#${reminder.channelId}>` : '';
+  const where =
+    reminder.channelId && !reminder.channelId.startsWith('D')
+      ? ` for <#${reminder.channelId}>`
+      : '';
+  let next =
+    "it'll try again on its next run, and you can edit or pause it from my app home";
+  if (reminder.recurrence === 'once') {
+    next = 'it was a one-time reminder, so ask me again to set a new one';
+  }
+  const opening =
+    error instanceof WatchEndedError
+      ? `_your ${reminder.kind} reminder${where} has stopped_`
+      : `_your ${reminder.kind} reminder${where} couldn't run this time, so nothing was posted. ${next}_`;
   try {
     const dm = await bot.openDM(reminder.userId);
     await dm.post({
-      markdown: `_your ${reminder.kind} reminder${where} couldn't run this time, so nothing was posted. ${reminder.recurrence === 'once' ? 'it was a one-time reminder, so ask me again to set a new one' : "it'll try again on its next run, and you can edit or pause it from my app home"}_
+      markdown: `${opening}
 > ${preview.replace(/\n/g, ' ')}
 
 _what went wrong:_ ${errorMessage(error).slice(0, FAILURE_ERROR_CHARS)}`,
@@ -224,10 +240,12 @@ async function runReminder({
   // write the mention itself.
   // A reply to the message that fired it answers THAT message ("reply to
   // every message with :x:"); pinging the creator on each one is spam.
+  // In a DM too (#428): without it a reminder there didn't notify as one.
+  const named = `<@${reminder.userId}>`;
   const mention =
-    reminder.channelId && reminder.kind !== 'agent' && !event?.replyTo
-      ? `<@${reminder.userId}> `
-      : '';
+    reminder.kind === 'agent' || event?.replyTo || markdown.includes(named)
+      ? ''
+      : `${named} `;
   const body = `${mention}${markdown}`;
   // The row was already advanced (claimed) before this fire, so a post that
   // fails here is never retried by the scheduler: a one-shot reminder would be

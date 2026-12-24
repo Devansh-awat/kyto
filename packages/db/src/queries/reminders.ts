@@ -6,6 +6,8 @@ import {
   type Reminder,
   type ReminderKind,
   type ReminderTrigger,
+  type ReminderWatch,
+  type ReminderWatchState,
   reminderEventMarks,
   reminders,
 } from '../schema';
@@ -16,6 +18,8 @@ export type {
   ReminderKind,
   ReminderRecurrence,
   ReminderTrigger,
+  ReminderWatch,
+  ReminderWatchState,
 } from '../schema';
 
 const MINUTES_PER_DAY = 24 * 60;
@@ -33,6 +37,8 @@ export async function createReminder(input: {
   threadId?: string | null;
   trigger?: ReminderTrigger | null;
   webhookSecret?: string | null;
+  watch?: ReminderWatch | null;
+  watchState?: ReminderWatchState | null;
   asUserApproval?: 'always' | 'ask' | 'next';
 }): Promise<Reminder> {
   const nextRunAt = computeNextRun(input.schedule, new Date());
@@ -50,6 +56,8 @@ export async function createReminder(input: {
     threadId: input.threadId ?? null,
     trigger: input.trigger ?? null,
     webhookSecret: input.webhookSecret ?? null,
+    watch: input.watch ?? null,
+    watchState: input.watchState ?? null,
     nextRunAt,
     ...scheduleColumns(input.schedule),
   };
@@ -131,6 +139,8 @@ export async function updateReminder(input: {
   editorUserIds?: string[] | null;
   maxRuns?: number | null;
   schedule?: ReminderSchedule;
+  watch?: ReminderWatch | null;
+  watchState?: ReminderWatchState | null;
   asUserApproval?: 'always' | 'ask' | 'next';
 }): Promise<Reminder | null> {
   const { id, schedule, ...rest } = input;
@@ -220,7 +230,8 @@ export async function resumeReminder({
     row.nextRunAt > now ? row.nextRunAt : computeNextRun(scheduleOf(row), now);
   await db
     .update(reminders)
-    .set({ active: true, nextRunAt })
+    // A watch starts afresh, its hour of sandbox time included.
+    .set({ active: true, nextRunAt, watchState: null })
     .where(eq(reminders.id, row.id));
   return true;
 }
@@ -244,7 +255,8 @@ export async function getDueReminders(now: Date): Promise<Reminder[]> {
  * model calls for a 'bash'/'agent' one.
  */
 export async function advanceReminder(reminder: Reminder): Promise<boolean> {
-  const runCount = (reminder.runCount ?? 0) + 1;
+  // A watch's quiet checks aren't runs: countWatchFire counts what it posts.
+  const runCount = (reminder.runCount ?? 0) + (reminder.watch ? 0 : 1);
   const now = new Date();
   const base = reminder.nextRunAt > now ? reminder.nextRunAt : now;
   // A cron expression with no future fire (a fixed past date) ends the
@@ -257,7 +269,9 @@ export async function advanceReminder(reminder: Reminder): Promise<boolean> {
   }
   const capReached =
     nextRunAt === undefined ||
-    (reminder.maxRuns !== null && runCount >= reminder.maxRuns);
+    (!reminder.watch &&
+      reminder.maxRuns !== null &&
+      runCount >= reminder.maxRuns);
   // Conditional on the row still being the one that was read: this is the
   // CLAIM. Two instances overlap during a deploy and both see the same due row;
   // only the one whose update lands may fire it.
@@ -273,6 +287,31 @@ export async function advanceReminder(reminder: Reminder): Promise<boolean> {
     )
     .returning({ id: reminders.id });
   return claimed.length > 0;
+}
+
+/** What a watch saw this time; `fired` when it is about to post. */
+export async function saveWatchCheck({
+  end = false,
+  fired,
+  reminder,
+  state,
+}: {
+  /** Stop checking for good. */
+  end?: boolean;
+  fired: boolean;
+  reminder: Reminder;
+  state: ReminderWatchState;
+}): Promise<void> {
+  const runCount = reminder.runCount + (fired ? 1 : 0);
+  const done = reminder.maxRuns !== null && runCount >= reminder.maxRuns;
+  await db
+    .update(reminders)
+    .set({
+      runCount,
+      watchState: state,
+      ...(end || done ? { active: false } : {}),
+    })
+    .where(eq(reminders.id, reminder.id));
 }
 
 /** Every schedule column, the ones this recurrence doesn't use set to null. */

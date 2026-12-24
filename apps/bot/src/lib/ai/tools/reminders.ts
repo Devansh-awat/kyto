@@ -33,8 +33,10 @@ import {
 import {
   buildSchedule,
   changesWhatReminderRuns,
+  describeWatch,
   MAX_INTERVAL_SECONDS,
 } from '@/lib/reminders/rules';
+import { startPageWatch } from '@/lib/reminders/watch';
 import { mayReadChannel } from '@/lib/slack/channel-access';
 import { toRawSlackChannelId } from '@/lib/slack/ids';
 import { errorMessage } from '@/lib/utils/error';
@@ -51,6 +53,7 @@ const WEEKDAY_NAMES = [
 ] as const;
 
 const MINUTES_PER_HOUR = 60;
+const MS_PER_MINUTE = 60_000;
 const MINUTES_PER_DAY = 24 * MINUTES_PER_HOUR;
 
 /** How far ahead a one-time reminder may be set. */
@@ -147,7 +150,7 @@ const replyInThreadSchema = z
   .boolean()
   .optional()
   .describe(
-    "Post each fire as a reply in THIS thread (the one this conversation is in) instead of a new top-level message. Use it whenever the person says 'here', 'in this thread' or 'post it here'. It implies channelId = this conversation's channel; not available in a DM."
+    "Post each fire as a reply in THIS thread (the one this conversation is in) instead of a new top-level message. Use it whenever the person says 'here', 'in this thread' or 'post it here'. It implies channelId = this conversation's channel. In a DM it is already the default (except for kind 'agent'); false posts a new message there."
   );
 
 /** What one fire does, said in the tool's result so the model can't misread it. */
@@ -173,6 +176,9 @@ function describeTarget({
   if (!channelId) {
     return 'in a DM to the person who asked';
   }
+  if (channelId.startsWith('D')) {
+    return 'as a reply in the DM thread where it was asked for, with a ping';
+  }
   return replyThreadTs
     ? `as a reply in the thread ${replyThreadTs} of <#${channelId}>`
     : `as a NEW top-level message in <#${channelId}>`;
@@ -183,7 +189,7 @@ function describeTarget({
  * A channel the model named must be that thread's channel, or the reply would
  * land in a thread that isn't there.
  */
-export function resolveReplyThread({
+function resolveReplyThread({
   channelId,
   message,
 }: {
@@ -191,12 +197,6 @@ export function resolveReplyThread({
   message: Message;
 }): { channelId: string; replyThreadTs: string } | { error: string } {
   const here = slack.decodeThreadId(message.threadId);
-  if (here.channel.startsWith('D')) {
-    return {
-      error:
-        "replyInThread only works in a channel; a DM reminder already lands in the asker's DM.",
-    };
-  }
   if (channelId && channelId !== here.channel) {
     return {
       error: `replyInThread posts into the thread you're in now, which is in <#${here.channel}>, not <#${channelId}>. Drop channelId to post here, or drop replyInThread to post top-level there.`,
@@ -207,6 +207,69 @@ export function resolveReplyThread({
   }
   return { channelId: here.channel, replyThreadTs: here.threadTs };
 }
+
+/**
+ * Where a new reminder posts, checked. One asked for in a DM answers in that
+ * DM's thread: as a message of its own there, the person watching the thread
+ * missed it (#428). An agent job's report stays a new message.
+ */
+export async function resolveTarget({
+  channelId,
+  kind,
+  message,
+  replyInThread,
+}: {
+  channelId?: string;
+  kind: Reminder['kind'];
+  message: Message;
+  replyInThread?: boolean;
+}): Promise<
+  { channelId: string | null; replyThreadTs: string | null } | { error: string }
+> {
+  const plainDm = { channelId: null, replyThreadTs: null };
+  const named = channelId ? toRawSlackChannelId(channelId) : null;
+  const isDefault =
+    replyInThread === undefined &&
+    !named &&
+    kind !== 'agent' &&
+    slack.decodeThreadId(message.threadId).channel.startsWith('D');
+  const thread =
+    replyInThread || isDefault
+      ? resolveReplyThread({ channelId: named, message })
+      : null;
+  if (thread && 'error' in thread) {
+    return isDefault ? plainDm : thread;
+  }
+  const target = thread?.channelId ?? named;
+  if (!target) {
+    return plainDm;
+  }
+  const refusal = await reminderChannelRefusal({
+    channelId: target,
+    userId: message.author.userId,
+  });
+  if (refusal) {
+    return isDefault ? plainDm : { error: refusal };
+  }
+  return { channelId: target, replyThreadTs: thread?.replyThreadTs ?? null };
+}
+
+const postWhenSchema = z
+  .object({
+    is: z.enum(['contains', 'lacks', 'changed']),
+    text: z
+      .string()
+      .min(1)
+      .max(200)
+      .optional()
+      .describe(
+        "Plain text, any case. Required for 'contains' and 'lacks'. For 'changed': compare only the lines with this text (a price), not the whole page."
+      ),
+  })
+  .refine(({ is, text }) => is === 'changed' || text, 'needs `text`');
+
+const WATCH_KINDS =
+  "postWhen is for a recurring 'script' or 'bash' reminder: the ones with output to look at.";
 
 const MAX_POST_TARGETS = 10;
 
@@ -480,36 +543,21 @@ An 'agent' reminder receives the event (the message text, the reaction, the webh
           return { error: `<#${channel}>: ${refusal}`, success: false };
         }
       }
-      const named = input.channelId
-        ? toRawSlackChannelId(input.channelId)
-        : null;
-      const thread = input.replyInThread
-        ? resolveReplyThread({ channelId: named, message })
-        : null;
-      if (thread && 'error' in thread) {
-        return { error: thread.error, success: false };
-      }
-      const targetChannel = thread?.channelId ?? named ?? watched[0] ?? null;
-      const replyThreadTs = thread?.replyThreadTs ?? null;
-      const channelRefusal =
-        targetChannel &&
-        (await reminderChannelRefusal({
-          channelId: targetChannel,
-          userId: message.author.userId,
-        }));
-      if (channelRefusal) {
-        return { error: channelRefusal, success: false };
+      const target = watched[0]
+        ? { channelId: watched[0], replyThreadTs: null }
+        : await resolveTarget({ ...input, message });
+      if ('error' in target) {
+        return { error: target.error, success: false };
       }
       const needsSecret =
         built.trigger.source === 'webhook' || built.trigger.source === 'github';
       try {
         const reminder = await createReminder({
-          channelId: targetChannel,
+          ...target,
           command: input.command ?? null,
           editorUserIds: parsedEditors.editors,
           kind,
           maxRuns: input.maxRuns ?? null,
-          replyThreadTs,
           schedule: { recurrence: 'event' },
           text: input.text,
           threadId:
@@ -533,7 +581,7 @@ An 'agent' reminder receives the event (the message text, the reaction, the webh
           reminder,
           targets: input.postTargets,
         });
-        const summary = `Set up a ${kind} reminder ${describeTrigger(built.trigger)}: each fire ${KIND_EFFECT[kind]}, ${input.replyToEvent ? 'as a reply in the thread of whatever fired it (no @mention)' : describeTarget({ channelId: targetChannel, replyThreadTs })}. ${counted || (input.replyToEvent && kind === 'message') ? 'Fires once per message or thread.' : `Fires at most once every ${EVENT_COOLDOWN_SECONDS_BY_KIND[kind] / 60} min.`}${caveats ? ` ${caveats}` : ''}${permissions}`;
+        const summary = `Set up a ${kind} reminder ${describeTrigger(built.trigger)}: each fire ${KIND_EFFECT[kind]}, ${input.replyToEvent ? 'as a reply in the thread of whatever fired it (no @mention)' : describeTarget(target)}. ${counted || (input.replyToEvent && kind === 'message') ? 'Fires once per message or thread.' : `Fires at most once every ${EVENT_COOLDOWN_SECONDS_BY_KIND[kind] / 60} min.`}${caveats ? ` ${caveats}` : ''}${permissions}`;
         if (!needsSecret) {
           return { id: reminder.id, success: true, summary };
         }
@@ -771,6 +819,8 @@ Four kinds, each recomputing its message at fire time except 'message':
 - 'bash': runs \`command\` and posts its exact stdout/stderr, prefixed by \`text\`. It runs in THIS THREAD'S sandbox, which persists. So write a script to a file now, and the reminder can run it on every fire. Min interval 5 minutes.
 - 'agent': runs \`text\` as instructions for a headless kyto with the full toolset (it can search, read Slack history, run bash, and decide what to say), and posts whatever it replies. Use this when the message must be computed fresh each time. Min interval 1 hour, since each fire is a real model run.
 
+To WATCH something quietly ("ping me when it's in stock", "tell me when the price changes"), use 'script' or 'bash' with \`postWhen\`: it looks on every run, at least 5 minutes apart, and posts only when that comes true. Use maxRuns 1 for a single ping. Prefer 'script' (a page, read on kyto's side): it costs nothing and runs as long as needed. A 'bash' watch wakes the sandbox for each check, gets 60 seconds per check and one hour in total, then stops and tells the person; its command should print just the thing to look at.
+
 Only the person who asked for it can change it later, unless they name other people in \`editors\`.
 
 An 'agent' job may DM other people or post in other channels only where the bot owner approved it: list them in \`postTargets\` and the owner is DM'd to approve each once (a target the job needs later is asked for when it first tries, holding that post). Tell the person those posts wait on the owner's approval.
@@ -801,6 +851,11 @@ An 'agent' job that sends, edits or deletes a message AS its creator (sendAsUser
         .describe(
           'Post into this channel (id or #name) instead of DMing. Only a channel the asker and kyto are both in, where ordinary members may post.'
         ),
+      postWhen: postWhenSchema
+        .optional()
+        .describe(
+          "'script' and 'bash' only: stay quiet until the output 'contains' this text, 'lacks' it, or has 'changed' since the last run. Prefer 'contains' with the wording it will show."
+        ),
       replyInThread: replyInThreadSchema,
       editors: editorsSchema,
       postTargets: postTargetsSchema,
@@ -823,6 +878,7 @@ An 'agent' job that sends, edits or deletes a message AS its creator (sendAsUser
       command,
       url,
       channelId,
+      postWhen,
       replyInThread,
       editors,
       postTargets,
@@ -839,6 +895,9 @@ An 'agent' job that sends, edits or deletes a message AS its creator (sendAsUser
       }
       if (kind === 'script' && !url) {
         return { error: "kind 'script' requires a url.", success: false };
+      }
+      if (postWhen && kind !== 'script' && kind !== 'bash') {
+        return { error: WATCH_KINDS, success: false };
       }
 
       const parsedEditors = parseEditors(editors);
@@ -857,39 +916,34 @@ An 'agent' job that sends, edits or deletes a message AS its creator (sendAsUser
           timezone: zone,
           weekday,
         },
-        kind
+        // A watch of a page keeps to the 5 minutes of a command.
+        postWhen ? 'bash' : kind
       );
       if (!built.ok) {
         return { error: built.error, success: false };
       }
 
-      const named = channelId ? toRawSlackChannelId(channelId) : null;
-      const thread = replyInThread
-        ? resolveReplyThread({ channelId: named, message })
-        : null;
-      if (thread && 'error' in thread) {
-        return { error: thread.error, success: false };
-      }
-      const targetChannel = thread?.channelId ?? named;
-      const replyThreadTs = thread?.replyThreadTs ?? null;
-      const channelRefusal =
-        targetChannel &&
-        (await reminderChannelRefusal({
-          channelId: targetChannel,
-          userId: message.author.userId,
-        }));
-      if (channelRefusal) {
-        return { error: channelRefusal, success: false };
+      const target = await resolveTarget({
+        channelId,
+        kind,
+        message,
+        replyInThread,
+      });
+      if ('error' in target) {
+        return { error: target.error, success: false };
       }
 
       try {
+        const first =
+          postWhen && kind === 'script' && url
+            ? await startPageWatch({ url, watch: postWhen })
+            : undefined;
         const reminder = await createReminder({
-          channelId: targetChannel,
+          ...target,
           command: command ?? null,
           editorUserIds: parsedEditors.editors,
           kind,
           maxRuns: maxRuns ?? null,
-          replyThreadTs,
           schedule: built.schedule,
           text,
           // A 'bash' reminder reuses this thread's persistent sandbox, and an
@@ -898,6 +952,8 @@ An 'agent' job that sends, edits or deletes a message AS its creator (sendAsUser
             kind === 'bash' || kind === 'agent' ? message.threadId : null,
           url: url ?? null,
           userId: message.author.userId,
+          watch: postWhen ?? null,
+          watchState: first?.state ?? null,
         });
         const cap = maxRuns ? `, up to ${maxRuns} time(s)` : '';
         const shared = parsedEditors.editors
@@ -911,7 +967,7 @@ An 'agent' job that sends, edits or deletes a message AS its creator (sendAsUser
           id: reminder.id,
           nextRunAt: reminder.nextRunAt.toISOString(),
           success: true,
-          summary: `Scheduled a recurring ${kind} reminder (${recurrence}${cap}): each fire ${KIND_EFFECT[kind]}, ${describeTarget({ channelId: targetChannel, replyThreadTs })}. Next fires ${reminder.nextRunAt.toISOString()}.${shared}${permissions}`,
+          summary: `Scheduled a recurring ${kind} reminder (${recurrence}${cap}): ${postWhen ? `it checks each time and posts ${describeWatch(postWhen)}` : `each fire ${KIND_EFFECT[kind]}`}, ${describeTarget(target)}. Next ${postWhen ? 'check' : 'fires'} ${reminder.nextRunAt.toISOString()}.${first ? ` ${first.note}` : ''}${shared}${permissions}`,
         };
       } catch (error) {
         return { error: errorMessage(error), success: false };
@@ -968,6 +1024,12 @@ You may only edit a reminder the person you are talking to created, or one they 
         .min(1)
         .optional()
         .describe('Stop after firing this many times in total.'),
+      postWhen: postWhenSchema
+        .nullable()
+        .optional()
+        .describe(
+          "'script' and 'bash' only, recurring: post only when this comes true (see scheduleRecurringReminder). null: post every run again."
+        ),
       recurrence: z
         .enum(['interval', 'daily', 'weekly', 'cron'])
         .optional()
@@ -995,6 +1057,7 @@ You may only edit a reminder the person you are talking to created, or one they 
       replyInThread,
       editors,
       postTargets,
+      postWhen,
       maxRuns,
       recurrence,
       cron,
@@ -1045,6 +1108,18 @@ You may only edit a reminder the person you are talking to created, or one they 
         return { error: "kind 'script' requires a url.", success: false };
       }
 
+      const canWatch =
+        (nextKind === 'script' || nextKind === 'bash') &&
+        !fireOnceInSeconds &&
+        (Boolean(recurrence) ||
+          !['event', 'once'].includes(existing.recurrence));
+      if (postWhen && !canWatch) {
+        return { error: WATCH_KINDS, success: false };
+      }
+      const wanted = postWhen === undefined ? existing.watch : postWhen;
+      const watch = canWatch ? wanted : null;
+      const floorKind = watch ? 'bash' : nextKind;
+
       if (recurrence && fireOnceInSeconds) {
         return {
           error: 'Pass recurrence or fireOnceInSeconds, not both.',
@@ -1069,7 +1144,7 @@ You may only edit a reminder the person you are talking to created, or one they 
               timezone ?? existing.timezone ?? message.author.timezone ?? 'UTC',
             weekday,
           },
-          nextKind
+          floorKind
         );
         if (!built.ok) {
           return { error: built.error, success: false };
@@ -1077,7 +1152,9 @@ You may only edit a reminder the person you are talking to created, or one they 
         schedule = built.schedule;
       } else if (
         existing.recurrence === 'interval' &&
-        (intervalSeconds !== undefined || nextKind !== existing.kind)
+        (intervalSeconds !== undefined ||
+          nextKind !== existing.kind ||
+          Boolean(postWhen))
       ) {
         // Retuning the interval, or the kind, of an interval reminder keeps the
         // kind's floor honest (e.g. a 60s 'message' reminder can't be switched
@@ -1087,13 +1164,16 @@ You may only edit a reminder the person you are talking to created, or one they 
             intervalSeconds: intervalSeconds ?? existing.intervalSeconds ?? 0,
             recurrence: 'interval',
           },
-          nextKind
+          floorKind
         );
         if (!built.ok) {
           return { error: built.error, success: false };
         }
         schedule = built.schedule;
-      } else if (existing.recurrence === 'cron' && nextKind !== existing.kind) {
+      } else if (
+        existing.recurrence === 'cron' &&
+        (nextKind !== existing.kind || Boolean(postWhen))
+      ) {
         // Same floor check for a cron reminder whose kind changes.
         const built = buildSchedule(
           {
@@ -1101,7 +1181,7 @@ You may only edit a reminder the person you are talking to created, or one they 
             recurrence: 'cron',
             timezone: existing.timezone ?? undefined,
           },
-          nextKind
+          floorKind
         );
         if (!built.ok) {
           return { error: built.error, success: false };
@@ -1134,6 +1214,16 @@ You may only edit a reminder the person you are talking to created, or one they 
       }
 
       try {
+        // Another page, command or condition: what it remembered is void.
+        const restarts =
+          postWhen !== undefined ||
+          !watch ||
+          (nextKind === 'script' ? url : command) !== undefined ||
+          nextKind !== existing.kind;
+        const first =
+          watch && restarts && nextKind === 'script' && nextUrl
+            ? await startPageWatch({ url: nextUrl, watch })
+            : undefined;
         const updated = await updateReminderRow({
           channelId: targetChannel ?? undefined,
           command: command ?? undefined,
@@ -1149,6 +1239,8 @@ You may only edit a reminder the person you are talking to created, or one they 
           schedule,
           text,
           url: url ?? undefined,
+          watch,
+          ...(restarts ? { watchState: first?.state ?? null } : {}),
         });
         if (!updated) {
           return { error: 'No reminder with that id.', success: false };
@@ -1160,7 +1252,7 @@ You may only edit a reminder the person you are talking to created, or one they 
         return {
           nextRunAt: updated.nextRunAt.toISOString(),
           success: true,
-          summary: `Updated the ${updated.kind} reminder (${describeSchedule(updated)}): each fire ${KIND_EFFECT[updated.kind]}, ${describeTarget(updated)}. Next fires ${updated.nextRunAt.toISOString()}. This is read back from the saved row, so it IS the confirmation: no need to list it again.${permissions}`,
+          summary: `Updated the ${updated.kind} reminder (${describeSchedule(updated)}): ${updated.watch ? `it checks each time and posts ${describeWatch(updated.watch)}` : `each fire ${KIND_EFFECT[updated.kind]}`}, ${describeTarget(updated)}. Next fires ${updated.nextRunAt.toISOString()}.${first ? ` ${first.note}` : ''} This is read back from the saved row, so it IS the confirmation: no need to list it again.${permissions}`,
         };
       } catch (error) {
         return { error: errorMessage(error), success: false };
@@ -1202,6 +1294,14 @@ export function listRemindersTool({ message }: { message: Message }) {
           editors: (row.editorUserIds ?? []).map((id) => `<@${id}>`),
           id: row.id,
           kind: row.kind,
+          ...(row.watch
+            ? {
+                postsOnly: describeWatch(row.watch),
+                sandboxMinutesUsed: Math.round(
+                  (row.watchState?.sandboxMs ?? 0) / MS_PER_MINUTE
+                ),
+              }
+            : {}),
           // An event reminder's nextRunAt is a 9999 placeholder: say when it
           // last fired instead, so "has my watcher ever fired?" has an answer.
           ...(row.recurrence === 'event'

@@ -10,6 +10,7 @@ import {
   renderContinuation,
   renderObservations,
   stableInput,
+  unsentResults,
 } from './carryover';
 
 function results(count: number): GatheredResult[] {
@@ -254,4 +255,21 @@ describe('carriedMessages', () => {
     expect(JSON.stringify(messages)).toContain('clipped');
     expect(JSON.stringify(messages).length).toBeLessThan(20_000);
   });
+});
+
+test('a cut-off step hands over the calls that had finished, once (#339)', () => {
+  const all = results(4);
+  const sent = carriedMessages({
+    results: all.slice(0, 3),
+    toolNames: new Set(all.map(({ toolName }) => toolName)),
+  });
+  // The count lagged one behind what the request really carried.
+  const left = unsentResults({ results: all, sent, since: 2 });
+  expect(left).toEqual(all.slice(3));
+  const [calls] = carriedMessages({
+    idPrefix: 'carried-1',
+    results: left,
+    toolNames: new Set(['tool3']),
+  });
+  expect(JSON.stringify(calls)).toContain('"toolCallId":"carried-1-1"');
 });

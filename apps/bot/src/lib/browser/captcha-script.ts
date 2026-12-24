@@ -5,7 +5,9 @@
 // centres by hand, and another ran 111 minutes (#414, #213).
 //
 // Usage: node captcha.mjs <port> <picture path> '{"tiles":[1,4],"submit":true}'
-// Prints one JSON line (see `captchaStateSchema`).
+// Prints one JSON line (see `captchaStateSchema`), always within its own limit: a
+// browser that stopped answering used to hold it for the whole minute the tool
+// allows, and say nothing about why (#433).
 export const CAPTCHA_SCRIPT = String.raw`
 import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
@@ -16,15 +18,22 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const RECAPTCHA = /recaptcha\/(?:api2|enterprise)\/bframe/;
 const RECAPTCHA_BOX = /recaptcha\/(?:api2|enterprise)\/anchor/;
-const HCAPTCHA = /hcaptcha\.com\/.*frame=challenge/;
 const HCAPTCHA_BOX = /hcaptcha\.com\/.*frame=checkbox/;
+// A site that opens it with no checkbox of its own (Discord) loads it without
+// the usual frame=challenge in the address.
+const HCAPTCHA = { test: (url) => /hcaptcha\.com\/(?:captcha\/|.*frame=challenge)/.test(url) && !HCAPTCHA_BOX.test(url) };
 const SETTLE_MS = 9000;
+const ANSWER_MS = 5000;
+const LIMIT_MS = input.tiles?.length || input.submit ? 40000 : 20000;
+let stage = 'looking for the page';
+let captchaFrames = [];
 
 async function connect(url) {
   const socket = new WebSocket(url);
   await new Promise((resolve, reject) => {
     socket.onopen = resolve;
     socket.onerror = () => reject(new Error('no answer from the browser'));
+    setTimeout(() => reject(new Error('the browser page did not answer')), ANSWER_MS);
   });
   const waiting = new Map();
   const sessions = [{ id: undefined, parent: undefined, frameId: undefined }];
@@ -33,6 +42,7 @@ async function connect(url) {
     new Promise((resolve, reject) => {
       const id = next++;
       waiting.set(id, { reject, resolve });
+      setTimeout(() => { if (waiting.delete(id)) reject(new Error('the browser did not answer ' + method)); }, ANSWER_MS);
       socket.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
     });
   const attach = (sessionId) =>
@@ -59,7 +69,9 @@ async function connect(url) {
 async function frames(page) {
   const found = [];
   for (const session of page.sessions) {
-    const tree = await page.send('Page.getFrameTree', {}, session.id).catch(() => undefined);
+    const tree = await page.send('Page.getFrameTree', {}, session.id).catch((error) => {
+      if (!session.id) throw error;
+    });
     const walk = (node) => {
       found.push({ frameId: node.frame.id, session, url: node.frame.url + (node.frame.urlFragment ?? '') });
       for (const child of node.childFrames ?? []) walk(child);
@@ -125,8 +137,12 @@ const CHECKED = "document.querySelector('#recaptcha-anchor, #checkbox')?.getAttr
 
 /** The challenge that is open on the page now, if any, and whether the box is ticked. */
 async function look(page) {
+  stage = 'reading the frames of the page';
   const all = await frames(page);
+  captchaFrames = all.filter(({ url }) => /captcha/i.test(url)).map(({ url }) => url.slice(0, 140)).slice(0, 8);
   let solved = false;
+  let hidden = 0;
+  stage = 'reading the challenge';
   for (const frame of all.filter(({ url }) => RECAPTCHA_BOX.test(url) || HCAPTCHA_BOX.test(url))) {
     solved ||= Boolean(await run(page, frame, CHECKED).catch(() => false));
   }
@@ -134,7 +150,10 @@ async function look(page) {
   for (const frame of all.filter(({ url }) => RECAPTCHA.test(url) || HCAPTCHA.test(url))) {
     let origin = await originOf(page, frame).catch(() => undefined);
     // A closed challenge is parked far off the page.
-    if (!origin || origin.y < -500 || origin.width < 100) continue;
+    if (!origin || origin.y < -500 || origin.width < 100) {
+      hidden += 1;
+      continue;
+    }
     const state = await run(page, frame, READ).catch(() => undefined);
     if (!state || (state.tiles.length === 0 && state.problems.length === 0)) continue;
     await page.send('DOM.scrollIntoViewIfNeeded', { backendNodeId: origin.backendNodeId }, origin.holder.id).catch(() => undefined);
@@ -142,11 +161,12 @@ async function look(page) {
     const place = (r) => ({ ...r, x: r.x + origin.x, y: r.y + origin.y });
     return {
       boxes,
+      hidden,
       challenge: { ...state, button: state.button && place(state.button), tiles: state.tiles.map(place) },
       solved: false,
     };
   }
-  return { boxes, challenge: undefined, solved };
+  return { boxes, challenge: undefined, hidden, solved };
 }
 
 async function click(page, { h, w, x, y }) {
@@ -198,9 +218,18 @@ async function draw(page, tiles) {
 async function main() {
   const list = await (await fetch('http://127.0.0.1:' + port + '/json/list')).json();
   let shown;
+  let dead = false;
   for (const target of list.filter(({ type }) => type === 'page')) {
-    const page = await connect(target.webSocketDebuggerUrl);
-    const seen = await look(page);
+    let page;
+    let seen;
+    try {
+      page = await connect(target.webSocketDebuggerUrl);
+      seen = await look(page);
+    } catch {
+      dead = true;
+      page?.close();
+      continue;
+    }
     if (seen.challenge || !shown) {
       shown?.page.close();
       shown = { page, seen };
@@ -209,11 +238,14 @@ async function main() {
     }
     if (seen.challenge) break;
   }
-  if (!shown) return { state: 'none' };
+  if (!shown) return dead ? { frames: captchaFrames, stage, state: 'stuck' } : { state: 'none' };
   const { page } = shown;
   let { seen } = shown;
   let submitted = '';
-  if (seen.challenge && (input.tiles?.length || input.submit)) {
+  // Too late: another challenge took its place, so these numbers mean nothing.
+  const changed = Boolean(seen.challenge && input.prompt !== undefined && seen.challenge.prompt !== input.prompt);
+  if (seen.challenge && !changed && (input.tiles?.length || input.submit)) {
+    stage = 'clicking';
     const { tiles } = seen.challenge;
     const missing = (input.tiles ?? []).filter((number) => !tiles[number - 1]);
     if (missing.length > 0) return { missing, state: 'open', tiles: tiles.length };
@@ -238,23 +270,32 @@ async function main() {
     if (seen.challenge) await sleep(600);
   }
   const { challenge } = seen;
+  stage = 'taking the picture';
   if (challenge?.tiles.length) await draw(page, challenge.tiles);
   else if (!seen.solved) {
-    const shot = await page.send('Page.captureScreenshot', { format: 'png' });
-    writeFileSync(picture, Buffer.from(shot.data, 'base64'));
+    // Not worth failing over: a window nobody shows takes no screenshot.
+    const shot = await page.send('Page.captureScreenshot', { format: 'png' }).catch(() => undefined);
+    if (shot) writeFileSync(picture, Buffer.from(shot.data, 'base64'));
   }
   page.close();
   return {
     button: challenge?.button?.text,
     cells: challenge?.cells,
+    changed,
+    frames: captchaFrames,
+    hidden: seen.hidden > 0,
     problems: challenge?.problems ?? [],
     prompt: challenge?.prompt,
-    state: seen.solved ? 'solved' : challenge ? 'open' : seen.boxes > 0 ? 'closed' : 'none',
+    state: seen.solved ? 'solved' : challenge ? 'open' : seen.boxes + seen.hidden > 0 ? 'closed' : 'none',
     submitted,
     tiles: challenge?.tiles.length ?? 0,
   };
 }
 
+setTimeout(() => {
+  console.log(JSON.stringify({ frames: captchaFrames, stage, state: 'stuck' }));
+  process.exit(0);
+}, LIMIT_MS);
 main().then(
   (result) => { console.log(JSON.stringify(result)); process.exit(0); },
   (error) => { console.error(String(error?.stack ?? error)); process.exit(1); }

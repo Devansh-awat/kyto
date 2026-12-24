@@ -81,6 +81,11 @@ type SubagentResult =
 // A subagent run, tracked so `checkSubagent` can collect a
 // background one later, and `resume` can ask any finished one a follow-up.
 interface SubagentJob {
+  /**
+   * When it last did something, or until when it is known to be waiting (a long
+   * command, a `wait`). The turn that waits on it is alive as long as this moves.
+   */
+  activeUntil: number;
   // Set once checkSubagent has handed this job's finished report back to the
   // model IN the live turn. wakeThread checks it right before posting, so a
   // report the model already collected and used isn't delivered a SECOND time as
@@ -145,6 +150,44 @@ function measuredSize({
     : Math.max(lastSize, priorTokens + lastSize - firstInput);
 }
 
+const ACTIVITY_CHECK_MS = 15_000;
+
+/**
+ * Waits for a subagent, telling the parent's stall watchdog about its work. A
+ * run of over 5 minutes used to look like a stalled turn: the attempt was
+ * killed under it, its report lost, and Gemini answered instead (#426). One
+ * that stops doing anything still trips the watchdog.
+ */
+export async function waitWhileWorking<T>({
+  extendAttemptDeadline,
+  job,
+  promise,
+}: {
+  extendAttemptDeadline?: (extraMs: number) => () => void;
+  job: Pick<SubagentJob, 'activeUntil'>;
+  promise: Promise<T>;
+}): Promise<T> {
+  let seen: number | undefined;
+  let release: (() => void) | undefined;
+  const check = () => {
+    if (job.activeUntil === seen) {
+      return;
+    }
+    seen = job.activeUntil;
+    const hold = extendAttemptDeadline?.(Math.max(0, seen - Date.now()));
+    release?.();
+    release = hold;
+  };
+  check();
+  const timer = setInterval(check, ACTIVITY_CHECK_MS);
+  try {
+    return await promise;
+  } finally {
+    clearInterval(timer);
+    release?.();
+  }
+}
+
 function forgetLater({
   finishedAt,
   id,
@@ -170,12 +213,15 @@ function forgetLater({
 export function runSubagentTool({
   asUserAccount = false,
   bot,
+  extendAttemptDeadline,
   getSandboxContext,
   guardCodeTool,
   message,
   thread,
 }: {
   bot: KytoBot;
+  /** Holds the parent's stall watchdog open while the turn waits on a run. */
+  extendAttemptDeadline?: (extraMs: number) => () => void;
   // The PARENT turn's sandbox context — the subagent runs in the SAME sandbox,
   // so it shares the parent's files/workspace rather than booting its own.
   getSandboxContext: () => SandboxContext;
@@ -260,11 +306,13 @@ export function runSubagentTool({
           };
         }
         record = found;
+        record.activeUntil = Date.now();
         record.status = 'running';
         record.collected = false;
       } else {
         registry.counter += 1;
         record = {
+          activeUntil: Date.now(),
           id: `sub-${registry.counter}`,
           name,
           startedAt: Date.now(),
@@ -345,6 +393,13 @@ export function runSubagentTool({
               // its own to hold open, so an MCP `ask` goes to the reviewer alone
               // (the asker's thread messages) instead of a button.
               unattended: true,
+              // Its own long waits: nothing is heard from it until they end.
+              extendAttemptDeadline: (extraMs) => {
+                record.activeUntil = Date.now() + extraMs;
+                return () => {
+                  record.activeUntil = Date.now();
+                };
+              },
               maxToolCalls: MAX_SUBAGENT_TOOL_CALLS,
             });
             close = built.close;
@@ -521,6 +576,7 @@ export function runSubagentTool({
             const closedCards = new Set<string>();
             async function* tracked(): AsyncGenerator<string | StreamChunk> {
               for await (const chunk of subagentChunks()) {
+                record.activeUntil = Date.now();
                 if (typeof chunk !== 'string' && chunk.type === 'task_update') {
                   if (closedCards.has(chunk.id)) {
                     continue;
@@ -616,12 +672,16 @@ export function runSubagentTool({
       };
       const resumable = `To ask it a follow-up with its context intact, call runSubagent with resume: "${id}" and the follow-up as the task.`;
       if (!background) {
-        const result = await job.catch(
-          (error: unknown): SubagentResult => ({
-            error: errorMessage(error),
-            success: false,
-          })
-        );
+        const result = await waitWhileWorking({
+          extendAttemptDeadline,
+          job: record,
+          promise: job.catch(
+            (error: unknown): SubagentResult => ({
+              error: errorMessage(error),
+              success: false,
+            })
+          ),
+        });
         settle(result);
         return result.success
           ? { ...result, id, resume: resumable }
@@ -700,9 +760,14 @@ export function runSubagentTool({
         };
       }
       if (wait && job.status === 'running') {
-        // Bounded by the subagent's own run (and the turn's attempt watchdog): it
-        // shares the turn abort signal, so a turn abort resolves this too.
-        await job.promise?.catch(() => undefined);
+        // Bounded by the subagent's own run (and, once it stops doing anything,
+        // the turn's watchdog): it shares the turn abort signal, so a turn
+        // abort resolves this too.
+        await waitWhileWorking({
+          extendAttemptDeadline,
+          job,
+          promise: Promise.resolve(job.promise).catch(() => undefined),
+        });
       }
       if (job.status === 'running') {
         return {

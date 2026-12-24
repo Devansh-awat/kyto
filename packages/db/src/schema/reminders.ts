@@ -110,6 +110,32 @@ export type ReminderTrigger =
       events?: string[];
     };
 
+/**
+ * A recurring 'script' or 'bash' reminder that only posts when what it looks at
+ * says so (#427): it checks quietly on every run.
+ */
+export interface ReminderWatch {
+  /**
+   * 'contains' / 'lacks': when the output starts to contain `text`, or stops
+   * containing it. 'changed': when the output (or its lines with `text`) differs
+   * from the run before.
+   */
+  is: 'changed' | 'contains' | 'lacks';
+  text?: string;
+}
+
+/** What a watch remembers between runs. */
+export interface ReminderWatchState {
+  /** Checks in a row that could not be made. */
+  fails?: number;
+  /** The condition held on the last check, so it isn't news again. */
+  held?: boolean;
+  /** Sandbox time its checks have used, in ms. */
+  sandboxMs?: number;
+  /** A hash of what the last check saw. */
+  seen?: string;
+}
+
 export const reminderKind = pgEnum('reminder_kind', [
   'message',
   'script',
@@ -162,6 +188,9 @@ export const reminders = pgTable(
     // 'event' reminders only.
     trigger: jsonb('trigger').$type<ReminderTrigger>(),
     webhookSecret: text('webhook_secret'),
+    // Post only when the output says so; null = post every run.
+    watch: jsonb('watch').$type<ReminderWatch>(),
+    watchState: jsonb('watch_state').$type<ReminderWatchState>(),
     // The cooldown's clock: two events a second apart fire once.
     lastFiredAt: timestamp('last_fired_at', { withTimezone: true }),
     // May an unattended run of this job act AS its creator (sendAsUser &co)

@@ -174,7 +174,7 @@ const askerChannelCache = new Map<string, { at: number; ids: Set<string> }>();
  * Every channel `userId` is in that the app can see: all their public ones,
  * and private ones the app shares with them. Cached 5 minutes.
  */
-async function channelsOf(userId: string): Promise<Set<string>> {
+export async function channelsOf(userId: string): Promise<Set<string>> {
   const cached = askerChannelCache.get(userId);
   if (cached && Date.now() - cached.at < MEMBERSHIP_TTL_MS) {
     return new Set(cached.ids);
@@ -270,7 +270,7 @@ const userSearchResponseSchema = z.looseObject({
 export function searchSlackTool({ message }: { message: Message }) {
   return tool({
     description:
-      "Search Slack messages for past conversations, decisions, links, or context outside the current thread: including a DM's own earlier history, since a fresh DM thread otherwise starts with no prior context by design. If the person connected their own Slack account it searches as them: every channel they can see, their DMs included. Otherwise, when they @mentioned kyto (or DMed it), Slack's search token for that message covers what they can see, DMs included: it expires ~2 minutes into the turn. Failing both, it searches as kyto's own Slack account and keeps only hits from channels the person is in (never anyone's DMs). For \"how many messages…\" questions use `totalMatches` when the result has it: Slack's own count for the whole query. Instead of paging and counting; without it, say the number is only what search returned. Each hit's text is cut at 800 characters (context messages at 300), marked where cut; read the whole message with readConversationHistory when the cut part matters. To mean one person use `from:<@USERID>` with their id (findUsers): a bare name like `from:twa` also matches everyone else whose name contains it. To find what a channel said about something, search `in:<#CHANNELID> keywords`: Slack filters server-side: rather than paging the channel's whole history.",
+      "Search Slack messages for past conversations, decisions, links, or context outside the current thread: including a DM's own earlier history, since a fresh DM thread otherwise starts with no prior context by design. If the person connected their own Slack account it searches as them: every channel they can see, their DMs included. Otherwise, when they @mentioned kyto (or DMed it), Slack's search token for that message covers what they can see, DMs included: it expires ~2 minutes into the turn. Failing both, it searches as kyto's own Slack account and keeps only hits from channels the person is in (never anyone's DMs). For \"how many messages…\" questions use `totalMatches` when the result has it: Slack's own count for the whole query. Instead of paging and counting; without it, say the number is only what search returned. Each hit's text is cut at 800 characters (context messages at 300), marked where cut; read the whole message with readConversationHistory when the cut part matters. To mean one person use `from:<@USERID>` with their id (findUsers): a bare name like `from:twa` also matches everyone else whose name contains it. To find what a channel said about something, search `in:<#CHANNELID> keywords`: Slack filters server-side: rather than paging the channel's whole history. For everything one person posted in a day or a week, use readUserActivity.",
     inputSchema: z.object({
       cursor: z
         .string()

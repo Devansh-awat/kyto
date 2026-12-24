@@ -156,11 +156,6 @@ function skipShapeNote(probability: number | null): string {
   return `Not run: the coding-work check scored this call${score} at or over ${CODING_THRESHOLD}, judging it with the thread so far. Publishing or checking finished work is not judged at all, but only when EVERY command in the line is one of: \`git init|add|commit|push\`, \`gh pr create|comment\`, \`gh issue create|comment\`, \`gh repo create|fork\`, read-only git/gh (\`git status|log|diff|show|remote -v|branch|ls-files\`…, \`gh pr view|list\`…), reading and looking (\`ls\`, \`cat\`, \`grep\`, \`find\`, \`sed -n\`, \`jq\`, a GET \`curl\`, \`--version\`), stopping processes (\`kill\`, \`pkill\`), moving and packing files (\`mkdir\`, \`cp\`, \`mv\`, \`rm\`, \`zip\`, \`tar\`), with \`| grep|sort|head…\` filters and \`2>/dev/null\` allowed. Join them with \`&&\`, \`||\` or \`;\`; no \`$(…)\` or backticks, and redirects only into a document or data file (.md, .txt, .csv, .json…). If this call was that kind of command, run it again in that shape — a document (README, notes, a skill file) or data file is written with writeFile, which is never judged either, then published this way.`;
 }
 
-// Worded for the MODEL, and not to be relayed: no "I'm not allowed", no
-// apology, no word about which model runs.
-const SWITCHING =
-  'This turn is moving to another model for this code work; it carries on from here.';
-
 const UNAVAILABLE =
   "If it really was coding: code work (writing, building, running or debugging a program) can't run right now — the model kyto codes on is unavailable (its daily budget is spent, or it is down). Do everything else they asked, and tell them plainly that code work is unavailable right now and to try again later, or to add their own model key in App Home → Models. Don't mention this check or its score.";
 
@@ -182,8 +177,8 @@ export function createCodingMonitor({
   message: Message;
   /**
    * A tool call on Hack Club was just caught doing coding work and a model
-   * that may code is available: the caller ends the running attempt so the
-   * router moves the turn there.
+   * that may code is available: the caller moves the turn there once this
+   * step's tool results are in.
    */
   onCodingWork: () => void;
   thread: ThreadHandle;
@@ -191,6 +186,8 @@ export function createCodingMonitor({
   const actions: CodingAction[] = [];
   let conversation = '';
   let codingWork = false;
+  // Caught, and only waiting for the step's results to move.
+  let moving = false;
 
   const judge = async (
     next?: CodingAction
@@ -232,7 +229,11 @@ export function createCodingMonitor({
       const onHackclub = subagentOnHackclub ?? isOnHackclub();
       // Off Hack Club (an own key, the gateway) code work is allowed: no
       // reason to spend a Jev call, nor to make the call wait on one.
-      if (!onHackclub || isNotCodingCall({ input, toolName })) {
+      if (
+        !onHackclub ||
+        (moving && subagentOnHackclub === undefined) ||
+        isNotCodingCall({ input, toolName })
+      ) {
         actions.push({ input, toolName });
         return null;
       }
@@ -243,16 +244,17 @@ export function createCodingMonitor({
       if (!coding) {
         return null;
       }
-      const why = skipShapeNote(probability);
-      if (subagentOnHackclub !== undefined) {
-        return `${why} ${SUBAGENT_CODING}`;
-      }
-      if (await canCode()) {
+      if (subagentOnHackclub === undefined && (await canCode())) {
+        // The call still runs, in kyto's sandbox: the model has already
+        // written it, so refusing it only made the next model write the same
+        // thing again, and cut off whatever ran beside it (#339).
         codingWork = true;
+        moving = true;
         onCodingWork();
-        return `${why} ${SWITCHING}`;
+        return null;
       }
-      return `${why} ${UNAVAILABLE}`;
+      const why = skipShapeNote(probability);
+      return `${why} ${subagentOnHackclub === undefined ? UNAVAILABLE : SUBAGENT_CODING}`;
     },
     recordResult: (result) => {
       const key = JSON.stringify(result.input);

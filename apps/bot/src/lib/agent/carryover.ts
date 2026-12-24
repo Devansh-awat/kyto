@@ -157,7 +157,7 @@ function clampCarriedOutput(output: unknown): unknown {
 /**
  * A RESTARTED turn's view of what it already did (a fallback in the same
  * process is handed the failed attempt's last request instead, see
- * `resumeFrom`): the checkpoint's tool calls and results as REAL messages
+ * `resumeFrom`, and only what finished after it this way): the checkpoint's tool calls and results as REAL messages
  * after the request, so it carries on from them instead of reading a clipped
  * text summary. Bounded to the most recent results within CARRIED_TOTAL_MAX:
  * the checkpoint keeps every result of the turn, and shipping them all made
@@ -166,9 +166,12 @@ function clampCarriedOutput(output: unknown): unknown {
  * tool.
  */
 export function carriedMessages({
+  idPrefix = 'carried',
   results,
   toolNames,
 }: {
+  /** Unique per use within one conversation: call ids must not repeat. */
+  idPrefix?: string;
   results: GatheredResult[];
   toolNames: ReadonlySet<string>;
 }): ModelMessage[] {
@@ -191,7 +194,7 @@ export function carriedMessages({
     boundedReversed.push({ ...result, output });
   }
   const kept = boundedReversed.reverse();
-  const id = (index: number) => `carried-${index + 1}`;
+  const id = (index: number) => `${idPrefix}-${index + 1}`;
   return [
     {
       content: kept.map((result, index) => ({
@@ -215,6 +218,36 @@ export function carriedMessages({
       role: 'tool',
     },
   ];
+}
+
+/**
+ * The results a failed attempt's last request didn't have: calls that finished
+ * in the step it was cut off in. `since` is how many were known when it was
+ * sent, which can lag a call or two behind what the request really carried.
+ */
+export function unsentResults({
+  results,
+  sent,
+  since,
+}: {
+  results: GatheredResult[];
+  sent: ModelMessage[];
+  since: number;
+}): GatheredResult[] {
+  const key = ({ input, toolName }: { input: unknown; toolName: string }) =>
+    `${toolName}:${stableInput(input)}`;
+  const carried = new Set<string>();
+  for (const { content, role } of sent) {
+    if (role !== 'assistant' || typeof content === 'string') {
+      continue;
+    }
+    for (const part of content) {
+      if (part.type === 'tool-call') {
+        carried.add(key(part));
+      }
+    }
+  }
+  return results.slice(since).filter((result) => !carried.has(key(result)));
 }
 
 // Tools whose result is public by nature: the open web, kyto's own computing.

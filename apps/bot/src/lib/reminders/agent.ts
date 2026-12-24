@@ -50,7 +50,7 @@ WHERE YOUR OUTPUT GOES: your final reply is posted verbatim, as a new message, t
 
 Many tools are deferred: if the job needs one you do not see (e.g. gh for GitHub), load it with loadTools — never report that a tool is missing without trying.
 
-Slack search (searchSlack) will not work here, as it needs a live user interaction to authorize it; prefer readConversationHistory, searchWeb, or bash.
+For what someone posted in Slack over a day or a week, use readUserActivity (load it): one call, never a script over their channels, even when the job says to read each channel. searchSlack here covers only the channels the job's creator is in, unless they connected their own Slack account.
 </recurring_job>`;
 
 // Asked of the same model when a run did work but wrote nothing. It keeps its

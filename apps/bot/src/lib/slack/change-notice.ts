@@ -20,16 +20,16 @@ const historySchema = z.looseObject({
  * channel can't tell who actually wanted it, and a member who disliked the
  * change had nobody to ask. The note goes in the THREAD of Slack's own system
  * message, never as a new top-level post: a non-owner's action must not start
- * one (GATING.md). Best effort; a missing note never fails the change.
+ * one (GATING.md). Slack takes no replies under a topic or purpose change
+ * (`cannot_reply_to_message`, #431): there kyto's own reply says who asked
+ * (setChannelTopic). Best effort; a missing note never fails the change.
  */
-export async function creditChange({
+export async function creditPin({
   channel,
   requesterId,
-  subtype,
 }: {
   channel: string;
   requesterId: string;
-  subtype: 'channel_purpose' | 'channel_topic' | 'pinned_item';
 }): Promise<void> {
   try {
     const history = historySchema.parse(
@@ -40,7 +40,7 @@ export async function creditChange({
       })
     );
     const notice = history.messages?.find(
-      (message) => message.subtype === subtype
+      (message) => message.subtype === 'pinned_item'
     );
     if (!notice) {
       return;
@@ -52,8 +52,8 @@ export async function creditChange({
     });
   } catch (error) {
     logger.warn(
-      { channel, err: errorMessage(error), subtype },
-      '[change-notice] could not credit the change'
+      { channel, err: errorMessage(error) },
+      '[change-notice] could not credit the pin'
     );
   }
 }

@@ -3,6 +3,7 @@ import {
   type Reminder,
   type ReminderKind,
   type ReminderSchedule,
+  type ReminderWatch,
 } from '@repo/db/queries';
 import { errorMessage } from '@/lib/utils/error';
 
@@ -174,4 +175,15 @@ export function changesWhatReminderRuns({
       text !== existing.text &&
       (kind ?? existing.kind) === 'agent')
   );
+}
+
+/** When a watching reminder posts, for a sentence about it. */
+export function describeWatch(watch: ReminderWatch): string {
+  const text = watch.text ? `"${watch.text}"` : '';
+  if (watch.is === 'changed') {
+    return `only when ${text ? `the lines with ${text} change` : 'it changes'}`;
+  }
+  return watch.is === 'contains'
+    ? `only when it starts to contain ${text}`
+    : `only when it no longer contains ${text}`;
 }

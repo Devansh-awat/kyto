@@ -128,6 +128,7 @@ import { pollTool } from './tools/poll';
 import { postMessageTool } from './tools/post-message';
 import { reactTool, unreactTool } from './tools/react';
 import { readConversationHistoryTool } from './tools/read-conversation-history';
+import { readUserActivityTool } from './tools/read-user-activity';
 import {
   cancelReminderTool,
   editReminderTool,
@@ -297,6 +298,7 @@ const SLACK_READ_TOOLS = new Set([
   'getUsergroup',
   'listThreads',
   'readConversationHistory',
+  'readUserActivity',
   'searchSlack',
   'summarizeThread',
 ]);
@@ -1076,6 +1078,7 @@ export async function buildTools({
     }),
     getProxies: getProxiesTool({ getSandboxContext }),
     findChannels: findChannelsTool(),
+    readUserActivity: readUserActivityTool({ message }),
     getChannelsInfo: getChannelsInfoTool({
       askerUserId: authorUserId,
       currentThreadId: thread.id,
@@ -1146,6 +1149,7 @@ export async function buildTools({
       ? (() => {
           const subagent = runSubagentTool({
             asUserAccount,
+            extendAttemptDeadline,
             getSandboxContext,
             guardCodeTool,
             bot,

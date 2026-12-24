@@ -10,6 +10,7 @@ import { postLiveView as postLiveViewInThread } from '@/lib/browser/live-view-po
 import logger from '@/lib/logger';
 import { errorMessage, toLogError } from '@/lib/utils/error';
 import { searchAmazonTool } from './search-amazon';
+import { shellQuote } from './workspace-files';
 
 // Browser automation runs the preinstalled `agent-browser` CLI inside the
 // sandbox (Chromium + untrusted page automation stay isolated off the host),
@@ -137,15 +138,21 @@ const STOP_CHROMIUM = `pkill -TERM -f -- '--remote-debugging-port=[${String(CDP_
 // minutes and 350 commands without passing (#213).
 const MAX_CAPTCHA_ROUNDS = 5;
 const CAPTCHA_FILES = '.kyto-captcha';
+// The script ends itself well before this.
 const CAPTCHA_DEADLINE_MS = 60_000;
+const MAX_LATE_ANSWERS = 2;
 
 const captchaStateSchema = z.object({
   button: z.string().optional(),
   cells: z.boolean().optional(),
+  changed: z.boolean().optional(),
+  frames: z.array(z.string()).optional(),
+  hidden: z.boolean().optional(),
   missing: z.array(z.number()).optional(),
   problems: z.array(z.string()).optional(),
   prompt: z.string().optional(),
-  state: z.enum(['closed', 'none', 'open', 'solved']),
+  stage: z.string().optional(),
+  state: z.enum(['closed', 'none', 'open', 'solved', 'stuck']),
   submitted: z.string().optional(),
   tiles: z.number().optional(),
 });
@@ -222,6 +229,8 @@ export function browserTools({
   let queue: Promise<unknown> = Promise.resolve();
   let timeouts = 0;
   let failedCaptchaRounds = 0;
+  let lateCaptchaAnswers = 0;
+  let shownCaptcha: { at: number; prompt?: string } | undefined;
   let recordingPath: string | undefined;
   // One page is shared by every call, so two calls in one step raced: an
   // `open A && read` and an `open B && read` interleaved and A's call
@@ -329,7 +338,14 @@ export function browserTools({
           ...(abortSignal ? [abortSignal] : []),
           AbortSignal.timeout(CAPTCHA_DEADLINE_MS),
         ]),
-        command: `node ${folder}/captcha.mjs ${CDP_PORT} ${picture} '${JSON.stringify({ submit, tiles })}'`,
+        command: `node ${folder}/captcha.mjs ${CDP_PORT} ${picture} ${shellQuote(
+          JSON.stringify({
+            submit,
+            tiles,
+            // The numbers belong to the picture they were read from.
+            ...(tiles.length > 0 ? { prompt: shownCaptcha?.prompt } : {}),
+          })
+        )}`,
       });
       if (result.exitCode !== 0) {
         return {
@@ -347,7 +363,39 @@ export function browserTools({
       if (state.state === 'solved') {
         return { solved: true, success: true };
       }
+      if (state.state === 'stuck') {
+        logger.warn(
+          { frames: state.frames, stage: state.stage },
+          '[browser] captcha helper gave up waiting for the browser'
+        );
+        return {
+          error: `The browser stopped answering while ${state.stage}. Take a \`browser\` screenshot to see what the page is doing, then call this again.`,
+          success: false,
+        };
+      }
+      const late =
+        shownCaptcha &&
+        (tiles.length > 0 || submit) &&
+        (state.changed || state.state === 'closed')
+          ? Math.round((Date.now() - shownCaptcha.at) / 1000)
+          : undefined;
+      if (late !== undefined) {
+        lateCaptchaAnswers += 1;
+        if (lateCaptchaAnswers >= MAX_LATE_ANSWERS) {
+          return {
+            error: `Stopped: the challenge ran out before the answer arrived, ${lateCaptchaAnswers} times now (this one after ${late}s). They last a minute or two and reading the picture takes longer than that, so more tries won't help. Tell the person that this captcha is what blocked you.`,
+            success: false,
+          };
+        }
+      }
       if (state.state !== 'open') {
+        shownCaptcha = undefined;
+        if (state.state === 'closed' && (state.hidden || late !== undefined)) {
+          return {
+            error: `${late === undefined ? 'A captcha is loaded, but its picture is not showing: it has not opened yet, or it ran out.' : `The challenge ran out: its picture was shown ${late}s ago, and they last a minute or two.`} Press the page's own button (or the checkbox) again, then call this in your very next step and answer it in the one after.`,
+            success: false,
+          };
+        }
         return {
           error:
             state.state === 'closed'
@@ -372,6 +420,7 @@ export function browserTools({
           ),
         };
       }
+      shownCaptcha = { at: Date.now(), prompt: state.prompt };
       const bytes = await context.session.readBinaryFile({ path: picture });
       if (bytes) {
         pushImage({
@@ -380,6 +429,14 @@ export function browserTools({
           path: picture,
         });
       }
+      let note = 'The numbered grid is on your next step.';
+      if (/^drag\b/i.test(state.prompt ?? '')) {
+        note =
+          'This one wants a drag, which this tool cannot do: `submit: true` with no tiles presses SKIP for another kind. The picture is on your next step.';
+      } else if (state.cells) {
+        note =
+          'This challenge is one drawing, so the numbers are plain cells laid over it: click the cells that hold what it asks for. The picture is on your next step.';
+      }
       return {
         button: state.button,
         ...(failed
@@ -387,9 +444,12 @@ export function browserTools({
               failedRounds: `${failedCaptchaRounds} of ${MAX_CAPTCHA_ROUNDS} allowed`,
             }
           : {}),
-        note: state.cells
-          ? 'This challenge is one drawing, so the numbers are plain cells laid over it: click the cells that hold what it asks for. The picture is on your next step.'
-          : 'The numbered grid is on your next step.',
+        note,
+        ...(state.changed
+          ? {
+              nothingClicked: `This is a NEW challenge: the one you answered ran out after ${late}s. Read this picture and answer straight away.`,
+            }
+          : {}),
         problems: state.problems,
         prompt: state.prompt,
         solved: false,

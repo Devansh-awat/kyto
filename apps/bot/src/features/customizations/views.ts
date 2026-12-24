@@ -33,6 +33,7 @@ import {
   parseMcpRules,
 } from '@/lib/ai/mcp-permissions';
 import { IDENTITY_TYPES, type IdentityType } from '@/lib/identity';
+import { describeWatch } from '@/lib/reminders/rules';
 import type { SlackBlock, SlackHomeView, SlackModalView } from '@/types/views';
 import type { ErasePreview } from './erase';
 
@@ -926,7 +927,13 @@ export function buildHomeView({
       reminder.text.length > REMINDER_TEXT_MAX
         ? `${reminder.text.slice(0, REMINDER_TEXT_MAX)}…`
         : reminder.text;
-    const target = reminder.channelId ? `<#${reminder.channelId}>` : 'DM';
+    const target =
+      reminder.channelId && !reminder.channelId.startsWith('D')
+        ? `<#${reminder.channelId}>`
+        : 'DM';
+    const watch = reminder.watch
+      ? ` · ${escapeSlackText(describeWatch(reminder.watch))}`
+      : '';
     const state = reminder.active ? 'active' : 'paused';
     const creator =
       reminder.userId === userId ? '' : ` · by <@${reminder.userId}>`;
@@ -937,7 +944,7 @@ export function buildHomeView({
     blocks.push(
       {
         text: mrkdwn(
-          `“${escapeSlackText(text)}”\n${reminder.kind} · ${describeReminderSchedule(reminder)} · ${target} · *${state}*${next}${creator}`
+          `“${escapeSlackText(text)}”\n${reminder.kind} · ${describeReminderSchedule(reminder)}${watch} · ${target} · *${state}*${next}${creator}`
         ),
         type: 'section',
       },

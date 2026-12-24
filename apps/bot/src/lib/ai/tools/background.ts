@@ -7,6 +7,7 @@ import type { Message } from '@/harness/types';
 import { parseGithubCommand } from '@/lib/github/command';
 import { guardGithubCommand } from '@/lib/github/guard';
 import logger from '@/lib/logger';
+import { answered, isUnanswered } from '@/lib/sandbox/answered';
 import { disarmFetchedRepos, fetchStart } from '@/lib/sandbox/git-safety';
 import { clipOutput, fullOutputPath } from '@/lib/sandbox/output-clip';
 import { errorMessage } from '@/lib/utils/error';
@@ -259,6 +260,8 @@ export interface ManagedResult {
 }
 
 const POLL_STEPS_MS = [250, 500, 1000, 2000];
+// A look at a job takes a second or two; a finished one's whole output is in it.
+const READ_LIMIT_MS = 45 * 1000;
 
 // The registry's shape (including the `startManaged`/`waitManaged` helpers the
 // bash tool uses) is inferred from the return below — see the exported type.
@@ -380,9 +383,14 @@ export function backgroundProcessTools({
     // the command's children too. A plain `&` shares the shell's group, and
     // the group kill silently missed: only the wrapper died, the command ran on.
     const launch = `nohup setsid bash ${shSingleQuote(scriptPath)} >/dev/null 2>&1 </dev/null & echo $!`;
-    const result = await context.session.run({
-      command: launch,
-      workingDirectory: workingDirectory ?? context.sessionWorkDir,
+    const result = await answered({
+      limitMs: READ_LIMIT_MS,
+      run: (signal) =>
+        context.session.run({
+          abortSignal: signal,
+          command: launch,
+          workingDirectory: workingDirectory ?? context.sessionWorkDir,
+        }),
     });
     const pid = result.stdout.trim();
     if (!pid) {
@@ -421,6 +429,29 @@ export function backgroundProcessTools({
     });
   }
 
+  /**
+   * `readManaged` for a poll: a read the sandbox never answered counts as "not
+   * finished yet". An unanswered one used to hold everything behind it for up
+   * to 20 minutes, a `timeout: 300` and the turn's own abort included (#432).
+   */
+  async function pollManaged(
+    id: string,
+    options: {
+      abortSignal?: AbortSignal;
+      context?: SandboxContext;
+      whileRunning?: 'output' | 'status';
+    } = {}
+  ): Promise<ManagedResult | null> {
+    try {
+      return await readManaged(id, options.context, options);
+    } catch (error) {
+      if (options.abortSignal?.aborted || !isUnanswered(error)) {
+        throw error;
+      }
+      return { finished: false, stderr: '', stdout: '' };
+    }
+  }
+
   async function readManaged(
     id: string,
     context: SandboxContext = getSandboxContext(),
@@ -431,7 +462,13 @@ export function backgroundProcessTools({
      * on every poll: every 250-2000 ms in waitManaged, every 20 s while
      * watched. Still one command, so a finished job costs no extra round trip.
      */
-    { whileRunning = 'output' }: { whileRunning?: 'output' | 'status' } = {}
+    {
+      abortSignal,
+      whileRunning = 'output',
+    }: {
+      abortSignal?: AbortSignal;
+      whileRunning?: 'output' | 'status';
+    } = {}
   ): Promise<ManagedResult | null> {
     const proc = find(id);
     if (!proc) {
@@ -446,11 +483,17 @@ export function backgroundProcessTools({
     // output it had before it printed (an `echo` read as empty).
     const streams = `for path in "${proc.outPath}" "${proc.errPath}"; do base64 -w0 "$path" 2>/dev/null || true; printf '\n'; done`;
     const exit = `exit64=$(base64 -w0 "${proc.exitPath}" 2>/dev/null || true); printf '%s\n' "$exit64"`;
-    const snapshot = await context.session.run({
-      command:
-        whileRunning === 'status'
-          ? `${exit}; if [ -n "$exit64" ]; then ${streams}; fi`
-          : `${exit}; ${streams}`,
+    const snapshot = await answered({
+      abortSignal,
+      limitMs: READ_LIMIT_MS,
+      run: (signal) =>
+        context.session.run({
+          abortSignal: signal,
+          command:
+            whileRunning === 'status'
+              ? `${exit}; if [ -n "$exit64" ]; then ${streams}; fi`
+              : `${exit}; ${streams}`,
+        }),
     });
     const [exit64 = '', stdout64 = '', stderr64 = ''] =
       snapshot.stdout.split('\n');
@@ -529,7 +572,10 @@ export function backgroundProcessTools({
         continue;
       }
       deadline ??= Date.now() + WATCH_AFTER_TURN_MS;
-      const status = await readManaged(id, context, { whileRunning: 'status' });
+      const status = await pollManaged(id, {
+        context,
+        whileRunning: 'status',
+      });
       if (!status) {
         return;
       }
@@ -548,9 +594,13 @@ export function backgroundProcessTools({
       // Read again for the report. Up to 15 min may have passed (a finished
       // job's output is final, but a running one's has grown), and a job
       // still running at the deadline came back without output.
-      const result = await readManaged(id, context);
+      const result = await pollManaged(id, { context });
       if (!result) {
         return;
+      }
+      if (status.finished && !result.finished) {
+        // It has ended; the sandbox just didn't answer. Its output is the point.
+        continue;
       }
       if (result.finished) {
         proc.collected = true;
@@ -598,7 +648,8 @@ export function backgroundProcessTools({
       if (id === except || !proc.watching || proc.collected) {
         continue;
       }
-      const result = await readManaged(id, context, {
+      const result = await pollManaged(id, {
+        context,
         whileRunning: 'status',
       });
       // Re-checked: getProcessOutput may have shown it during the read.
@@ -654,7 +705,7 @@ export function backgroundProcessTools({
       abortSignal?.throwIfAborted();
       // A finished job's poll carries its full output (the exit marker is
       // written after both streams, so it is complete).
-      result = await readManaged(id, undefined, { whileRunning: 'status' });
+      result = await pollManaged(id, { abortSignal, whileRunning: 'status' });
       if (!result || result.finished) {
         break;
       }
@@ -665,7 +716,7 @@ export function backgroundProcessTools({
     // Still running at the deadline: one read of what it printed so far, for
     // the caller to show, kill it, or hand out a handle.
     if (!result?.finished) {
-      result = await readManaged(id);
+      result = await pollManaged(id, { abortSignal });
     }
     if (!result) {
       return { finished: false, stderr: '', stdout: '' };
@@ -699,7 +750,8 @@ export function backgroundProcessTools({
         abortSignal?.throwIfAborted();
         // Each look is a command, which also keeps the sandbox awake and
         // inside E2B's hour limit.
-        const result = await readManaged(id, undefined, {
+        const result = await pollManaged(id, {
+          abortSignal,
           whileRunning: 'status',
         });
         if (!result || result.finished) {
@@ -724,8 +776,18 @@ export function backgroundProcessTools({
     if (!proc) {
       return false;
     }
-    await getSandboxContext().session.run({
-      command: `kill -9 -${proc.pid} 2>/dev/null || kill -9 ${proc.pid} 2>/dev/null || true`,
+    await answered({
+      limitMs: READ_LIMIT_MS,
+      run: (signal) =>
+        getSandboxContext().session.run({
+          abortSignal: signal,
+          command: `kill -9 -${proc.pid} 2>/dev/null || kill -9 ${proc.pid} 2>/dev/null || true`,
+        }),
+    }).catch((error: unknown) => {
+      if (!isUnanswered(error)) {
+        throw error;
+      }
+      logger.warn({ id }, '[background] the sandbox did not answer a kill');
     });
     remove(id);
     if (proc.fetchCommand) {

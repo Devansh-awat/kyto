@@ -17,6 +17,9 @@ const LOOKUP_CONCURRENCY = 10;
 // A channel audit screens hundreds of candidates; conversations.info is rate
 // limited, so a batch is bounded and read a few at a time (#195).
 const MAX_BULK_CHANNELS = 50;
+// Matches given per name: all that is useful for one, the likely ones for many.
+const MANY_MATCHES = 50;
+const FEW_MATCHES = 5;
 const BULK_CONCURRENCY = 5;
 
 export function getChannelInfoTool({
@@ -205,39 +208,71 @@ export function getChannelsInfoTool({
   });
 }
 
+async function channelsNamed(query: string) {
+  const name = query.trim().replace(/^#/, '');
+  // Flaron's search leaves private channels out; its by-name lookup does
+  // not, so an exact name is tried too.
+  const [matches, exact] = await Promise.all([
+    searchFlaronChannels(name).catch(() => []),
+    lookupFlaronChannel({ name }).catch(() => undefined),
+  ]);
+  const channels: {
+    id: string;
+    name: string;
+    visibility?: string;
+  }[] = matches.filter((channel) => channel.id !== exact?.id);
+  if (exact?.name && exact.visibility !== 'nonexistent') {
+    channels.unshift({
+      id: exact.id,
+      name: exact.name,
+      visibility: exact.visibility,
+    });
+  }
+  return channels;
+}
+
 export function findChannelsTool() {
   return tool({
     description:
-      'Find Slack channels by name, from the public Flaron directory of Hack Club Slack. A partial name finds PUBLIC channels; an EXACT name also finds a private one (name and visibility only). Use getChannelInfo on a result for details.',
+      'Find Slack channels by name, from the public Flaron directory of Hack Club Slack: names to ids, up to 40 at once. A partial name finds PUBLIC channels; an EXACT name also finds a private one (name and visibility only). Never page conversations.list for this: it is 16,000 channels and takes a minute. Use getChannelInfo on a result for details.',
     inputSchema: z.object({
-      query: z
-        .string()
-        .min(2)
-        .describe('A channel name or part of one, e.g. "money-laundering".'),
+      queries: z
+        .array(z.string().min(2))
+        .min(1)
+        .max(40)
+        .describe(
+          'Channel names or parts of one, e.g. ["money-laundering", "tty-bulletin"].'
+        ),
     }),
-    execute: async ({ query }) => {
-      const name = query.replace(/^#/, '');
-      // Flaron's search leaves private channels out; its by-name lookup does
-      // not, so an exact name is tried too.
-      const [matches, exact] = await Promise.all([
-        searchFlaronChannels(name).catch(() => []),
-        lookupFlaronChannel({ name }).catch(() => undefined),
-      ]);
-      const channels: {
-        id: string;
-        name: string;
-        visibility?: string;
-      }[] = matches.filter((channel) => channel.id !== exact?.id);
-      if (exact?.name && exact.visibility !== 'nonexistent') {
-        channels.unshift({
-          id: exact.id,
-          name: exact.name,
-          visibility: exact.visibility,
-        });
-      }
+    execute: async ({ queries }) => {
+      const results: {
+        channels: Awaited<ReturnType<typeof channelsNamed>>;
+        more?: number;
+        query: string;
+      }[] = [];
+      const shown = queries.length === 1 ? MANY_MATCHES : FEW_MATCHES;
+      let next = 0;
+      const worker = async () => {
+        while (next < queries.length) {
+          const at = next++;
+          const query = queries[at] ?? '';
+          const channels = await channelsNamed(query);
+          results[at] = {
+            channels: channels.slice(0, shown),
+            ...(channels.length > shown
+              ? { more: channels.length - shown }
+              : {}),
+            query,
+          };
+        }
+      };
+      await Promise.all(
+        Array.from({ length: BULK_CONCURRENCY }, () => worker())
+      );
+      const none = results.filter(({ channels }) => channels.length === 0);
       return {
-        channels,
-        summary: `Found ${channels.length} channel${channels.length === 1 ? '' : 's'} matching "${query}".`,
+        results,
+        summary: `Matches for ${results.length - none.length} of ${results.length}, best first.${none.length > 0 ? ` None for: ${none.map(({ query }) => query).join(', ')}.` : ''}`,
       };
     },
   });

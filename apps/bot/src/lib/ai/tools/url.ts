@@ -246,7 +246,14 @@ const siteOf = (url: string): string =>
  * Fetch a URL as readable text (HTML is stripped to its text content). Throws
  * on a Slack link, a non-OK response, or a page that is only a human check.
  */
-async function readPage(url: string): Promise<Page> {
+async function readPage({
+  fresh = false,
+  url,
+}: {
+  /** Not a copy the reader service saved earlier. */
+  fresh?: boolean;
+  url: string;
+}): Promise<Page> {
   // Slack message/file links aren't publicly fetchable (they 302 to a login
   // wall), so callers get pointed at the Slack read tools instead of markup.
   if (isSlackLink(url)) {
@@ -342,7 +349,10 @@ async function readPage(url: string): Promise<Page> {
     (text.length < SHELL_MAX_TEXT_CHARS || isHumanCheck(text));
   if (botWall || shell) {
     const reader = await publicFetch(`${READER_PREFIX}${url}`, {
-      headers: { 'User-Agent': 'kyto-slack-bot' },
+      headers: {
+        'User-Agent': 'kyto-slack-bot',
+        ...(fresh ? { 'x-no-cache': 'true' } : {}),
+      },
       signal: AbortSignal.timeout(30_000),
     }).catch(() => undefined);
     let readerText = '';
@@ -419,7 +429,16 @@ export async function fetchUrlText({
 }: {
   url: string;
 }): Promise<PagePart> {
-  return partOf({ offset: 0, page: await readPage(url) });
+  return partOf({ offset: 0, page: await readPage({ url }) });
+}
+
+/** A whole page as text, for a reminder that watches one. */
+export async function fetchPageText({ url }: { url: string }): Promise<string> {
+  const { content, via } = await readPage({ fresh: true, url });
+  // The reader's own header has dates in it: they would count as a change.
+  return via === 'direct'
+    ? content
+    : content.replace(/^[\s\S]*?\nMarkdown Content:\n/, '');
 }
 
 // Pages a thread has read, so a later turn needn't fetch them again and can
@@ -477,7 +496,7 @@ export async function pageForThread({
   url: string;
 }): Promise<{ page: Page; savedCopy?: string }> {
   if (!threadId) {
-    return { page: await readPage(url) };
+    return { page: await readPage({ url }) };
   }
   const saved = savedPages.get(pageKey({ threadId, url }));
   if (!fresh && saved && Date.now() - saved.at < PAGE_TTL_MS) {
@@ -487,7 +506,7 @@ export async function pageForThread({
     };
   }
   try {
-    const page = await readPage(url);
+    const page = await readPage({ url });
     savePageForThread({ page, threadId, url });
     return { page };
   } catch (error) {

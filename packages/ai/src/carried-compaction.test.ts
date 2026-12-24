@@ -265,6 +265,43 @@ describe('a fallback resumed from the last sent request', () => {
   });
 });
 
+test('an attempt ended where a request was due never sends it, and loses nothing (#339)', async () => {
+  requests.length = 0;
+  toolSteps = 1;
+  const abort = new AbortController();
+  let sent: SentContext | undefined;
+  let requestsPrepared = 0;
+  const result = streamAttempt({
+    abortSignal: abort.signal,
+    attempt: {
+      apiKey: 'k',
+      baseURL: `http://localhost:${server.port}`,
+      model: 'test-model',
+      provider: 'test',
+    },
+    holder: { model: 'test-model' },
+    onSentContext: (context) => {
+      sent = context;
+      requestsPrepared += 1;
+      if (requestsPrepared === 2) {
+        abort.abort(new Error('moving'));
+      }
+    },
+    prompt: 'run it',
+    system: 'system',
+    tools: {
+      bash: tool({
+        execute: () => 'THE OUTPUT',
+        inputSchema: z.object({ command: z.string() }),
+      }),
+    },
+  });
+  await result.consumeStream();
+  toolSteps = 0;
+  expect(requests).toHaveLength(1);
+  expect(JSON.stringify(sent?.messages)).toContain('THE OUTPUT');
+});
+
 describe('a compacted request', () => {
   const tools = {
     bash: tool({

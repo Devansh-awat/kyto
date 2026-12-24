@@ -23,6 +23,16 @@ Go straight to the source that decides the question, in the order below. The pro
 - Most shops need a Hack Club login. A page that ends up on `auth.hackclub.com` is not the shop: look for a public JSON route, the repo, or people's posts in the channel, and say which one the number came from.
 - Reuse what this thread already found. If a new source disagrees with something you said earlier, open the announcement channel before changing your answer.
 
+## "Which program should I do?"
+
+Someone who wants a suggestion is waiting in the thread: answer in about a minute, from two reads.
+
+1. One script: fetch `https://events-api.hackclub.dev/api/programs/active` (name, site, start and end date), then every site's homepage at once (20 at a time, 8 s limit each) and keep its `<meta name="description">` or `<title>`. That is the whole list with one line on each, in a few seconds. Skip a site that fails; don't fetch it again.
+2. Pick 3 or 4 that fit what they said (software, hardware, games, a beginner), and say for each what you build, what you get, when it ends and the link. If they said nothing about themselves, give a mix and ask one question at the end.
+3. Dates in that list are the original ones. Check a bulletin channel only for a pick whose end is close or past, not for every program.
+
+Channel names to ids: `findChannels` with all the names in one call. Never page `conversations.list`: it lists 16,000 channels and takes a minute.
+
 ## Doing the maths
 
 - Save prices once as a file (`~/shopdata/<program>.json`: item, price, currency, hours label, dollar value, where it came from, when) and compute from that file on every follow-up. Never retype the list.

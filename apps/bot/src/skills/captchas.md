@@ -27,7 +27,7 @@ Anti-bot checks and captchas posted by other bots (like Coolton), other apps, or
 
 When challenged: handle it directly using your browser tools (`browser` for web, `slackBrowser` for Slack messages/modals/buttons). Snapshot the view, click the checkbox or button, read the challenge (use `viewImage` if visual, or script it via `codeMode`), fill/solve it, submit, snapshot again, and verify it passed before reporting completion.
 
-A picture grid ("select all squares with…") that opens in the `browser` page: use `captchaGrid` (loadTools). It shows you the grid with numbered tiles and clicks the ones you name; no screenshots to crop, no coordinates to work out.
+A picture grid ("select all squares with…") that opens in the `browser` page: use `captchaGrid` (loadTools). It shows you the grid with numbered tiles and clicks the ones you name; no screenshots to crop, no coordinates to work out. A challenge lasts a minute or two: read the picture and answer in the very next step, with nothing in between. When it tells you the challenge ran out twice, stop and say so: hand-clicking with screenshots is slower still.
 
 A script rather than clicking by hand: load the `browser-scripting` skill.
 

@@ -37,6 +37,7 @@ const ACTING_TOOLS = new Set([
   'pinMessage',
   'postMessage',
   'readConversationHistory',
+  'readUserActivity',
   'removeHostedApp',
   'removeSite',
   'runSubagent',

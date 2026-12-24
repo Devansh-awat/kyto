@@ -51,6 +51,7 @@ import {
   renderContinuation,
   renderObservations,
   stableInput,
+  unsentResults,
 } from '@/lib/agent/carryover';
 import { saveCompaction } from '@/lib/agent/compaction';
 import { createCompactionReporter } from '@/lib/agent/compaction-card';
@@ -78,6 +79,7 @@ import {
   parkForNextInstance,
   trackTurn,
 } from '@/lib/agent/inflight';
+import { createLinkGuard, withCheckedLinks } from '@/lib/agent/link-check';
 import { nameField } from '@/lib/agent/mentions';
 import {
   isSharedModel,
@@ -324,10 +326,10 @@ function appendStreamedText(existing: string, text: string): string {
 
 /**
  * The running attempt is on Hack Club and the turn was just caught doing
- * coding work, which Hack Club's terms forbid on its shared key. Ending the
- * attempt hands the turn to a model that may code (the person's own key, else
- * kyto's Vercel gateway key), which picks up from what was sent like any
- * fallback.
+ * coding work, which Hack Club's terms forbid on its shared key. The attempt
+ * ends where its next request would have gone out, so a model that may code
+ * (the person's own key, else kyto's Vercel gateway key) sends that request
+ * instead, with every result so far in it.
  */
 class SwitchToCodingModelError extends Error {
   constructor() {
@@ -637,8 +639,8 @@ async function executeTurn(
     }
     spendContext.sharedCap = 'enforced';
   }
-  // Ends whichever attempt is running (set per attempt below).
-  let abortCurrentAttempt: ((reason: Error) => void) | undefined;
+  // The turn leaves Hack Club at its next request (lib/anti-coding).
+  let leavingHackclub = false;
   // Set once the turn's model walk exists; the coding check reads it.
   let attemptRouter: ReturnType<typeof createAttemptRouter> | undefined;
   // Judges the WORK, not just the message: the thread once the prompt is built,
@@ -655,7 +657,7 @@ async function executeTurn(
     isOnHackclub: () => activeAttempt?.provider === HACKCLUB_PROVIDER,
     message,
     onCodingWork: () => {
-      abortCurrentAttempt?.(new SwitchToCodingModelError());
+      leavingHackclub = true;
     },
     thread,
   });
@@ -725,6 +727,8 @@ async function executeTurn(
   // This turn's tool calls and results (renderTurn's gatheredResults), so an
   // interrupt can hand them to the follow-up instead of throwing them away.
   let turnResults: GatheredResult[] = [];
+  // The thread, the prompt and the rules as this turn's model reads them.
+  let givenText = '';
   // Every model was tried (or the budget ran out) and none answered: the one
   // ending whose plan may show Slack's "Something went wrong" (#242).
   let noModelLeft = false;
@@ -1387,6 +1391,7 @@ async function executeTurn(
       ? Promise.resolve({ tools: [] })
       : pickPreloadTools({ conversation: jevConversation, effort: true });
     const conversation = [...history, messageText].join('\n\n');
+    givenText = [conversation, ...[systemPrompt({ hints })].flat()].join('\n');
     const promptMs = Date.now() - promptStart;
     codingMonitor.setConversation(conversation);
     if (!secret) {
@@ -1496,6 +1501,8 @@ async function executeTurn(
     // already summarized away. A restart has no such request in memory and
     // still resumes from the checkpoint's results.
     let lastSentContext: SentContext | undefined;
+    // How many of `gatheredResults` that request already had in it.
+    let resultsSent = 0;
     // How many times the CURRENT attempt has been re-run in place because its
     // stream was cut off mid-flight (see truncatedStream below). A dropped
     // connection says nothing about the model, so it must not cost a fallback
@@ -1749,7 +1756,6 @@ async function executeTurn(
         }, delay);
       };
       armWatchdog(ATTEMPT_TIMEOUT_MS);
-      abortCurrentAttempt = (reason) => attemptAbort.abort(reason);
       // Grant the full idle budget on TOP of the pause, so the model still has
       // its normal working window once the wait is over. The returned release
       // lets a tool that finishes early drop its hold.
@@ -1959,7 +1965,23 @@ async function executeTurn(
             sentTokens(lastSentContext) > GEMINI_INPUT_TPM
           )
         ) {
-          carried = { resumeFrom: lastSentContext };
+          // Calls that finished in the step that was then cut off: they were
+          // never sent, and used to be run again (#339).
+          const unsent = carriedMessages({
+            idPrefix: `carried-${attempts.length}`,
+            results: unsentResults({
+              results: gatheredResults,
+              sent: lastSentContext.messages,
+              since: resultsSent,
+            }),
+            toolNames: new Set(Object.keys(built.tools)),
+          });
+          carried = {
+            resumeFrom: {
+              ...lastSentContext,
+              messages: [...lastSentContext.messages, ...unsent],
+            },
+          };
         } else if (isFallback) {
           carried = {
             continueFrom: carriedMessages({
@@ -2134,6 +2156,14 @@ async function executeTurn(
           }),
           onSentContext: (context) => {
             lastSentContext = context;
+            resultsSent = gatheredResults.length;
+            if (
+              leavingHackclub &&
+              currentAttempt.provider === HACKCLUB_PROVIDER
+            ) {
+              leavingHackclub = false;
+              attemptAbort.abort(new SwitchToCodingModelError());
+            }
           },
           ...carried,
           system: systemPrompt({ hints }),
@@ -3129,6 +3159,20 @@ async function executeTurn(
     }
   }
 
+  /** The turn's stream, links nothing had returned checked (link-check.ts). */
+  const checkedTurn = (options: {
+    message: Message;
+    thread: ThreadHandle;
+  }): AsyncGenerator<string | StreamChunk> =>
+    withCheckedLinks({
+      guard: createLinkGuard({
+        known: () => givenText,
+        results: () => turnResults,
+        threadId,
+      }),
+      source: renderTurn(options),
+    });
+
   /**
    * Drive the turn with NO public output: drop every plan/task chunk, keep the
    * reply text, and deliver it once as an ephemeral message only the asker can
@@ -3245,7 +3289,7 @@ async function executeTurn(
     };
     const accountCards = createCardExtractor();
     try {
-      for await (const part of renderTurn({
+      for await (const part of checkedTurn({
         message: turnMessage,
         thread: turnThread,
       })) {
@@ -3366,7 +3410,7 @@ async function executeTurn(
     message: Message;
     thread: ThreadHandle;
   }): Promise<void> {
-    const source = renderTurn({
+    const source = checkedTurn({
       message: turnMessage,
       thread: turnThread,
     })[Symbol.asyncIterator]();

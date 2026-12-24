@@ -6,6 +6,7 @@ for the picture someone asks about (lib/ai/tools/match-emoji.ts).
 """
 
 import io
+import json
 import sys
 from pathlib import Path
 
@@ -84,14 +85,36 @@ def difference(one: Image.Image, other: Image.Image) -> float:
     return (total / (2 * SIDE * SIDE * 3)) ** 0.5 / 255
 
 
-if __name__ == "__main__":
-    wanted = readings(Path(sys.argv[1]).read_bytes())
-    if len(sys.argv) == 2:
-        for reading in wanted:
-            print(describe(reading))
-    for name in sys.argv[2:]:
-        try:
-            emoji = opened(Path(name).read_bytes())
-        except (OSError, ValueError):
+def compare(pictures: list[str], bundle: str) -> None:
+    """Each picture against its own candidates, one `picture candidate difference`
+    line each. The bundle is a JSON line, {"sizes": [bytes of each emoji],
+    "wanted": [candidate numbers for each picture]}, then the emoji end to end."""
+    with Path(bundle).open("rb") as file:
+        head = json.loads(file.readline())
+        emoji = []
+        for size in head["sizes"]:
+            data = file.read(size)
+            try:
+                emoji.append(opened(data))
+            except (OSError, ValueError):
+                emoji.append(None)
+    for at, (name, wanted) in enumerate(zip(pictures, head["wanted"], strict=True)):
+        if not wanted:
             continue
-        print(Path(name).name, round(min(difference(one, emoji) for one in wanted), 4))
+        mine = readings(Path(name).read_bytes())
+        for number in wanted:
+            other = emoji[number]
+            if other:
+                print(at, number, round(min(difference(one, other) for one in mine), 4))
+
+
+if __name__ == "__main__":
+    if sys.argv[1] == "--compare":
+        compare(sys.argv[3:], sys.argv[2])
+    else:
+        for at, name in enumerate(sys.argv[1:]):
+            try:
+                for reading in readings(Path(name).read_bytes()):
+                    print(at, describe(reading))
+            except (OSError, ValueError) as error:
+                print(f"{name}: {error}", file=sys.stderr)

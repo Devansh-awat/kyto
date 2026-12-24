@@ -18,13 +18,22 @@ export async function reminderChannelRefusal({
   channelId: string;
   userId: string;
 }): Promise<string | undefined> {
-  if (env.OWNER_USER_ID && userId === env.OWNER_USER_ID) {
+  const isDm = channelId.startsWith('D');
+  if (!isDm && env.OWNER_USER_ID && userId === env.OWNER_USER_ID) {
     return;
   }
   try {
     const info = await slack.webClient.conversations.info({
       channel: channelId,
     });
+    // Their own DM with kyto, which a reminder may answer in the thread of.
+    if (
+      isDm &&
+      info.channel?.is_im &&
+      (await isMember({ channel: channelId, userId }))
+    ) {
+      return;
+    }
     if (info.channel?.is_im || info.channel?.is_mpim) {
       return 'A reminder can post in a channel or in your DM, not in a group DM or someone else’s DM.';
     }
