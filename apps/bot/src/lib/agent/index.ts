@@ -3160,11 +3160,11 @@ async function executeTurn(
   }
 
   /** The turn's stream, links nothing had returned checked (link-check.ts). */
-  const checkedTurn = (options: {
+  function checkedTurn(options: {
     message: Message;
     thread: ThreadHandle;
-  }): AsyncGenerator<string | StreamChunk> =>
-    withCheckedLinks({
+  }): AsyncGenerator<string | StreamChunk> {
+    return withCheckedLinks({
       guard: createLinkGuard({
         known: () => givenText,
         results: () => turnResults,
@@ -3172,6 +3172,7 @@ async function executeTurn(
       }),
       source: renderTurn(options),
     });
+  }
 
   /**
    * Drive the turn with NO public output: drop every plan/task chunk, keep the
