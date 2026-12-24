@@ -24,6 +24,7 @@ const HCAPTCHA_BOX = /hcaptcha\.com\/.*frame=checkbox/;
 const HCAPTCHA = { test: (url) => /hcaptcha\.com\/(?:captcha\/|.*frame=challenge)/.test(url) && !HCAPTCHA_BOX.test(url) };
 const SETTLE_MS = 9000;
 const ANSWER_MS = 5000;
+const OPENING_MS = 6000;
 const LIMIT_MS = input.tiles?.length || input.submit ? 40000 : 20000;
 let stage = 'looking for the page';
 let captchaFrames = [];
@@ -242,6 +243,12 @@ async function main() {
   const { page } = shown;
   let { seen } = shown;
   let submitted = '';
+  // Just clicked: the picture takes a few seconds to open.
+  const opening = Date.now() + OPENING_MS;
+  while (!seen.challenge && !seen.solved && seen.boxes + seen.hidden > 0 && Date.now() < opening) {
+    await sleep(500);
+    seen = await look(page);
+  }
   // Too late: another challenge took its place, so these numbers mean nothing.
   const changed = Boolean(seen.challenge && input.prompt !== undefined && seen.challenge.prompt !== input.prompt);
   if (seen.challenge && !changed && (input.tiles?.length || input.submit)) {
