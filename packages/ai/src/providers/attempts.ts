@@ -221,16 +221,18 @@ export const visionAttempt: ModelAttempt | undefined = env.GEMINI_API_KEY
  * tried while Hack Club answers), and EVERY turn the anti-coding check flags,
  * because Hack Club's terms forbid coding-agent work on its shared key.
  * Verified 2026-12-15: tools, `reasoning_effort`, and an OpenRouter-shaped
- * `usage.cost`, so spend is read the same way as Hack Club's.
+ * `usage.cost`, so spend is read the same way as Hack Club's. Not used while
+ * `AI_GATEWAY_PAUSED` holds.
  */
-export const gatewayAttempt: ModelAttempt | undefined = env.AI_GATEWAY_API_KEY
-  ? {
-      apiKey: env.AI_GATEWAY_API_KEY,
-      baseURL: 'https://ai-gateway.vercel.sh/v1',
-      model: PRIMARY_MODEL,
-      provider: VERCEL_PROVIDER,
-    }
-  : undefined;
+export const gatewayAttempt: ModelAttempt | undefined =
+  env.AI_GATEWAY_API_KEY && !env.AI_GATEWAY_PAUSED
+    ? {
+        apiKey: env.AI_GATEWAY_API_KEY,
+        baseURL: 'https://ai-gateway.vercel.sh/v1',
+        model: PRIMARY_MODEL,
+        provider: VERCEL_PROVIDER,
+      }
+    : undefined;
 
 /** The main query always starts on the configured Hack Club gateway primary. */
 export const PRIMARY_ATTEMPT: ModelAttempt = catalogAttempt(PRIMARY_MODEL);

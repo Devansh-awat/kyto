@@ -180,7 +180,7 @@ In `apps/bot/src/lib/ai/tools/`, registered in `lib/ai/toolset.ts`; `TOOLS.md` i
 
 ## Models / fallback — full detail in [`MODELS.md`](./MODELS.md)
 
-- Primary DeepSeek V4.1 Flash 1214 on Hack Club AI (replaced haiku and luna 2026-11-26; the 1214 build since 2026-12-16), Jev picks the effort; the SAME model on the owner's **Vercel AI Gateway** key (`AI_GATEWAY_API_KEY`) when Hack Club is spent or down, and for every coding turn; routing, caching, BYOK, resumed turns and spend: `rules/models.md` + `MODELS.md`.
+- Primary DeepSeek V4.1 Flash 1214 on Hack Club AI (replaced haiku and luna 2026-11-26; the 1214 build since 2026-12-16), Jev picks the effort; the SAME model on the owner's **Vercel AI Gateway** key (`AI_GATEWAY_API_KEY`) when Hack Club is spent or down, and for every coding turn — PAUSED since 2026-12-24 (`AI_GATEWAY_PAUSED`, owner's call): until it is back, Gemini is the only backup and coding needs the person's own key; routing, caching, BYOK, resumed turns and spend: `rules/models.md` + `MODELS.md`.
 - **`LEADERBOARD_FALLBACK` is CHEAP ON PURPOSE** — one $3/day cap. Price any new rung first. Fallback walks by TIER, best-first (`buildFallbackQueue`, an ALLOWLIST of tiers). **No provider whose terms allow training on inputs may be a tier** (Hack Club forbids training on Slack).
 
 ## Sandbox, memory, compaction

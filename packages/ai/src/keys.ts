@@ -6,6 +6,9 @@ export const keys = () =>
     server: {
       HACKCLUB_API_KEY: z.string().min(1).startsWith('sk-hc-'),
       AI_GATEWAY_API_KEY: z.string().min(1).optional(),
+      // Off since 2026-12-24, for now (owner's call: its money is nearly gone).
+      // Set it to `false` to have kyto use the Vercel key again.
+      AI_GATEWAY_PAUSED: z.stringbool().default(true),
       INFERENCE_API_KEY: z.string().min(1).optional(),
       GEMINI_API_KEY: z.string().min(1).optional(),
       GEMINI_BASE_URL: z.url().optional(),
@@ -16,6 +19,7 @@ export const keys = () =>
     runtimeEnv: {
       HACKCLUB_API_KEY: process.env.HACKCLUB_API_KEY,
       AI_GATEWAY_API_KEY: process.env.AI_GATEWAY_API_KEY,
+      AI_GATEWAY_PAUSED: process.env.AI_GATEWAY_PAUSED,
       INFERENCE_API_KEY: process.env.INFERENCE_API_KEY,
       GEMINI_API_KEY: process.env.GEMINI_API_KEY,
       GEMINI_BASE_URL: process.env.GEMINI_BASE_URL,
