@@ -1,11 +1,13 @@
 import { z } from 'zod';
 
 // OpenRouter's raw usage, as the Hack Club proxy passes it through. Only the
-// fields the bill is read from.
+// fields the bill is read from. Vercel's gateway sends the upstream figure as
+// null on every call: refusing that threw its `cost` away too, so no cap ever
+// counted a Vercel request (2026-12-15 to 2026-12-25).
 const rawUsage = z.object({
   cost: z.number().optional(),
   cost_details: z
-    .object({ upstream_inference_cost: z.number().optional() })
+    .object({ upstream_inference_cost: z.number().nullish() })
     .optional(),
   is_byok: z.boolean().optional(),
   prompt_tokens_details: z
@@ -35,7 +37,7 @@ export function stepsCostUsd(
     }
     const { cost, cost_details, is_byok } = parsed.data;
     const upstream = is_byok
-      ? cost_details?.upstream_inference_cost
+      ? (cost_details?.upstream_inference_cost ?? undefined)
       : undefined;
     if (cost === undefined && upstream === undefined) {
       continue;

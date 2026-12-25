@@ -38,7 +38,7 @@ const MAX_SPEND_DAYS = 90;
  * What the owner's Vercel gateway key may spend in a UTC day, everyone's calls
  * together (owner's call 2026-12-15). Past it the gateway refuses: a normal
  * turn falls on to Gemini, and code work says it is unavailable until midnight
- * UTC. Vercel's own daily token pass ($150) is the hard ceiling behind it.
+ * UTC. Vercel's own monthly Token Pass is the hard ceiling behind it.
  */
 const GATEWAY_DAILY_CAP_USD = 20;
 
@@ -252,7 +252,7 @@ const openRouterUsageSchema = z.object({
     completion_tokens: z.number().optional(),
     cost: z.number().optional(),
     cost_details: z
-      .object({ upstream_inference_cost: z.number().optional() })
+      .object({ upstream_inference_cost: z.number().nullish() })
       .optional(),
     prompt_tokens: z.number().optional(),
   }),

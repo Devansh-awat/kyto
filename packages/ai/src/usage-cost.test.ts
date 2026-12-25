@@ -29,6 +29,21 @@ describe('stepsCostUsd', () => {
     expect(stepsCostUsd(steps)).toBeCloseTo(0.01);
   });
 
+  test('reads the cost when the upstream figure is null, as Vercel sends it', () => {
+    const steps = [
+      {
+        usage: {
+          raw: {
+            cost: 0.000_010_35,
+            cost_details: { upstream_inference_cost: null },
+            is_byok: false,
+          },
+        },
+      },
+    ];
+    expect(stepsCostUsd(steps)).toBeCloseTo(0.000_010_35, 10);
+  });
+
   test('is undefined when no step reported a cost', () => {
     expect(stepsCostUsd([{ usage: {} }, { usage: { raw: 'x' } }])).toBe(
       undefined
