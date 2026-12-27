@@ -44,11 +44,15 @@ hangs in a non-TTY shell.
 > area you're editing, tell the user and offer to fold it in. Remove resolved
 > items from `TODO.md` in the same commit.
 
-> **Delegate the reading to subagents; keep the editing yourself.** Searching a
-> big surface burns the main context on output you only need the conclusion of.
-> Do the edits, the judgement calls, and the security-sensitive reasoning in the
-> main thread. Run independent investigations in parallel. Never delegate away a
-> decision this file says is load-bearing.
+> **Read for yourself; delegate only wide, separable searches.** Each subagent
+> starts cold, explores again and reports back, and you then read its report, so
+> delegate only when the payoff clearly exceeds that: a wide investigation
+> across many files, or several large independent ones, sent in one message so
+> they run in parallel. Do a few file reads, a simple search, review and
+> verification yourself. Brief a subagent fully the first time, and don't redo
+> its work. Keep the edits, the judgement calls, and the security-sensitive
+> reasoning in the main thread. Never delegate away a decision this file says is
+> load-bearing.
 >
 > **Be token-conservative — it is the owner's money.** Read only the slices of a
 > file you need, and don't re-read a file you just edited to "verify". **Spawn
@@ -89,13 +93,13 @@ hangs in a non-TTY shell.
 > and the questions — if one can't be done, or you deliberately skipped it, say so
 > explicitly instead of leaving it unmentioned.
 
-## After every change (auto workflow — private repo, all pre-authorized)
+## After every change (auto workflow — public repo, all pre-authorized)
 
 Run these after each completed change, **without asking**:
 
 1. **Commit** locally, conventional-commit message, docs in the same commit. One logical change = one commit.
 2. **Sync the Slack manifest** if `slack-manifest.json` changed: `bun run sync:manifest` from `apps/bot`. (Scope changes need an app reinstall.)
-3. **Push to `origin`** (`github.com/Devansh-awat/kyto.git`). **kyto runs on the owner's self-hosted Orchard** (deployment `kyto`, since 2026-10-18; MCP `orchard-selfhosted`). A push to `main` that touches the image's files rebuilds it (watch paths `apps/**`, `packages/**`, `tooling/**`, `Dockerfile`, `.dockerignore`, `package.json`, `bun.lock`, `bunfig.toml`, `tsconfig.json`; docs/`.agents`/`.claude`-only pushes don't restart kyto — add a new root-level runtime file to the list; Orchard's GitHub App `selfhosted-orchard`, webhook `https://orchard.devansh.dino.icu/apiv1/github/app/webhook`; until 2026-10-30 it still pointed at the dead Coolify host and every push 502'd). After pushing, check `list_pods`; if no build started, the App's recent deliveries say why — `rebuild_deployment` is the manual fallback. **Every redeploy is a restart** that interrupts live turns, so a session's commits go out in ONE push at the end. **Never run `bun run start:bot` anywhere** — a second process opens a second Socket Mode connection and silently steals ~half the events. Logs: `get_deployment_logs`; DB via `exec_in_pod`. 
+3. **Push to `origin`** (`github.com/Devansh-awat/kyto.git`). **kyto runs on the owner's self-hosted Orchard** (deployment `kyto`, since 2026-10-18; MCP `orchard-selfhosted`). A push to `main` that touches the image's files rebuilds it (watch paths `apps/**`, `packages/**`, `tooling/**`, `Dockerfile`, `.dockerignore`, `package.json`, `bun.lock`, `bunfig.toml`, `tsconfig.json`; docs/`.agents`/`.claude`-only pushes don't restart kyto — add a new root-level runtime file to the list; Orchard's GitHub App `selfhosted-orchard`, webhook `https://orchard.devansh.dino.icu/apiv1/github/app/webhook`). After pushing, check `list_pods`; if no build started, the App's recent deliveries say why — `rebuild_deployment` is the manual fallback. **Every redeploy is a restart** that interrupts live turns, so a session's commits go out in ONE push at the end. **Never run `bun run start:bot` anywhere** — a second process opens a second Socket Mode connection and silently steals ~half the events. Logs: `get_deployment_logs`; DB via `exec_in_pod`. 
 
 - **NEVER push to `upstream`** (`imdevarsh/gorkie-slack`, the fork source).
 - **Opening a PR still asks first** (this is for whoever codes ON kyto; kyto itself opens a PR when the person asked for one, #358). Commit/restart/sync/push do not.

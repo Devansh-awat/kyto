@@ -2,7 +2,6 @@
 paths:
   - "apps/bot/src/lib/kevinton/**"
   - "apps/bot/src/lib/notebooks.ts"
-  - "apps/bot/src/lib/ai/tools/notebook*"
 ---
 
 # Kevinton, kyto's after-the-fact reviewer

@@ -2,6 +2,8 @@
 paths:
   - "apps/bot/src/lib/ai/mcp*.ts"
   - "apps/bot/src/features/mcp-permissions/**"
+  - "apps/bot/src/lib/mcp-permissions/**"
+  - "apps/bot/src/lib/judge.ts"
   - "apps/bot/src/features/customizations/**"
   - "apps/bot/src/lib/public-url.ts"
   - "packages/db/src/**/*mcp*"

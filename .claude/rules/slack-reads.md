@@ -3,6 +3,7 @@ paths:
   - "apps/bot/src/lib/slack/**"
   - "apps/bot/src/lib/ai/tools/search-slack.ts"
   - "apps/bot/src/lib/ai/tools/read-conversation-history.ts"
+  - "apps/bot/src/lib/ai/tools/read-user-activity.ts"
 ---
 
 # Linked canvases and searchSlack
