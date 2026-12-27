@@ -453,5 +453,3 @@ but only after wiring those two in. Their code comments also mention a
 - Nothing anywhere reads a channel's posting restrictions, because Slack has no API for it. The thread-redirect above is a mitigation, not a check.
 
 **Link rendering fixed (2026-08-21).** Both cases you saw were the same bug: Slack's `markdown` block auto-links a bare URL by running to the next whitespace and does not stop at a markdown delimiter, so the closing `**` and a following backtick were eaten INTO the href. A URL touching `*`, `_`, `~` or a backtick is now rewritten as an explicit `[url](url)` before posting (`disambiguateBareUrls`, tested). Only the ambiguous ones — a plain bare URL still posts bare, because Slack unfurls those and an explicit link loses the preview.
-
-**`.claude/CLAUDE.md` is ~49k characters against its own 40k budget.** It was already 44.7k before this pass. Worth a dedicated trim: the security-invariants list and the identity/gating list are each several thousand characters of prose that could move into TOOLS.md behind a pointer, the way MODELS.md and STREAMING.md already work.
