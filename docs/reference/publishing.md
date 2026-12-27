@@ -87,18 +87,16 @@ load-bearing documentation. Worth knowing it goes public, not worth removing.
 
 ## Third-party material
 
-`.agents/skills/` vendors ten skills; `LICENSE` §5 disclaims any claim over the
-third-party ones. Provenance is recorded: eight were installed by the `skills`
+`.agents/skills/` vendors seven skills; `LICENSE` §5 disclaims any claim over the
+third-party ones. Provenance is recorded: five were installed by the `skills`
 CLI and are pinned (source repo, path, content hash) in **`skills-lock.json`**;
 the other two are first-party. Upstream licences as of 2026-07-26:
 
 | skill | source | licence |
 | --- | --- | --- |
 | `ai-sdk` | `vercel/ai` | Apache-2.0 (GitHub's "Other" was wrong; redistribution wants the notice) |
-| `chat-sdk` | `vercel/chat` | MIT |
 | `grill-with-docs` | `mattpocock/skills` | MIT |
 | `improve` | `shadcn/improve` | MIT (also stated in its frontmatter) |
-| `slack-agent` | `vercel-labs/slack-agent-skill` | Apache-2.0 (redistribution wants the notice) |
 | `turborepo` | `vercel/turborepo` | MIT |
 | `ultracite` | `haydenbleasel/ultracite` | MIT |
 | `coding-best-practices` | first-party (kyto-specific rules) | kyto's LICENSE |
@@ -112,13 +110,18 @@ skill with nothing else depending on it, so dropping cost less than waiting on
 an upstream clarification that might never come. Do not re-add it without a
 LICENSE file upstream.
 
+`chat-sdk` (`vercel/chat`) and `slack-agent` (`vercel-labs/slack-agent-skill`)
+were **dropped** (2026-12-27): kyto left the Chat SDK on 2026-07-07 for its own
+harness, and both teach building on it. `slack-agent` also treats a repo without
+`chat` or `@slack/bolt` as a new project and starts its setup wizard.
+
 **A lock-file entry is attribution, not compliance.** MIT requires its copyright
 notice be included *in all copies*, and Apache-2.0 §4 requires handing
 recipients the licence text; a repo name and a content hash in
 `skills-lock.json` is neither. **Done (2026-07-29)**: every third-party skill now
 ships its upstream `LICENSE` beside its `SKILL.md`, fetched from the upstream
-default branch. Neither Apache-2.0 skill (`ai-sdk`, `slack-agent`) has an
-upstream `NOTICE`, so §4(d) does not apply. `coding-best-practices` and
+default branch. The one Apache-2.0 skill (`ai-sdk`) has no upstream `NOTICE`, so
+§4(d) does not apply. `coding-best-practices` and
 `refactor` carry none because they are first-party and covered by kyto's own
 `LICENSE`. **Any skill added later must bring its `LICENSE` with it.**
 
