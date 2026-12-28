@@ -4,9 +4,10 @@
     "composite": false,
     "declaration": false,
     "outDir": "dist",
-    "rootDir": "./src",
+    "rootDir": ".",
     "paths": {
-      "@/*": ["./src/*"]
+      "@/*": ["./src/*"],
+      "cross-fetch": ["./types/cross-fetch.d.ts"]
     },
     "strictNullChecks": true
   },

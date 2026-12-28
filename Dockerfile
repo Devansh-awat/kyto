@@ -24,9 +24,6 @@ COPY tooling/cspell/package.json tooling/cspell/
 COPY tooling/github/package.json tooling/github/
 COPY tooling/typescript/package.json tooling/typescript/
 RUN bun install
-# agent-browser's postinstall (which bun skips) is what marks its native
-# binaries executable; the Slack browser spawns them directly.
-RUN find node_modules -path '*agent-browser/bin/agent-browser-linux-*' -exec chmod 755 {} +
 COPY . .
 
 EXPOSE 8080

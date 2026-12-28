@@ -55,14 +55,21 @@ export function resolverRules(proxyPort: number): string {
   ].join(', ');
 }
 
-function agentBrowserPath(): string {
+/**
+ * The native binary sits in a per-platform package only agent-browser itself
+ * depends on, so it resolves from there. glibc on Linux: the image is Debian.
+ */
+export function agentBrowserPath(): string {
   const packageDir = nodePath.dirname(
     Bun.resolveSync('agent-browser/package.json', import.meta.dir)
   );
+  const target = `${process.platform}-${process.arch}${process.platform === 'linux' ? '-gnu' : ''}`;
   return nodePath.join(
-    packageDir,
+    nodePath.dirname(
+      Bun.resolveSync(`@agent-browser/cli-${target}/package.json`, packageDir)
+    ),
     'bin',
-    `agent-browser-${process.platform}-${process.arch}`
+    'agent-browser'
   );
 }
 
