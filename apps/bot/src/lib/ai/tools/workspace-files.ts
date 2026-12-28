@@ -29,7 +29,7 @@ export function shellQuote(value: string): string {
  * buildTools, so a subagent keeps its own.
  */
 export function createFileReads() {
-  const seen = new Map<string, number>();
+  const seen = new Map<string, number | bigint>();
   const queues = new Map<string, Promise<unknown>>();
   return {
     /**
@@ -52,7 +52,7 @@ export function createFileReads() {
       return run;
     },
     record(path: string, text: string): void {
-      seen.set(path, Bun.hash(text) as number);
+      seen.set(path, Bun.hash(text));
     },
     /** Why a change to this file must wait for a read, or undefined. */
     check(path: string, text: string): string | undefined {
@@ -60,7 +60,7 @@ export function createFileReads() {
       if (at === undefined) {
         return `${path} already exists and you haven't read it this turn, so nothing was changed. Read it with readFile first (a line range is enough), then make the change against what is really there.`;
       }
-      if (at !== (Bun.hash(text) as number)) {
+      if (at !== Bun.hash(text)) {
         return `${path} changed since you last read it (a command, a formatter or a subagent touched it), so nothing was changed. Read it again and redo the change against the current text.`;
       }
       return;

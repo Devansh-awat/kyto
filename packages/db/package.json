@@ -36,7 +36,7 @@
     "@t3-oss/env-core": "catalog:",
     "croner": "^10.0.1",
     "drizzle-orm": "catalog:",
-    "postgres": "^3.4.7",
+    "postgres": "^3.4.12",
     "zod": "catalog:"
   },
   "devDependencies": {

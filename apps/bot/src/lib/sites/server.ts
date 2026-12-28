@@ -283,7 +283,7 @@ export async function startSitesServer(): Promise<void> {
         message(socket, raw) {
           // Nothing a live-view viewer sends is read: it is watch-only.
           if (isWhiteboardSocket(socket)) {
-            whiteboardSocketHandlers.message(socket, raw);
+            whiteboardSocketHandlers.message?.(socket, raw);
           }
         },
         open(socket) {

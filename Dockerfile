@@ -1,4 +1,4 @@
-FROM oven/bun:1.3.14
+FROM oven/bun:1.5.0
 
 # Chromium for the owner's Slack browser (apps/bot/src/lib/slack-browser), which
 # runs here rather than in the 1 GB sandbox Slack's page doesn't fit in;
