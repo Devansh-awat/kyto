@@ -13,7 +13,8 @@ WORKDIR /app
 # Manifests first, source after: `COPY . .` ahead of the install made every
 # commit a fresh `bun install` of the whole tree. Now the install layer is
 # reused until a manifest or the lockfile changes. A new workspace package
-# needs its package.json listed here.
+# needs its package.json listed here. Production only: the dev tools (turbo,
+# biome, typescript, cspell) are ~190 MB nothing uses at runtime.
 COPY package.json bun.lock bunfig.toml ./
 COPY apps/bot/package.json apps/bot/
 COPY packages/ai/package.json packages/ai/
@@ -23,7 +24,7 @@ COPY packages/sandbox/package.json packages/sandbox/
 COPY tooling/cspell/package.json tooling/cspell/
 COPY tooling/github/package.json tooling/github/
 COPY tooling/typescript/package.json tooling/typescript/
-RUN bun install
+RUN bun install --production --frozen-lockfile
 COPY . .
 
 EXPOSE 8080
