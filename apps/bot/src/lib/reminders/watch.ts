@@ -5,6 +5,8 @@ import type {
 } from '@repo/db/queries';
 import { saveWatchCheck } from '@repo/db/queries';
 import { fetchPageText } from '@/lib/ai/tools/url';
+import { WatchCheckError } from '@/lib/errors/watch-check';
+import { WatchEndedError } from '@/lib/errors/watch-ended';
 import logger from '@/lib/logger';
 import { runReminderCommand } from '@/lib/reminders/bash';
 import { errorMessage } from '@/lib/utils/error';
@@ -22,9 +24,6 @@ const FAILS_BEFORE_TELLING = 3;
 const TIMED_OUT = 124;
 const MAX_DETAIL_CHARS = 500;
 const MAX_OUTPUT_CHARS = 3000;
-
-/** The watch has stopped for good; the message says why. */
-export class WatchEndedError extends Error {}
 
 const flat = (text: string) => text.replace(/\s+/gu, ' ').trim().toLowerCase();
 
@@ -89,14 +88,6 @@ async function look(
     );
   }
   return { output: stdout, sandboxMs: ms };
-}
-
-class WatchCheckError extends Error {
-  readonly sandboxMs: number;
-  constructor(sandboxMs: number, message: string) {
-    super(message);
-    this.sandboxMs = sandboxMs;
-  }
 }
 
 /** One check of a watch: what to post, or null when there is nothing to say. */

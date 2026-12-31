@@ -5,6 +5,7 @@ import {
   setThreadSubscription,
 } from '@repo/db/queries';
 import type { Logger } from '@repo/logging/logger';
+import { decodeThreadId } from '@/harness/thread-id';
 import type { SlackHarness } from './harness';
 import {
   disambiguateBareUrls,
@@ -165,7 +166,7 @@ export class ThreadHandle {
   }
 
   private get location(): { channel: string; threadTs: string } {
-    return this.adapter.decodeThreadId(this.id);
+    return decodeThreadId(this.id);
   }
 
   async post(content: PostContent | string): Promise<SentMessage> {
@@ -302,8 +303,7 @@ export class ThreadHandle {
     // Slack's external upload, by hand rather than filesUploadV2: that one
     // wants the whole file as a Buffer, and a sandbox file goes up from the
     // sandbox itself (`send`), never through kyto's heap.
-    const uploaded: { id: string; title: string }[] = [];
-    for (const file of post.files ?? []) {
+    const upload = async (file: NonNullable<PostContent['files']>[number]) => {
       const length = 'data' in file ? file.data.byteLength : file.size;
       const target = await client.files.getUploadURLExternal({
         filename: file.filename,
@@ -326,9 +326,9 @@ export class ThreadHandle {
       } else {
         await file.send(target.upload_url);
       }
-      uploaded.push({ id: target.file_id, title: file.filename });
-    }
-    const [first, ...rest] = uploaded;
+      return { id: target.file_id, title: file.filename };
+    };
+    const [first, ...rest] = await Promise.all((post.files ?? []).map(upload));
     if (!first) {
       throw new Error('A file post needs at least one file.');
     }
@@ -517,11 +517,6 @@ export class ThreadHandle {
     // cached as gone: nothing to follow until the next mention writes again.
     invalidateSubscription(this.id);
     cacheSubscription(this.id, null);
-  }
-
-  /** Best-effort "working on it" indicator for non-assistant surfaces. */
-  startTyping(_status?: string): Promise<void> {
-    return Promise.resolve();
   }
 
   /** Schedule a one-time message via Slack's native chat.scheduleMessage. */

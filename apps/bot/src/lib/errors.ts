@@ -1,87 +1,8 @@
 import { isPromptConstructionError } from '@/lib/agent/routing';
+import { BudgetExhaustedError } from '@/lib/errors/budget-exhausted';
+import { SharedCapError } from '@/lib/errors/shared-cap';
 import { errorMessage } from '@/lib/utils/error';
 import type { AgentErrorStage } from '@/types/agent';
-
-// Thrown when a turn fails after HackClub returned the daily-spend-limit 429 AND
-// every fallback (cheaper HackClub rungs, then baishui) also failed — i.e. the
-// daily budget is the root cause, not a transient provider error. Carries the
-// raw 429 text (e.g. "Daily spending limit of $3 reached") so the user-facing
-// message can name the actual dollar amount.
-export class BudgetExhaustedError extends Error {
-  constructor(detail?: string, options?: { cause?: unknown }) {
-    super(detail ?? 'Daily model spending limit reached.', options);
-    this.name = 'BudgetExhaustedError';
-  }
-}
-
-/**
- * The provider died in the middle of a multi-step attempt. The AI SDK does not
- * throw for this: a step that fails after its internal retries is emitted as an
- * `error` part and the stream simply ends. If the model had already streamed
- * reply text, the turn used to look "handled" and kyto went quiet mid-task with
- * no error anywhere except a raw SDK blob on stderr.
- *
- * Raising it turns that silence into a real failure, which lets the fallback
- * chain CONTINUE the turn on the next model (the one case where a turn that
- * already produced text is allowed to fall back — see renderContinuation).
- */
-export class StreamInterruptedError extends Error {
-  constructor(detail: string, options?: { cause?: unknown }) {
-    super(detail, options);
-    this.name = 'StreamInterruptedError';
-  }
-}
-
-/**
- * The model fell into a token loop: it stopped answering and started repeating
- * itself (the same line, or the same phrase, over and over). Formally this is
- * reply text, so the old loop counted it as a handled turn and posted it —
- * `nvidia/nemotron-3-ultra-550b-a55b` streamed "@devansh" several hundred times
- * into a public thread that way.
- *
- * Repetition is not an answer. The guard raises this as soon as it trips, which
- * aborts the attempt, keeps the loop out of Slack, and falls back to another
- * model — one of the two cases (with StreamInterruptedError) where a turn that
- * already streamed text is still allowed to fall back.
- */
-export class DegenerateOutputError extends Error {
-  constructor(model: string, options?: { cause?: unknown }) {
-    super(
-      `Model ${model} started repeating itself instead of answering.`,
-      options
-    );
-    this.name = 'DegenerateOutputError';
-  }
-}
-
-/**
- * The person's own daily share of the Hack Club budget is spent. The message IS
- * the notice they get; it must not match the provider spend-limit patterns,
- * which write Hack Club off for everyone.
- */
-export class SharedCapError extends Error {
-  constructor(capUsd: number, options?: { cause?: unknown }) {
-    super(
-      `_you've hit today's limit on my shared ai budget (about $${capUsd.toFixed(2)} of usage). it resets at midnight utc. to keep going now, connect your own model key in my app home under models, and the shared limit stops applying to you_`,
-      options
-    );
-    this.name = 'SharedCapError';
-  }
-}
-
-/**
- * The owner's Vercel gateway key reached its global daily cap. Not a
- * SharedCapError: it ends only the gateway attempt, and the turn falls on to
- * whatever is left (Gemini).
- */
-export class GatewayCapError extends Error {
-  constructor(capUsd: number) {
-    super(
-      `kyto's Vercel gateway key reached its $${capUsd} daily cap; it resets at midnight UTC.`
-    );
-    this.name = 'GatewayCapError';
-  }
-}
 
 const SPEND_AMOUNT_PATTERN = /\$\d+(?:\.\d+)?/u;
 

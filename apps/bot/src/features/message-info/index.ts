@@ -3,6 +3,7 @@ import { getMessageOrigin } from '@repo/db/queries';
 import { z } from 'zod';
 import { env } from '@/env';
 import { kytoIdentityOf } from '@/features/thread-cleanup';
+import { decodeThreadId } from '@/harness/thread-id';
 import { mrkdwn, plainText } from '@/harness/views';
 import { bot, slack } from '@/lib/chat';
 import logger from '@/lib/logger';
@@ -49,7 +50,7 @@ function askedWhere({
   if (!origin.threadId) {
     return '';
   }
-  const { channel } = slack.decodeThreadId(origin.threadId);
+  const { channel } = decodeThreadId(origin.threadId);
   if (channel === channelId) {
     return '';
   }

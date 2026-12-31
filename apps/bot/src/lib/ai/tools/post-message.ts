@@ -9,6 +9,7 @@ import {
   neutralizeBroadcastDeep,
   restoreAnnotatedMentions,
 } from '@/harness/markdown';
+import { channelIdFromThreadId } from '@/harness/thread-id';
 import type { PostContent } from '@/harness/types';
 import { membersCanPost } from '@/lib/ai/tools/channels';
 import { requestApproval } from '@/lib/approvals/request';
@@ -175,7 +176,7 @@ const MAX_BLOCKS = 50;
 function rawChannelOf(threadIdOrChannel: string): string {
   return toRawSlackChannelId(
     threadIdOrChannel.startsWith('slack:')
-      ? slack.channelIdFromThreadId(threadIdOrChannel)
+      ? channelIdFromThreadId(threadIdOrChannel)
       : threadIdOrChannel
   );
 }

@@ -1,4 +1,5 @@
 import { env } from '@/env';
+import { decodeThreadId, encodeThreadId } from '@/harness/thread-id';
 import { runTurn } from '@/lib/agent';
 import { getTurn, stopTurn, USER_ACCOUNT_TURN_SUFFIX } from '@/lib/agent/turns';
 import { isUserAllowed } from '@/lib/allowed-users';
@@ -25,7 +26,7 @@ bot.onAgentSessionStopped(async ({ channelId, threadTs, userId }) => {
   if (!channelId) {
     return;
   }
-  const threadId = slack.encodeThreadId({
+  const threadId = encodeThreadId({
     channel: channelId,
     threadTs: threadTs ?? '',
   });
@@ -67,7 +68,7 @@ bot.onAgentSessionStopped(async ({ channelId, threadTs, userId }) => {
 });
 
 bot.onUnhandledAction(async (event) => {
-  const { channel } = slack.decodeThreadId(event.threadId);
+  const { channel } = decodeThreadId(event.threadId);
   if (!(channel && isNativeCodeChannel(channel))) {
     return;
   }
@@ -131,7 +132,7 @@ async function handToKyto({
   if ((await activeBan(userId)) !== null || !(await isUserAllowed(userId))) {
     return;
   }
-  const threadId = slack.encodeThreadId({ channel, threadTs: '' });
+  const threadId = encodeThreadId({ channel, threadTs: '' });
   const thread = bot.thread(threadId);
   const sent = await thread.post(notice);
   await runTurn({

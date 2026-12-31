@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { createLogger } from '@repo/logging/logger';
 import { SlackHarness } from './harness';
+import { decodeThreadId } from './thread-id';
 
 const harness = new SlackHarness({
   botToken: 'xoxb-test',
@@ -16,7 +17,7 @@ describe('a channel that is one conversation', () => {
       author
     );
     expect(message.threadId).toBe('slack:C0NATIVE0');
-    expect(harness.decodeThreadId(message.threadId).threadTs).toBe('');
+    expect(decodeThreadId(message.threadId).threadTs).toBe('');
   });
 
   test("a thread's root read back from history belongs to the channel too", () => {

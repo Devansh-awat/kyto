@@ -6,6 +6,7 @@ import {
   withdrawApprovalRequest,
 } from '@repo/db/queries';
 import { env } from '@/env';
+import { decodeThreadId } from '@/harness/thread-id';
 import { mrkdwn, plainText } from '@/harness/views';
 import { bot, slack } from '@/lib/chat';
 import { KEVINTON_USER_ID } from '@/lib/kevinton/identity';
@@ -133,7 +134,7 @@ export async function withdrawApproval({
   const text = `_<@${userId}> withdrew this request (#${row.id}), so i won't ${row.summary}_`;
   await replaceApprovalMessage(row, text);
   // The card may sit in the owner's DM; the thread it came from hears too.
-  if (row.messageChannel !== slack.decodeThreadId(row.threadId).channel) {
+  if (row.messageChannel !== decodeThreadId(row.threadId).channel) {
     await bot
       .thread(row.threadId)
       .post({ markdown: text })
@@ -190,7 +191,7 @@ export async function requestApproval({
     threadId,
   });
   try {
-    const { channel } = slack.decodeThreadId(threadId);
+    const { channel } = decodeThreadId(threadId);
     // The card goes where the OWNER can click it. Asked in someone else's DM
     // or a private channel the owner isn't in, a card posted there was never
     // seen (#38 and #40 sat pending for days): it goes to the owner's DM
@@ -212,7 +213,7 @@ export async function requestApproval({
         : bot.thread(threadId);
     // The card already sits in the conversation it came from (the owner's
     // own DM): no second line pointing at it.
-    const elsewhere = slack.decodeThreadId(target.id).channel !== channel;
+    const elsewhere = decodeThreadId(target.id).channel !== channel;
     let origin: string | undefined;
     if (elsewhere) {
       origin = channel.startsWith('D')
@@ -225,7 +226,7 @@ export async function requestApproval({
     });
     if (sent.id) {
       await setApprovalMessage({
-        channel: slack.decodeThreadId(target.id).channel,
+        channel: decodeThreadId(target.id).channel,
         id: row.id,
         ts: sent.id,
       });

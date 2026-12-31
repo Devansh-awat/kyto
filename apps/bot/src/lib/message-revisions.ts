@@ -7,6 +7,7 @@ import {
   recordMessageRevision,
 } from '@repo/db/queries';
 import { z } from 'zod';
+import { decodeThreadId, encodeThreadId } from '@/harness/thread-id';
 import { slack } from '@/lib/chat';
 import logger from '@/lib/logger';
 import { redactSecrets } from '@/lib/redact';
@@ -114,10 +115,10 @@ async function kytoIsIn({
   channel: string;
   rootTs: string;
 }): Promise<boolean> {
-  if (channel.startsWith('D') || slack.isChannelConversation(channel)) {
+  if (channel.startsWith('D') || slack.isChannelConversation?.(channel)) {
     return true;
   }
-  const threadId = slack.encodeThreadId({ channel, threadTs: rootTs });
+  const threadId = encodeThreadId({ channel, threadTs: rootTs });
   return (await getThreadSubscription(threadId)) !== null;
 }
 
@@ -190,7 +191,7 @@ export async function recordRevision(rawEvent: unknown): Promise<void> {
 export async function threadRevisions(
   threadId: string
 ): Promise<Map<string, MessageRevision[]>> {
-  const { channel, threadTs } = slack.decodeThreadId(threadId);
+  const { channel, threadTs } = decodeThreadId(threadId);
   const byMessage = new Map<string, MessageRevision[]>();
   const rows = await listThreadRevisions({
     channel,
@@ -214,7 +215,7 @@ export async function threadRevisions(
 
 /** The thread clean-up's reset. */
 export async function forgetThreadRevisions(threadId: string): Promise<void> {
-  const { channel, threadTs } = slack.decodeThreadId(threadId);
+  const { channel, threadTs } = decodeThreadId(threadId);
   if (threadTs) {
     await clearThreadRevisions({ channel, rootTs: threadTs });
   }

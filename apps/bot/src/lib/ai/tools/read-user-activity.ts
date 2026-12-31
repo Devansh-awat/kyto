@@ -1,6 +1,7 @@
 import type { WebClient } from '@slack/web-api';
 import { tool } from 'ai';
 import { z } from 'zod';
+import { channelIdFromThreadId } from '@/harness/thread-id';
 import type { Message } from '@/harness/types';
 import { slack } from '@/lib/chat';
 import { toRawSlackChannelId } from '@/lib/slack/ids';
@@ -185,7 +186,7 @@ export function readUserActivityTool({ message }: { message: Message }) {
       ? slack.webClient
       : slack.requireUserAccountClient();
     const mine = token ? undefined : await channelsOf(askerUserId);
-    mine?.add(slack.channelIdFromThreadId(message.threadId));
+    mine?.add(channelIdFromThreadId(message.threadId));
 
     const page = async (number: number) => {
       const { error, messages, ok } = responseSchema.parse(

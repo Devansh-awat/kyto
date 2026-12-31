@@ -1,7 +1,7 @@
 import { WebClient } from '@slack/web-api';
 import { tool } from 'ai';
 import { z } from 'zod';
-import { slack } from '@/lib/chat';
+import { decodeThreadId } from '@/harness/thread-id';
 import {
   parseSlackPermalink,
   toChatSlackChannelId,
@@ -154,7 +154,7 @@ export function readConversationHistoryTool({
     // gpt-6-luna fills every optional field, so an unused one arrives as "".
     const rawThreadId = threadId?.trim() || undefined;
     const decodedThread = rawThreadId?.startsWith('slack:')
-      ? slack.decodeThreadId(rawThreadId)
+      ? decodeThreadId(rawThreadId)
       : undefined;
     // A bare ts in `threadId` was ignored, so the read fell through to the
     // CHANNEL's newest 40 messages and the model answered from unrelated
@@ -175,7 +175,7 @@ export function readConversationHistoryTool({
     // The model sent only {limit, after} twice in one turn, the thread it
     // meant in context but never named (#56): nothing named means THIS
     // thread (or, with just a threadTs, this channel).
-    const current = slack.decodeThreadId(currentThreadId);
+    const current = decodeThreadId(currentThreadId);
     const named = Boolean(link || channelId || decodedThread);
     const range = Boolean(since?.trim() || until?.trim());
     const author = from

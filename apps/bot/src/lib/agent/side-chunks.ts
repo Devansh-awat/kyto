@@ -4,11 +4,11 @@
 // them as soon as they are pushed, interleaved with the stream's own chunks.
 export function createSideChunks<T>() {
   const queued: T[] = [];
-  let wake: (() => void) | undefined;
+  let wake: ((value: 'woken') => void) | undefined;
   return {
     push(chunk: T): void {
       queued.push(chunk);
-      wake?.();
+      wake?.('woken');
     },
     async *merge(source: AsyncIterable<T>): AsyncGenerator<T> {
       const iterator = source[Symbol.asyncIterator]();
@@ -19,10 +19,9 @@ export function createSideChunks<T>() {
             yield chunk;
             chunk = queued.shift();
           }
-          const woken = new Promise<'woken'>((resolve) => {
-            wake = () => resolve('woken');
-          });
-          const winner = await Promise.race([next, woken]);
+          const woken = Promise.withResolvers<'woken'>();
+          wake = woken.resolve;
+          const winner = await Promise.race([next, woken.promise]);
           wake = undefined;
           if (winner === 'woken') {
             continue;

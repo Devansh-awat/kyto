@@ -21,7 +21,9 @@ type RunTurn = (input: {
 
 async function pollOnce(runTurn: RunTurn): Promise<void> {
   const due = await claimDueThreadWakes(new Date());
-  for (const wake of due) {
+  // Claimed means gone from the table, so one that fails here must not take
+  // the others claimed with it down too.
+  const start = async (wake: (typeof due)[number]): Promise<void> => {
     const slot = wake.asUserAccount
       ? `${wake.threadId}${USER_ACCOUNT_TURN_SUFFIX}`
       : wake.threadId;
@@ -34,7 +36,7 @@ async function pollOnce(runTurn: RunTurn): Promise<void> {
         userId: wake.userId,
         wakeAt: new Date(Date.now() + BUSY_RETRY_MS),
       });
-      continue;
+      return;
     }
     const author = await slack.getUser(wake.userId);
     const message: Message = {
@@ -61,7 +63,21 @@ async function pollOnce(runTurn: RunTurn): Promise<void> {
         '[wakes] wake turn failed'
       );
     });
-  }
+  };
+  await Promise.all(
+    due.map((wake) =>
+      start(wake).catch((error: unknown) => {
+        logger.error(
+          {
+            err: errorMessage(error),
+            threadId: wake.threadId,
+            wakeId: wake.id,
+          },
+          '[wakes] could not start a wake'
+        );
+      })
+    )
+  );
 }
 
 export function startThreadWakes(runTurn: RunTurn): void {

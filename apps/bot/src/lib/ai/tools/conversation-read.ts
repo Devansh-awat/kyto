@@ -1,7 +1,9 @@
 import type { WebClient } from '@slack/web-api';
 import { z } from 'zod';
+import { readReplies } from '@/harness/replies';
 import type { Message } from '@/harness/types';
 import { slack } from '@/lib/chat';
+import { mapConcurrent } from '@/lib/utils/concurrency';
 import { isHiddenFromBot } from '@/lib/utils/message';
 import { markStoredSelfMention } from './utils';
 
@@ -150,7 +152,7 @@ export function askerReader({
       slack.readWith({
         channel,
         read: () =>
-          slack.readReplies({
+          readReplies({
             channel,
             client,
             cursor,
@@ -353,14 +355,10 @@ export async function readWindow({
   // Newest threads first: if the budget runs out, the recent ones are kept.
   const wanted = withReplies.slice(-WINDOW_MAX_THREADS);
   const replies = new Map<string, Message[]>();
-  let next = 0;
-  const worker = async () => {
-    while (next < wanted.length) {
-      const root = wanted[next];
-      next += 1;
-      if (!root) {
-        return;
-      }
+  await mapConcurrent({
+    items: wanted,
+    limit: WINDOW_THREAD_CONCURRENCY,
+    run: async (root) => {
       const thread = await reader
         .thread(root.id, { limit: WINDOW_THREAD_REPLIES })
         .catch(() => undefined);
@@ -370,11 +368,8 @@ export async function readWindow({
           thread.messages.filter((message) => message.id !== root.id)
         );
       }
-    }
-  };
-  await Promise.all(
-    Array.from({ length: WINDOW_THREAD_CONCURRENCY }, () => worker())
-  );
+    },
+  });
 
   const all = read
     .flatMap((root) => [root, ...(replies.get(root.id) ?? [])])

@@ -1,8 +1,9 @@
 import type { Reminder } from '@repo/db/queries';
 import { advanceReminder, getDueReminders } from '@repo/db/queries';
 import type { KytoBot as Chat } from '@/harness/bot';
+import { encodeThreadId } from '@/harness/thread-id';
 import { fetchUrlText } from '@/lib/ai/tools/url';
-import { slack } from '@/lib/chat';
+import { WatchEndedError } from '@/lib/errors/watch-ended';
 import type { ResolvedIdentity } from '@/lib/identity';
 import { resolveIdentity } from '@/lib/identity';
 import logger from '@/lib/logger';
@@ -10,7 +11,7 @@ import { reminderOrigin } from '@/lib/message-origins';
 import { runReminderAgent } from '@/lib/reminders/agent';
 import { runReminderBash } from '@/lib/reminders/bash';
 import { reminderChannelRefusal } from '@/lib/reminders/channel';
-import { checkWatch, WatchEndedError } from '@/lib/reminders/watch';
+import { checkWatch } from '@/lib/reminders/watch';
 import { errorMessage } from '@/lib/utils/error';
 
 // Every reminder, one-time ones included, is a row of kyto's own that this loop
@@ -262,7 +263,7 @@ async function runReminder({
         threadTs: reminder.replyThreadTs ?? '',
       };
       const target = channelThread.channel
-        ? bot.thread(slack.encodeThreadId(channelThread))
+        ? bot.thread(encodeThreadId(channelThread))
         : await bot.openDM(reminder.userId);
       await target.post({
         iconEmoji: identity.iconEmoji,

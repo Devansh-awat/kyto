@@ -5,6 +5,7 @@ import { jsonSchema, tool } from 'ai';
 import { z } from 'zod';
 import type { McpServerForTurn } from '@/lib/ai/mcp-scope';
 import { redactEmailResult, redactionNote } from '@/lib/email/redact';
+import { LegacySseFallbackError } from '@/lib/errors/legacy-sse-fallback';
 import { assertPublicHost } from '@/lib/public-url';
 import type { McpCategory, McpRule } from './mcp-permissions';
 import {
@@ -145,13 +146,6 @@ export function getMcpFailure(serverId: string): McpFailure | undefined {
 export function forgetMcpFailure(serverId: string): void {
   failures.delete(failureKey(serverId));
 }
-
-// A Streamable-HTTP probe that failed in the shape of an SSE-only server: the
-// POST is refused (404/405) or answered with something that is not JSON. Only
-// initialization acts on it — the SAME failure on a later call is a genuine
-// error, not a signal to switch transports. Not exported: transport is decided
-// here, not by a caller.
-class LegacySseFallbackError extends Error {}
 
 interface PendingSseRequest {
   reject: (error: unknown) => void;
@@ -754,32 +748,21 @@ function parseSseEvent(block: string): SseEvent | undefined {
 async function* sseEvents(
   body: ReadableStream<Uint8Array>
 ): AsyncGenerator<SseEvent> {
-  const reader = body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) {
-        return;
+  for await (const chunk of body) {
+    // SSE allows CRLF line endings; normalized so `\n\n` finds every event.
+    buffer += decoder.decode(chunk, { stream: true }).replaceAll('\r\n', '\n');
+    let boundary = buffer.indexOf('\n\n');
+    while (boundary !== -1) {
+      const block = buffer.slice(0, boundary);
+      buffer = buffer.slice(boundary + 2);
+      const event = parseSseEvent(block);
+      if (event) {
+        yield event;
       }
-      // SSE allows CRLF line endings; normalized so `\n\n` finds every event.
-      buffer += decoder
-        .decode(value, { stream: true })
-        .replaceAll('\r\n', '\n');
-      let boundary = buffer.indexOf('\n\n');
-      while (boundary !== -1) {
-        const block = buffer.slice(0, boundary);
-        buffer = buffer.slice(boundary + 2);
-        const event = parseSseEvent(block);
-        if (event) {
-          yield event;
-        }
-        boundary = buffer.indexOf('\n\n');
-      }
+      boundary = buffer.indexOf('\n\n');
     }
-  } finally {
-    await reader.cancel().catch(() => undefined);
   }
 }
 

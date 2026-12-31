@@ -274,9 +274,9 @@ export async function onSlackMessage(rawEvent: unknown): Promise<void> {
     return;
   }
   const link = await permalink(channel, ts);
-  for (const reminder of matching) {
+  const run = async (reminder: Reminder): Promise<void> => {
     if (!(await creatorMayWatch({ channel, reminder }))) {
-      continue;
+      return;
     }
     await fire({
       ...(reminder.trigger?.source === 'slack_message' &&
@@ -294,7 +294,8 @@ export async function onSlackMessage(rawEvent: unknown): Promise<void> {
       reminder,
       summary: `triggered by a message from <@${author}> in <#${channel}>: ${link}`,
     });
-  }
+  };
+  await Promise.all(matching.map(run));
 }
 
 const threadSchema = z.looseObject({
@@ -347,16 +348,25 @@ async function onEventDeleted({
   }
   // Anyone else's reply (a person, another bot, kyto answering someone) keeps
   // the whole thread: deleting only ours would leave theirs talking to nothing.
-  for (const reply of replies) {
-    if (!(reply.bot_id === slack.botId || reply.user === slack.botUserId)) {
-      return;
-    }
-    const origin = await getMessageOrigin({ channel, ts: reply.ts }).catch(
-      () => undefined
-    );
-    if (!(origin?.reminderId && ids.has(origin.reminderId))) {
-      return;
-    }
+  if (
+    replies.some(
+      (reply) =>
+        !(reply.bot_id === slack.botId || reply.user === slack.botUserId)
+    )
+  ) {
+    return;
+  }
+  const origins = await Promise.all(
+    replies.map((reply) =>
+      getMessageOrigin({ channel, ts: reply.ts }).catch(() => undefined)
+    )
+  );
+  if (
+    origins.some(
+      (origin) => !(origin?.reminderId && ids.has(origin.reminderId))
+    )
+  ) {
+    return;
   }
   for (const reply of replies) {
     await slack.webClient.chat
@@ -435,9 +445,9 @@ async function onThreadReply({
   }
   const link = await permalink(channel, threadTs);
   const text = visibleText(root);
-  for (const reminder of reached) {
+  const run = async (reminder: Reminder): Promise<void> => {
     if (!(await creatorMayWatch({ channel, reminder }))) {
-      continue;
+      return;
     }
     await fire({
       onceKey: threadTs,
@@ -449,7 +459,8 @@ async function onThreadReply({
       reminder,
       summary: `triggered by a thread reaching ${replies} replies: ${link}`,
     });
-  }
+  };
+  await Promise.all(reached.map(run));
 }
 
 const reactionEventSchema = z.looseObject({
@@ -547,16 +558,16 @@ export async function onSlackReaction(rawEvent: unknown): Promise<void> {
     : undefined;
   const message = fetched?.success ? fetched.data.message : undefined;
   const link = await permalink(channel, ts);
-  for (const reminder of matching) {
+  const run = async (reminder: Reminder): Promise<void> => {
     const { trigger } = reminder;
     if (trigger?.source !== 'slack_reaction') {
-      continue;
+      return;
     }
     if (
       trigger.threadTs &&
       trigger.threadTs !== (message?.thread_ts ?? message?.ts)
     ) {
-      continue;
+      return;
     }
     const count = trigger.minReactions
       ? reactionCount({
@@ -565,10 +576,10 @@ export async function onSlackReaction(rawEvent: unknown): Promise<void> {
         })
       : 0;
     if (trigger.minReactions && count < trigger.minReactions) {
-      continue;
+      return;
     }
     if (!(await creatorMayWatch({ channel, reminder }))) {
-      continue;
+      return;
     }
     const replyTo = trigger.replyToEvent
       ? { channel, threadTs: message?.thread_ts ?? ts }
@@ -580,7 +591,7 @@ export async function onSlackReaction(rawEvent: unknown): Promise<void> {
         reminder,
         summary: `triggered by <@${user}> reacting :${reaction}: to ${link}`,
       });
-      continue;
+      return;
     }
     const what = trigger.emoji ? `:${trigger.emoji}: reactions` : 'reactions';
     const text = message ? visibleText(message) : undefined;
@@ -591,7 +602,8 @@ export async function onSlackReaction(rawEvent: unknown): Promise<void> {
       reminder,
       summary: `triggered by a message reaching ${count} ${what}: ${link}`,
     });
-  }
+  };
+  await Promise.all(matching.map(run));
 }
 
 const sameSecret = (a: string, b: string) => {

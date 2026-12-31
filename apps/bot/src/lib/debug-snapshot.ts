@@ -9,7 +9,7 @@ import {
   saveDebugSnapshot,
 } from '@repo/db/queries';
 import { env } from '@/env';
-import { slack } from '@/lib/chat';
+import { decodeThreadId } from '@/harness/thread-id';
 import logger from '@/lib/logger';
 import { redactSecretsDeep } from '@/lib/redact';
 import { describeTiming } from '@/lib/turn-timings';
@@ -33,7 +33,7 @@ export async function createDebugSnapshot({
   createdBy: string;
   threadId: string;
 }): Promise<string> {
-  const { channel, threadTs } = slack.decodeThreadId(threadId);
+  const { channel, threadTs } = decodeThreadId(threadId);
   const [timings, logs, thinking, summary, revisions] = await Promise.all([
     listTurnTimings({ limit: 20, threadId }),
     readThreadLogs({

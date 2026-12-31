@@ -1,6 +1,8 @@
 import { env } from '@/env';
+import { decodeThreadId } from '@/harness/thread-id';
 import { bot, slack } from '@/lib/chat';
-import { BudgetExhaustedError, isKytoBug } from '@/lib/errors';
+import { isKytoBug } from '@/lib/errors';
+import { BudgetExhaustedError } from '@/lib/errors/budget-exhausted';
 import logger from '@/lib/logger';
 import { errorMessage } from '@/lib/utils/error';
 
@@ -37,7 +39,7 @@ export async function alertOwnerOfFailure({
   }
   lastAlertAt.set(kind, now);
   try {
-    const { channel, threadTs } = slack.decodeThreadId(threadId);
+    const { channel, threadTs } = decodeThreadId(threadId);
     const permalink = threadTs
       ? await slack.webClient.chat
           .getPermalink({ channel, message_ts: threadTs })

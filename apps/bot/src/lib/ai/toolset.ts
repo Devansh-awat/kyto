@@ -12,6 +12,7 @@ import { z } from 'zod';
 import { env } from '@/env';
 import type { KytoBot } from '@/harness/bot';
 import type { ThreadHandle } from '@/harness/thread';
+import { channelIdFromThreadId } from '@/harness/thread-id';
 import type { Message } from '@/harness/types';
 import { repeatedEffect, startEffect } from '@/lib/agent/inflight';
 import { noteToolNames } from '@/lib/agent/leaked-tool-name';
@@ -21,7 +22,6 @@ import { buildMcpTools } from '@/lib/ai/mcp';
 import { withBuiltinMcpServers } from '@/lib/ai/mcp-builtin';
 import { withMcpOauth } from '@/lib/ai/mcp-oauth';
 import { resolveTurnMcpServers } from '@/lib/ai/mcp-scope';
-import { slack } from '@/lib/chat';
 import { emojiUploadConfigured } from '@/lib/emoji-upload';
 import { hostingEnabled } from '@/lib/hosting/orchard';
 import { KEVINTON_USER_ID } from '@/lib/kevinton/identity';
@@ -649,7 +649,7 @@ export async function buildTools({
   // shared with this channel (or with a group it belongs to) is callable here.
   // Resolved ONCE — two tool families needing the same lookup is not a reason to
   // make the same query twice a turn.
-  const channelId = slack.channelIdFromThreadId(thread.id);
+  const channelId = channelIdFromThreadId(thread.id);
   const [channelGroupIds, { memory: memoryMode }] = await Promise.all([
     listGroupIdsForChannel(channelId).catch((error: unknown) => {
       logger.warn({ channelId, err: error }, '[channel-groups] lookup failed');
@@ -907,12 +907,11 @@ export async function buildTools({
             );
           }
           try {
-            const files: Awaited<ReturnType<typeof stageSandboxFile>>[] = [];
-            for (const part of parts) {
-              files.push(
-                await stageSandboxFile({ path: `${partsDir}/${part}` })
-              );
-            }
+            const files = await Promise.all(
+              parts.map((part) =>
+                stageSandboxFile({ path: `${partsDir}/${part}` })
+              )
+            );
             const restore = `cat ${parts.map((part) => shellQuote(part)).join(' ')} > ${shellQuote(name)} && echo '${hash}  ${name}' | sha256sum -c`;
             // Slack takes at most 10 files per message.
             for (

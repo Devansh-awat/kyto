@@ -9,7 +9,10 @@ import type { SandboxStore } from '@repo/sandbox';
 import { killSandbox } from '@repo/sandbox';
 import { env } from '@/env';
 import logger from '@/lib/logger';
+import { mapConcurrent } from '@/lib/utils/concurrency';
 import { errorMessage } from '@/lib/utils/error';
+
+const KILLS_AT_ONCE = 5;
 
 // A paused sandbox keeps its filesystem (and so its cost) indefinitely. Threads
 // go quiet forever, so anything untouched for this long is killed and forgotten;
@@ -103,18 +106,22 @@ async function reapOnce(): Promise<void> {
   const stale = await getStaleThreadSandboxes(
     new Date(Date.now() - SANDBOX_TTL_MS)
   );
-  for (const row of stale) {
-    await killSandbox(row.sandboxId, env.E2B_API_KEY).catch(
-      (error: unknown) => {
-        // Already gone is the common case; forget it either way.
-        logger.info(
-          { err: errorMessage(error), sandboxId: row.sandboxId },
-          '[sandbox] reaper could not kill sandbox'
-        );
-      }
-    );
-    await clearThreadSandbox(row.threadId).catch(() => undefined);
-  }
+  await mapConcurrent({
+    items: stale,
+    limit: KILLS_AT_ONCE,
+    run: async (row) => {
+      await killSandbox(row.sandboxId, env.E2B_API_KEY).catch(
+        (error: unknown) => {
+          // Already gone is the common case; forget it either way.
+          logger.info(
+            { err: errorMessage(error), sandboxId: row.sandboxId },
+            '[sandbox] reaper could not kill sandbox'
+          );
+        }
+      );
+      await clearThreadSandbox(row.threadId).catch(() => undefined);
+    },
+  });
   if (stale.length > 0) {
     logger.info({ count: stale.length }, '[sandbox] reaped idle sandboxes');
   }

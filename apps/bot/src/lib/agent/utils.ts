@@ -1,4 +1,5 @@
 import type { ThreadHandle as Thread } from '@/harness/thread';
+import { decodeThreadId } from '@/harness/thread-id';
 import { slack } from '@/lib/chat';
 import { isNativeCodeChannel } from '@/lib/code-channels';
 import logger from '@/lib/logger';
@@ -31,15 +32,15 @@ export async function startThinking({
 }: {
   thread: Thread;
 }): Promise<void> {
-  const { channel, threadTs } = slack.decodeThreadId(thread.id);
+  const { channel, threadTs } = decodeThreadId(thread.id);
   // A native code channel's one conversation: Slack's own "Working…" for the
   // channel's session, cleared at turn end (executeTurn).
   if (!threadTs && isNativeCodeChannel(channel)) {
     await setSessionStatus({ channel, status: 'processing' });
     return;
   }
+  // Slack shows a status only inside a thread.
   if (!threadTs) {
-    await thread.startTyping('is thinking');
     return;
   }
 
@@ -65,7 +66,7 @@ export function showWorkingOn({
   thread: Thread;
   title: string;
 }): void {
-  const { channel, threadTs } = slack.decodeThreadId(thread.id);
+  const { channel, threadTs } = decodeThreadId(thread.id);
   if (!threadTs) {
     return;
   }

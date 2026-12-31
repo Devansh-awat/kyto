@@ -5,6 +5,7 @@ import type { SandboxContext } from '@repo/ai';
 import { tool } from 'ai';
 import { z } from 'zod';
 import { sitesRoot } from '@/lib/sites/paths';
+import { mapConcurrent } from '@/lib/utils/concurrency';
 import { errorMessage } from '@/lib/utils/error';
 import { emojiList } from './emoji';
 import { shellQuote } from './workspace-files';
@@ -93,7 +94,8 @@ async function emojiIndex(): Promise<Emoji[]> {
   const savedAt = (await stat(path)).mtimeMs;
   if (index?.savedAt !== savedAt) {
     const emoji: Emoji[] = [];
-    for (const line of (await readFile(path, 'utf8')).split('\n')) {
+    const saved = await readFile(path, 'utf8');
+    for (const line of saved.split('\n')) {
       const [name, url, look] = line.split('\t');
       if (name && url && look) {
         emoji.push({ look: lookOf(look), name, url });
@@ -136,11 +138,10 @@ async function download({
   wanted: number[];
 }): Promise<Map<number, Uint8Array>> {
   const pictures = new Map<number, Uint8Array>();
-  let next = 0;
-  const worker = async () => {
-    while (next < wanted.length) {
-      const at = wanted[next] ?? 0;
-      next += 1;
+  await mapConcurrent({
+    items: wanted,
+    limit: DOWNLOADS_AT_ONCE,
+    run: async (at) => {
       const url = emoji[at]?.url ?? '';
       const response = await fetch(url, {
         signal: AbortSignal.timeout(DOWNLOAD_MS),
@@ -151,9 +152,8 @@ async function download({
       if (bytes && bytes.length <= MAX_EMOJI_BYTES) {
         pictures.set(at, bytes);
       }
-    }
-  };
-  await Promise.all(Array.from({ length: DOWNLOADS_AT_ONCE }, () => worker()));
+    },
+  });
   return pictures;
 }
 

@@ -1,8 +1,8 @@
 import { getSlackGrant } from '@repo/db/queries';
 import type { ThreadHandle as Thread } from '@/harness/thread';
+import { decodeThreadId } from '@/harness/thread-id';
 import type { Message } from '@/harness/types';
 import { runTurn } from '@/lib/agent';
-import { slack } from '@/lib/chat';
 import logger from '@/lib/logger';
 import {
   deleteMessageAsUser,
@@ -81,7 +81,7 @@ export async function handleSecret({
   // Delete FIRST, before the model runs. A turn can take minutes, and the
   // question is the part sitting in a public channel — leaving it up while
   // kyto thinks is the window this feature exists to close.
-  const { channel } = slack.decodeThreadId(thread.id);
+  const { channel } = decodeThreadId(thread.id);
   const deleted = await deleteMessageAsUser({
     channel,
     ts: message.id,

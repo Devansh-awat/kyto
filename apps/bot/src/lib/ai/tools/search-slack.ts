@@ -2,6 +2,7 @@ import type { WebClient } from '@slack/web-api';
 import { tool } from 'ai';
 import { z } from 'zod';
 import { recallActionToken } from '@/harness/action-tokens';
+import { channelIdFromThreadId } from '@/harness/thread-id';
 import type { Message } from '@/harness/types';
 import { slack } from '@/lib/chat';
 import logger from '@/lib/logger';
@@ -363,7 +364,7 @@ export function searchSlackTool({ message }: { message: Message }) {
   }) {
     const query = slackQuery(asked);
     const { userId } = message.author;
-    const currentChannel = slack.channelIdFromThreadId(message.threadId);
+    const currentChannel = channelIdFromThreadId(message.threadId);
     const parsedRaw = actionTokenSchema.safeParse(message.raw);
     const eventToken = parsedRaw.success
       ? (parsedRaw.data.action_token ??
@@ -401,20 +402,23 @@ export function searchSlackTool({ message }: { message: Message }) {
       // Never a hit from a channel tagged `no-agent-reads` (RFC 2i), nor a
       // `##`/`;;`/`aside ##` aside (RFC i, 2i). Slack's own `totalMatches`
       // can still count them; it is a count, not content.
-      const messages: unknown[] = [];
-      for (const hit of hits) {
-        const fields = hitFieldsSchema.safeParse(hit).data;
-        if (fields?.content && isIgnoredText(fields.content)) {
-          continue;
-        }
-        if (
-          fields?.channelId &&
-          (await channelTags(fields.channelId)).rules.has(READS_TAG)
-        ) {
-          continue;
-        }
-        messages.push(hit);
-      }
+      const seen = hits
+        .map((hit) => ({ fields: hitFieldsSchema.safeParse(hit).data, hit }))
+        .filter(({ fields }) => !isIgnoredText(fields?.content ?? ''));
+      const channels = new Set(
+        seen.flatMap(({ fields }) => fields?.channelId || [])
+      );
+      const closed = new Set<string>();
+      await Promise.all(
+        [...channels].map(async (channelId) => {
+          if ((await channelTags(channelId)).rules.has(READS_TAG)) {
+            closed.add(channelId);
+          }
+        })
+      );
+      const messages = seen
+        .filter(({ fields }) => !closed.has(fields?.channelId ?? ''))
+        .map(({ hit }) => hit);
       logger.debug(
         { count: messages.length, query, totalMatches, via },
         '[searchSlack] complete'

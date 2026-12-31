@@ -28,7 +28,10 @@ import { isMissingSandboxError, killSandbox } from '@repo/sandbox';
 import { env } from '@/env';
 import { bot } from '@/lib/chat';
 import logger from '@/lib/logger';
+import { mapConcurrent } from '@/lib/utils/concurrency';
 import { errorMessage } from '@/lib/utils/error';
+
+const KILLS_AT_ONCE = 5;
 
 /** Promoted past its author — global, or shared with a channel or group. */
 function isPromoted(memory: { isGlobal: boolean; scopeKind: string | null }) {
@@ -325,9 +328,7 @@ async function eraseDmSandboxes({
       return [];
     }
   );
-  let killed = 0;
-  let failed = 0;
-  for (const row of rows) {
+  const run = async (row: (typeof rows)[number]): Promise<boolean> => {
     // Already gone (expired, reaped) is the common case and not a failure. Any
     // OTHER error leaves the row in place: dropping it would orphan a sandbox
     // that still holds the user's files.
@@ -344,14 +345,14 @@ async function eraseDmSandboxes({
         return false;
       }
     );
-    if (!gone) {
-      failed += 1;
-      continue;
+    if (gone) {
+      await clearThreadSandbox(row.threadId).catch(() => undefined);
     }
-    await clearThreadSandbox(row.threadId).catch(() => undefined);
-    killed += 1;
-  }
-  return { failed, killed };
+    return gone;
+  };
+  const gone = await mapConcurrent({ items: rows, limit: KILLS_AT_ONCE, run });
+  const killed = gone.filter(Boolean).length;
+  return { failed: gone.length - killed, killed };
 }
 
 async function eraseSettings(userId: string): Promise<{
@@ -366,18 +367,19 @@ async function eraseSettings(userId: string): Promise<{
     listUserModelCredentials(userId).catch(() => []),
   ]);
   await clearUserCustomization(userId).catch(() => undefined);
-  for (const server of servers) {
-    await removeMcpServer({ name: server.name, userId }).catch(() => undefined);
-  }
+  await Promise.all(
+    servers.map(({ name }) =>
+      removeMcpServer({ name, userId }).catch(() => undefined)
+    )
+  );
   // Thread grants they clicked on OTHER people's shared servers; their own
   // servers' grants went with the servers above.
   await deleteMcpThreadGrantsForUser(userId).catch(() => undefined);
-  for (const credential of credentials) {
-    await deleteUserModelCredential({
-      provider: credential.provider,
-      userId,
-    }).catch(() => undefined);
-  }
+  await Promise.all(
+    credentials.map(({ provider }) =>
+      deleteUserModelCredential({ provider, userId }).catch(() => undefined)
+    )
+  );
   await deleteChatgptAccount(userId).catch(() => undefined);
   // Their own Slack token (search-as-them, !secret): "everything" includes it.
   await deleteSlackGrant(userId).catch(() => undefined);

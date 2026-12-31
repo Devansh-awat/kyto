@@ -139,9 +139,7 @@ async function curate(author: string): Promise<void> {
       id: kept.id,
       summary: merge.summary,
     });
-    for (const memory of absorbed) {
-      await deleteMemory(memory.id);
-    }
+    await Promise.all(absorbed.map(({ id }) => deleteMemory(id)));
     changes.push({
       action: 'merge',
       keptBefore: snapshot(kept),

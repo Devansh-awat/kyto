@@ -2,6 +2,7 @@ import { mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import nodePath from 'node:path';
 import type { SandboxContext } from '@repo/ai';
 import logger from '@/lib/logger';
+import { mapConcurrent } from '@/lib/utils/concurrency';
 import {
   RESERVED_SITE_NAMES,
   resolveWithin,
@@ -9,6 +10,8 @@ import {
   sitesRoot,
   siteUrl,
 } from './paths';
+
+const COPIES_AT_ONCE = 8;
 
 // Limits keep a single deploy from exhausting host disk or hanging on a huge
 // build directory. Static sites are small; these are generous ceilings.
@@ -129,10 +132,10 @@ export async function deploySiteFromSandbox({
     `${name}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
   );
 
-  let totalBytes = 0;
   try {
     await mkdir(staging, { recursive: true });
 
+    const targets: { dest: string; relative: string }[] = [];
     for (const { path: relative } of files) {
       if (!isSafeRelative(relative)) {
         return { error: `Unsafe path in build: ${relative}`, ok: false };
@@ -141,18 +144,32 @@ export async function deploySiteFromSandbox({
       if (!dest) {
         return { error: `Path escapes site root: ${relative}`, ok: false };
       }
-
-      const bytes = await session.readBinaryFile({
-        path: nodePath.posix.join(sourceDir, relative),
-      });
-      if (!bytes) {
-        return { error: `Could not read ${relative} from sandbox.`, ok: false };
-      }
-      totalBytes += bytes.byteLength;
-
-      await mkdir(nodePath.dirname(dest), { recursive: true });
-      await writeFile(dest, bytes);
+      targets.push({ dest, relative });
     }
+    let unread: string | undefined;
+    const sizes = await mapConcurrent({
+      items: targets,
+      limit: COPIES_AT_ONCE,
+      run: async ({ dest, relative }) => {
+        // One missing file already fails the deploy; don't copy the rest.
+        const bytes = unread
+          ? undefined
+          : await session.readBinaryFile({
+              path: nodePath.posix.join(sourceDir, relative),
+            });
+        if (!bytes) {
+          unread ??= relative;
+          return 0;
+        }
+        await mkdir(nodePath.dirname(dest), { recursive: true });
+        await writeFile(dest, bytes);
+        return bytes.byteLength;
+      },
+    });
+    if (unread) {
+      return { error: `Could not read ${unread} from sandbox.`, ok: false };
+    }
+    const totalBytes = sizes.reduce((sum, size) => sum + size, 0);
 
     // Atomic swap: replace the existing site (or page sub-path) in one rename.
     // For a page deploy the parent dirs may not exist yet, and siblings must

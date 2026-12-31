@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { bot, slack } from '@/lib/chat';
 import { lookupFlaronChannel, searchFlaronChannels } from '@/lib/flaron';
 import { toChatSlackChannelId, toRawSlackChannelId } from '@/lib/slack/ids';
+import { mapConcurrent } from '@/lib/utils/concurrency';
 import { errorMessage } from '@/lib/utils/error';
 import { assertReadableChannel } from './utils';
 
@@ -73,22 +74,13 @@ export function getChannelInfoTool({
           cursor = page.response_metadata?.next_cursor || undefined;
         } while (cursor && ids.length < MAX_MEMBERS);
         const detailed = ids.slice(0, MAX_DETAILED);
-        const people: {
-          id: string;
-          isBot: boolean | null;
-          name: string;
-          realName: string | null;
-          title?: string;
-        }[] = [];
-        let next = 0;
-        const worker = async () => {
-          while (next < detailed.length) {
-            const index = next;
-            next += 1;
-            const id = detailed[index] ?? '';
+        const people = await mapConcurrent({
+          items: detailed,
+          limit: LOOKUP_CONCURRENCY,
+          run: async (id) => {
             const author = await bot.getUser(id);
             // A failed lookup leaves isBot unknown, never "human".
-            people[index] = {
+            return {
               id,
               isBot: author.isBot ?? null,
               name: author.userName,
@@ -99,11 +91,8 @@ export function getChannelInfoTool({
               // it took 80 seconds (#325).
               ...(author.title ? { title: author.title } : {}),
             };
-          }
-        };
-        await Promise.all(
-          Array.from({ length: LOOKUP_CONCURRENCY }, () => worker())
-        );
+          },
+        });
         const bots = people.filter((person) => person.isBot === true).length;
         const unknown = people.filter((person) => person.isBot === null).length;
         return {
@@ -163,13 +152,10 @@ export function getChannelsInfoTool({
         .describe('Channel ids (C…/G…) or <#C…|name> links.'),
     }),
     execute: async ({ channelIds }) => {
-      const results: Record<string, unknown>[] = [];
-      let next = 0;
-      const worker = async () => {
-        while (next < channelIds.length) {
-          const index = next;
-          next += 1;
-          const given = channelIds[index] ?? '';
+      const results = await mapConcurrent({
+        items: channelIds,
+        limit: BULK_CONCURRENCY,
+        run: async (given): Promise<Record<string, unknown>> => {
           const chatChannelId = toChatSlackChannelId(given);
           const raw = toRawSlackChannelId(chatChannelId);
           try {
@@ -177,7 +163,7 @@ export function getChannelsInfoTool({
               askerUserId,
               currentThreadId,
             });
-            results[index] = {
+            return {
               id: info.id,
               name: info.name,
               isDM: info.isDM ?? false,
@@ -191,16 +177,12 @@ export function getChannelsInfoTool({
             const flaron = CHANNEL_ID.test(raw)
               ? await lookupFlaronChannel({ id: raw }).catch(() => undefined)
               : undefined;
-            results[index] =
-              flaron && flaron.visibility !== 'unknown'
-                ? { ...flaron, kytoCanRead: false }
-                : { id: raw, error: errorMessage(error) };
+            return flaron && flaron.visibility !== 'unknown'
+              ? { ...flaron, kytoCanRead: false }
+              : { id: raw, error: errorMessage(error) };
           }
-        }
-      };
-      await Promise.all(
-        Array.from({ length: BULK_CONCURRENCY }, () => worker())
-      );
+        },
+      });
       const failed = results.filter((result) => 'error' in result).length;
       return {
         channels: results,
@@ -247,31 +229,21 @@ export function findChannelsTool() {
         ),
     }),
     execute: async ({ queries }) => {
-      const results: {
-        channels: Awaited<ReturnType<typeof channelsNamed>>;
-        more?: number;
-        query: string;
-      }[] = [];
       const shown = queries.length === 1 ? MANY_MATCHES : FEW_MATCHES;
-      let next = 0;
-      const worker = async () => {
-        while (next < queries.length) {
-          const at = next;
-          next += 1;
-          const query = queries[at] ?? '';
+      const results = await mapConcurrent({
+        items: queries,
+        limit: BULK_CONCURRENCY,
+        run: async (query) => {
           const channels = await channelsNamed(query);
-          results[at] = {
+          return {
             channels: channels.slice(0, shown),
             ...(channels.length > shown
               ? { more: channels.length - shown }
               : {}),
             query,
           };
-        }
-      };
-      await Promise.all(
-        Array.from({ length: BULK_CONCURRENCY }, () => worker())
-      );
+        },
+      });
       const none = results.filter(({ channels }) => channels.length === 0);
       return {
         results,

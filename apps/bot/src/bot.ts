@@ -2,6 +2,7 @@ import { env } from '@/env';
 import { noteAccountInChannel } from '@/features/channel-pairing';
 import type { KytoBot } from '@/harness/bot';
 import type { ThreadHandle as Thread } from '@/harness/thread';
+import { decodeThreadId, encodeThreadId } from '@/harness/thread-id';
 import type { Message } from '@/harness/types';
 import { runTurn, stopTurn } from '@/lib/agent';
 import { isAwaitedReply } from '@/lib/agent/awaited-reply';
@@ -101,7 +102,7 @@ bot.onAction(FOLLOW_UP_ACTIONS, async (event) => {
     const posted = await thread.post({
       markdown: `<@${event.user.userId}>: ${label}`,
     });
-    const { channel } = slack.decodeThreadId(thread.id);
+    const { channel } = decodeThreadId(thread.id);
     await answerMention({
       asUserAccount: false,
       message: {
@@ -157,7 +158,7 @@ function pingsAccount(message: Message): boolean {
  * query (two, one per kyto) for every message in every channel kyto is in.
  */
 function rootsNewThread(message: Message): boolean {
-  return slack.decodeThreadId(message.threadId).threadTs === message.id;
+  return decodeThreadId(message.threadId).threadTs === message.id;
 }
 
 /**
@@ -227,7 +228,7 @@ function listen(target: KytoBot): void {
         });
     if (asUserAccount) {
       if (firstTimeForAccount(message)) {
-        noteAccountInChannel(slack.decodeThreadId(thread.id).channel).catch(
+        noteAccountInChannel(decodeThreadId(thread.id).channel).catch(
           () => undefined
         );
         await answerMention({ asUserAccount, message, thread });
@@ -313,7 +314,7 @@ const CONTEXT_OPENER =
  * own UI it is the request itself, and is answered.
  */
 function skipsCodeChannelOpener(message: Message): boolean {
-  const row = knownCodeChannel(slack.decodeThreadId(message.threadId).channel);
+  const row = knownCodeChannel(decodeThreadId(message.threadId).channel);
   return Boolean(
     row?.native &&
       row.originThreadId &&
@@ -333,7 +334,7 @@ async function adoptStartedCodeChannel({
   message: Message;
   thread: Thread;
 }): Promise<{ message: Message; thread: Thread }> {
-  const { channel, threadTs } = slack.decodeThreadId(message.threadId);
+  const { channel, threadTs } = decodeThreadId(message.threadId);
   if (
     threadTs !== message.id ||
     message.author.isBot === true ||
@@ -351,7 +352,7 @@ async function adoptStartedCodeChannel({
     { channel, userId: message.author.userId },
     '[code-channel] adopted a code channel started from Slack'
   );
-  const channelThreadId = slack.encodeThreadId({ channel, threadTs: '' });
+  const channelThreadId = encodeThreadId({ channel, threadTs: '' });
   return {
     message: { ...message, threadId: channelThreadId },
     thread: bot.thread(channelThreadId),
@@ -488,8 +489,7 @@ async function answerMention({
     // it into. Not for `!secret` either: subscribing makes the thread's later
     // replies kyto's to answer, and a private question shouldn't leave that
     // trail.
-    const atRoot =
-      message.id === slack.decodeThreadId(message.threadId).threadTs;
+    const atRoot = message.id === decodeThreadId(message.threadId).threadTs;
     if (
       !fromBot &&
       secretQuestion(message) === null &&
@@ -535,7 +535,7 @@ async function answerThreadMessage({
   // that the agent answers everything in its channel; in an ordinary one,
   // every top-level message. Bots still need an explicit mention there
   // (lib/bot-pings).
-  const { channel, threadTs } = slack.decodeThreadId(message.threadId);
+  const { channel, threadTs } = decodeThreadId(message.threadId);
   if (!asUserAccount && message.author.isBot !== true) {
     if (isNativeCodeChannel(channel)) {
       if (!skipsCodeChannelOpener(message)) {
@@ -776,7 +776,7 @@ async function refuseBanned(
  * JOIN needs their absence proven.
  */
 async function actingTags(message: Message): Promise<ChannelTags | undefined> {
-  const { channel } = slack.decodeThreadId(message.threadId);
+  const { channel } = decodeThreadId(message.threadId);
   const tags = await channelTags(channel);
   if (memberRefusalFor(tags)) {
     await leaveTaggedChannel(channel);

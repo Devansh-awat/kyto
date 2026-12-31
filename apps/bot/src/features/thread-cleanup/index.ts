@@ -2,6 +2,7 @@ import { clearThreadSummary, clearThreadThinking } from '@repo/db/queries';
 import type { WebClient } from '@slack/web-api';
 import { z } from 'zod';
 import { env } from '@/env';
+import { encodeThreadId } from '@/harness/thread-id';
 import type { MessageShortcutEvent } from '@/harness/types';
 import { mrkdwn, plainText } from '@/harness/views';
 import { stopTurn } from '@/lib/agent/turns';
@@ -188,7 +189,7 @@ async function deleteKytoReplies({
   ownerId: string;
   threadTs: string;
 }): Promise<void> {
-  const threadId = slack.encodeThreadId({ channel: channelId, threadTs });
+  const threadId = encodeThreadId({ channel: channelId, threadTs });
   // A turn still running would keep posting into the thread being cleared.
   stopTurn({ source: 'thread-cleanup', threadId, userId: ownerId });
   let deleted = 0;
@@ -353,6 +354,6 @@ bot.onMessageShortcut(DELETE_MESSAGE_SHORTCUT, async (event) => {
   }
   // The message is gone from the history kyto reads, but its stored reasoning
   // or digest may still quote it.
-  await forgetThread(slack.encodeThreadId({ channel: channelId, threadTs }));
+  await forgetThread(encodeThreadId({ channel: channelId, threadTs }));
   await say("Deleted, and cleared kyto's memory of this thread.");
 });

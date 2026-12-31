@@ -221,7 +221,8 @@ export async function graphqlTarget({
     }
   }
   if (nodeIds.size > 0) {
-    for (const info of (await resolveNodes([...nodeIds])).values()) {
+    const nodes = await resolveNodes([...nodeIds]);
+    for (const info of nodes.values()) {
       if (info.repo) {
         repos.add(info.repo);
       } else if (!(info.type && ACTOR_TYPES.has(info.type))) {

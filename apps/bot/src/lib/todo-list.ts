@@ -1,4 +1,5 @@
 import type { ThreadHandle } from '@/harness/thread';
+import { decodeThreadId } from '@/harness/thread-id';
 import logger from '@/lib/logger';
 import { errorMessage } from '@/lib/utils/error';
 
@@ -105,7 +106,7 @@ async function repost(list: TodoList): Promise<void> {
   if (old) {
     await list.thread.adapter.webClient.chat
       .delete({
-        channel: list.thread.adapter.decodeThreadId(list.thread.id).channel,
+        channel: decodeThreadId(list.thread.id).channel,
         ts: old,
       })
       .catch(() => undefined);
@@ -218,7 +219,7 @@ export async function endTodoTurn({
   await enqueue(list, async () => {
     if (list.ts) {
       await list.thread.adapter.webClient.chat.delete({
-        channel: list.thread.adapter.decodeThreadId(threadId).channel,
+        channel: decodeThreadId(threadId).channel,
         ts: list.ts,
       });
     }

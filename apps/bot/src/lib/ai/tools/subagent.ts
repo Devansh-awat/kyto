@@ -12,6 +12,7 @@ import { tool } from 'ai';
 import { z } from 'zod';
 import type { KytoBot } from '@/harness/bot';
 import type { ThreadHandle } from '@/harness/thread';
+import { decodeThreadId } from '@/harness/thread-id';
 import type { Message, StreamChunk } from '@/harness/types';
 import { createCompactionReporter } from '@/lib/agent/compaction-card';
 import { requestHints } from '@/lib/ai/hints';
@@ -441,6 +442,14 @@ export function runSubagentTool({
                     ...drawn.filter((option) => option.model !== priorModel),
                   ]
                 : drawn;
+              const progress = {
+                onTextDelta: (text: string) => {
+                  report += text;
+                },
+                onToolActivity: () => {
+                  ranTools = true;
+                },
+              };
               for (const [index, attempt] of roster.entries()) {
                 const modelTaskId = `model-${index}`;
                 const modelTitle = index > 0 ? 'Model · fallback' : 'Model';
@@ -472,13 +481,8 @@ export function runSubagentTool({
                   // the only voice in the thread.
                   yield* compaction.merge(
                     renderStream({
+                      ...progress,
                       knownTools,
-                      onTextDelta: (text) => {
-                        report += text;
-                      },
-                      onToolActivity: () => {
-                        ranTools = true;
-                      },
                       stream: result.fullStream,
                     })
                   );
@@ -628,7 +632,7 @@ export function runSubagentTool({
             // "Something went wrong" from an unfamiliar identity (#138). The
             // parent still gets the error in this tool result, so take the orphan
             // bubble back rather than leave it unexplained in the thread.
-            const { channel } = slack.decodeThreadId(thread.id);
+            const { channel } = decodeThreadId(thread.id);
             for (const ts of postedPlan) {
               await slack.webClient.chat
                 .delete({ channel, ts })
@@ -688,28 +692,26 @@ export function runSubagentTool({
       // A turn started BY a wake doesn't get to schedule another one, or five
       // subagents reporting back could each spawn a turn that spawns more.
       const mayWake = !message.id.startsWith(WAKE_MESSAGE_PREFIX);
-      job.then(
-        (result) => {
-          settle(result);
-          if (mayWake) {
-            wakeThread({ asUserAccount, job: record, message, thread }).catch(
-              () => undefined
-            );
-          }
-        },
-        (error: unknown) => {
+      const finish = async (): Promise<void> => {
+        try {
+          settle(await job);
+        } catch (error) {
           settle({ error: errorMessage(error), success: false });
           logger.error(
             { err: error, thread: thread.id },
             '[subagent] background run failed'
           );
-          if (mayWake) {
-            wakeThread({ asUserAccount, job: record, message, thread }).catch(
-              () => undefined
-            );
-          }
         }
-      );
+        if (mayWake) {
+          await wakeThread({ asUserAccount, job: record, message, thread });
+        }
+      };
+      finish().catch((error: unknown) => {
+        logger.warn(
+          { err: errorMessage(error), id, threadId: thread.id },
+          '[subagent] could not wake the thread'
+        );
+      });
       const jobLabel = label ? `"${label}"` : 'it';
       return {
         background: true,

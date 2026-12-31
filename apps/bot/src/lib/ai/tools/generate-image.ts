@@ -76,6 +76,28 @@ async function saveToSandbox({
   }
 }
 
+/** Every image saved, in order; `saved` is null for one that couldn't be. */
+function saveAll({
+  getSandboxContext,
+  images,
+}: {
+  getSandboxContext: () => SandboxContext;
+  images: Uint8Array[];
+}) {
+  return Promise.all(
+    images.map(async (bytes, index) => {
+      const mediaType = detectMediaType(bytes);
+      const saved = await saveToSandbox({
+        bytes,
+        getSandboxContext,
+        index,
+        mediaType,
+      });
+      return { bytes, mediaType, saved };
+    })
+  );
+}
+
 /**
  * One chat-completions call to the image model: generates from `prompt` alone,
  * or edits when `images` are attached. Returns the raw bytes of every image the
@@ -172,10 +194,15 @@ async function runEdit({
 }) {
   const context = getSandboxContext();
   const inputs: { bytes: Uint8Array; mediaType: string }[] = [];
-  for (const path of editPaths) {
-    const bytes = await Promise.resolve(
-      context.session.readBinaryFile({ path })
-    ).catch(() => null);
+  const read = await Promise.all(
+    editPaths.map(async (path) => ({
+      bytes: await Promise.resolve(
+        context.session.readBinaryFile({ path })
+      ).catch(() => null),
+      path,
+    }))
+  );
+  for (const { bytes, path } of read) {
     if (!bytes) {
       return {
         error: `Could not read "${path}" from the sandbox. Check the path: an image someone posted is downloaded into your workspace, and listing the directory will show its real name.`,
@@ -197,14 +224,8 @@ async function runEdit({
   const total = edited.bytes.length;
   const paths: string[] = [];
   let uploaded = 0;
-  for (const [index, bytes] of edited.bytes.entries()) {
-    const mediaType = detectMediaType(bytes);
-    const saved = await saveToSandbox({
-      bytes,
-      getSandboxContext,
-      index,
-      mediaType,
-    });
+  const results = await saveAll({ getSandboxContext, images: edited.bytes });
+  for (const [index, { bytes, mediaType, saved }] of results.entries()) {
     if (saved) {
       paths.push(saved);
     }
@@ -296,14 +317,8 @@ export function generateImageTool({
         const total = generated.length;
         const paths: string[] = [];
         let uploaded = 0;
-        for (const [index, bytes] of generated.entries()) {
-          const mediaType = detectMediaType(bytes);
-          const saved = await saveToSandbox({
-            bytes,
-            getSandboxContext,
-            index,
-            mediaType,
-          });
+        const files = await saveAll({ getSandboxContext, images: generated });
+        for (const [index, { bytes, mediaType, saved }] of files.entries()) {
           if (saved) {
             paths.push(saved);
           }

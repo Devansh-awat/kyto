@@ -8,6 +8,7 @@ import {
 } from '@repo/db/queries';
 import { env } from '@/env';
 import type { ThreadHandle as Thread } from '@/harness/thread';
+import { channelIdFromThreadId, decodeThreadId } from '@/harness/thread-id';
 import type { Message } from '@/harness/types';
 import { threadModelChoice } from '@/lib/agent/model-choice';
 import { slack } from '@/lib/chat';
@@ -24,8 +25,8 @@ export async function requestHints({
   message: Message;
   thread: Thread;
 }): Promise<RequestHints> {
-  const channelId = slack.channelIdFromThreadId(thread.id);
-  const { channel: rawChannelId } = slack.decodeThreadId(thread.id);
+  const channelId = channelIdFromThreadId(thread.id);
+  const { channel: rawChannelId } = decodeThreadId(thread.id);
   const [groupIds, { memory: memoryMode }] = await Promise.all([
     listGroupIdsForChannel(channelId).catch(() => []),
     threadModelChoice(thread.id),

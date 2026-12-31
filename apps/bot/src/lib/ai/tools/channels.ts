@@ -5,7 +5,10 @@ import { slack } from '@/lib/chat';
 import logger from '@/lib/logger';
 import { isMember } from '@/lib/slack/channel-access';
 import { joinRefusal } from '@/lib/slack/rule-tags';
+import { mapConcurrent } from '@/lib/utils/concurrency';
 import { errorMessage } from '@/lib/utils/error';
+
+const DMS_AT_ONCE = 5;
 
 const createChannelSchema = z.looseObject({
   channel: z
@@ -513,14 +516,17 @@ export function inviteToChannelTool({
           if (inChannel) {
             told = 'said in the channel who asked';
           } else {
-            for (const user of invited) {
-              await slack.webClient
-                .apiCall('chat.postMessage', {
-                  channel: user,
-                  text: `_<@${authorUserId}> asked me to add you to <#${channel}>_`,
-                })
-                .catch(() => undefined);
-            }
+            await mapConcurrent({
+              items: invited,
+              limit: DMS_AT_ONCE,
+              run: (user) =>
+                slack.webClient
+                  .apiCall('chat.postMessage', {
+                    channel: user,
+                    text: `_<@${authorUserId}> asked me to add you to <#${channel}>_`,
+                  })
+                  .catch(() => undefined),
+            });
             told = 'told each person added, in a DM, who asked';
           }
         }

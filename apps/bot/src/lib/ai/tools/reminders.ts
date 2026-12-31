@@ -19,6 +19,7 @@ import {
 import { tool } from 'ai';
 import { z } from 'zod';
 import { env } from '@/env';
+import { decodeThreadId } from '@/harness/thread-id';
 import type { Message } from '@/harness/types';
 import { slack } from '@/lib/chat';
 import { reminderChannelRefusal } from '@/lib/reminders/channel';
@@ -198,7 +199,7 @@ function resolveReplyThread({
   channelId: string | null;
   message: Message;
 }): { channelId: string; replyThreadTs: string } | { error: string } {
-  const here = slack.decodeThreadId(message.threadId);
+  const here = decodeThreadId(message.threadId);
   if (channelId && channelId !== here.channel) {
     return {
       error: `replyInThread posts into the thread you're in now, which is in <#${here.channel}>, not <#${channelId}>. Drop channelId to post here, or drop replyInThread to post top-level there.`,
@@ -234,7 +235,7 @@ export async function resolveTarget({
     replyInThread === undefined &&
     !named &&
     kind !== 'agent' &&
-    slack.decodeThreadId(message.threadId).channel.startsWith('D');
+    decodeThreadId(message.threadId).channel.startsWith('D');
   const thread =
     replyInThread || isDefault
       ? resolveReplyThread({ channelId: named, message })
@@ -536,13 +537,14 @@ An 'agent' reminder receives the event (the message text, the reaction, the webh
         input.replyToEvent && 'channel' in built.trigger
           ? [built.trigger.channel, ...(built.trigger.channels ?? [])]
           : [];
-      for (const channel of watched) {
-        const refusal = await reminderChannelRefusal({
-          channelId: channel,
-          userId: message.author.userId,
-        });
+      const refusals = await Promise.all(
+        watched.map((channelId) =>
+          reminderChannelRefusal({ channelId, userId: message.author.userId })
+        )
+      );
+      for (const [index, refusal] of refusals.entries()) {
         if (refusal) {
-          return { error: `<#${channel}>: ${refusal}`, success: false };
+          return { error: `<#${watched[index]}>: ${refusal}`, success: false };
         }
       }
       const target = watched[0]
@@ -593,7 +595,7 @@ An 'agent' reminder receives the event (the message text, the reaction, the webh
             : `POST anything to ${webhookUrl(reminder)} and the body reaches the reminder. Keep the URL private: it is the only key.`;
         // The plan card shows tool results to everyone in the conversation,
         // so outside a DM the key goes to the asker alone.
-        const { channel, threadTs } = slack.decodeThreadId(message.threadId);
+        const { channel, threadTs } = decodeThreadId(message.threadId);
         if (channel.startsWith('D')) {
           return { id: reminder.id, setup, success: true, summary };
         }
@@ -676,27 +678,30 @@ async function buildTrigger({
   }
   // Each channel is checked on its own; one that fails is left out and named,
   // not a reason to refuse the rest.
-  const watched: string[] = [];
-  const skipped: string[] = [];
-  for (const raw of new Set(input.watchChannels.map(toRawSlackChannelId))) {
+  const check = async (raw: string) => {
     const readable = await mayReadChannel({
       askerUserId: message.author.userId,
       channelId: raw,
-      currentChannelId: slack.decodeThreadId(message.threadId).channel,
+      currentChannelId: decodeThreadId(message.threadId).channel,
     });
     if (!readable) {
-      skipped.push(`<#${raw}>: you can't read it`);
-      continue;
+      return { raw, refusal: `<#${raw}>: you can't read it` };
     }
     const info = await slack.webClient.conversations
       .info({ channel: raw })
       .catch(() => undefined);
-    if (!info?.channel?.is_member) {
-      skipped.push(`<#${raw}>: kyto isn't in it (invite kyto, then add it)`);
-      continue;
-    }
-    watched.push(raw);
-  }
+    return info?.channel?.is_member
+      ? { raw }
+      : {
+          raw,
+          refusal: `<#${raw}>: kyto isn't in it (invite kyto, then add it)`,
+        };
+  };
+  const checked = await Promise.all(
+    [...new Set(input.watchChannels.map(toRawSlackChannelId))].map(check)
+  );
+  const watched = checked.flatMap(({ raw, refusal }) => (refusal ? [] : raw));
+  const skipped = checked.flatMap(({ refusal }) => refusal ?? []);
   const [channel, ...rest] = watched;
   if (!channel) {
     return {
@@ -1327,7 +1332,7 @@ export function listRemindersTool({ message }: { message: Message }) {
           // A webhook's URL is its key: only to its creator, only in a DM.
           ...(row.webhookSecret &&
           row.userId === message.author.userId &&
-          slack.decodeThreadId(message.threadId).channel.startsWith('D')
+          decodeThreadId(message.threadId).channel.startsWith('D')
             ? { webhookUrl: webhookUrl(row) }
             : {}),
         })),

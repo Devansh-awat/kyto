@@ -57,11 +57,13 @@ async function buildAssets(): Promise<WhiteboardAssets> {
     nodePath.join(directory, STYLESHEET_FILE),
     Bun.file(nodePath.join(distRoot, 'index.css'))
   );
-  for (const dir of VENDOR_DIRS) {
-    await cp(nodePath.join(distRoot, dir), nodePath.join(directory, dir), {
-      recursive: true,
-    });
-  }
+  await Promise.all(
+    VENDOR_DIRS.map((dir) =>
+      cp(nodePath.join(distRoot, dir), nodePath.join(directory, dir), {
+        recursive: true,
+      })
+    )
+  );
 
   // The filenames stay stable so pages published by an older build keep
   // resolving; the version query is what stops a browser serving a cached

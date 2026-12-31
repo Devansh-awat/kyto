@@ -2,7 +2,7 @@ import { getNotebooks, saveNotebook } from '@repo/db/queries';
 import { tool } from 'ai';
 import { z } from 'zod';
 import { env } from '@/env';
-import { slack } from '@/lib/chat';
+import { decodeThreadId } from '@/harness/thread-id';
 import logger from '@/lib/logger';
 import {
   applyNotebookEdit,
@@ -304,7 +304,7 @@ export function kevintonTools({
     },
   });
 
-  const channelId = slack.decodeThreadId(threadId).channel;
+  const channelId = decodeThreadId(threadId).channel;
   const notebookEdits: string[] = [];
   const runNotebook = async ({
     action,

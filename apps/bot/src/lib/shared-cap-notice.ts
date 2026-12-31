@@ -1,7 +1,7 @@
 import { appendThreadWake } from '@repo/db/queries';
 import type { ThreadHandle } from '@/harness/thread';
 import type { Message } from '@/harness/types';
-import { SharedCapError } from '@/lib/errors';
+import { SharedCapError } from '@/lib/errors/shared-cap';
 import logger from '@/lib/logger';
 import { DAILY_SHARED_CAP_USD } from '@/lib/spend';
 import { errorMessage } from '@/lib/utils/error';

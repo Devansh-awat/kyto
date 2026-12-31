@@ -2,7 +2,7 @@ import { drawnAttempts, streamAttempt } from '@repo/ai';
 import { tool } from 'ai';
 import { z } from 'zod';
 import type { KytoBot as Chat } from '@/harness/bot';
-import { slack } from '@/lib/chat';
+import { channelIdFromThreadId, decodeThreadId } from '@/harness/thread-id';
 import { isHiddenFromBot } from '@/lib/utils/message';
 import { assertReadableChannel, assertTagsAllowRead } from './utils';
 
@@ -27,11 +27,11 @@ export function summarizeThreadTool({
     }),
     execute: async (input) => {
       const targetThreadId = input.threadId ?? threadId;
-      const channelId = slack.channelIdFromThreadId(targetThreadId);
+      const channelId = channelIdFromThreadId(targetThreadId);
       await assertTagsAllowRead({
         channelId,
         currentThreadId: threadId,
-        threadTs: slack.decodeThreadId(targetThreadId).threadTs,
+        threadTs: decodeThreadId(targetThreadId).threadTs,
       });
       await assertReadableChannel(channelId, {
         askerUserId,

@@ -1,6 +1,7 @@
 import { recordReplyFeedback } from '@repo/db/queries';
 import { z } from 'zod';
 import { env } from '@/env';
+import { decodeThreadId } from '@/harness/thread-id';
 import type { ActionEvent } from '@/harness/types';
 import { mrkdwn, plainText } from '@/harness/views';
 import { bot, slack } from '@/lib/chat';
@@ -93,7 +94,7 @@ async function onRating({
   if (!messageTs) {
     return;
   }
-  const { channel: channelId } = slack.decodeThreadId(event.threadId);
+  const { channel: channelId } = decodeThreadId(event.threadId);
   const metadata: FeedbackMetadata = {
     channelId,
     messageTs,

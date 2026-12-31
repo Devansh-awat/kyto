@@ -1,6 +1,7 @@
 import { removeOptIn } from '@repo/db/queries';
 import { env } from '@/env';
 import type { ThreadHandle as Thread } from '@/harness/thread';
+import { decodeThreadId } from '@/harness/thread-id';
 import type { Message } from '@/harness/types';
 import { stopTurn } from '@/lib/agent';
 import type { MemoryMode, ReasoningEffort } from '@/lib/agent/model-choice';
@@ -14,7 +15,6 @@ import {
 import { leaveThread } from '@/lib/ai/tools/leave-thread';
 import { removeAllowedUser } from '@/lib/allowed-users';
 import { runBanCommand } from '@/lib/bans';
-import { slack } from '@/lib/chat';
 import { createDebugSnapshot, debugSnapshotUrl } from '@/lib/debug-snapshot';
 import type { ParsedFlags } from '@/lib/flags';
 import { parseFlags } from '@/lib/flags';
@@ -156,7 +156,7 @@ export async function handleCommand({
     // Anyone: what kyto parsed from THIS channel's topic and description
     // (RFC 2i), so a channel can tell a working restriction from a broken
     // parser. Re-read, not cached, so a just-edited topic shows.
-    const tags = await channelTags(slack.decodeThreadId(thread.id).channel, {
+    const tags = await channelTags(decodeThreadId(thread.id).channel, {
       refresh: true,
     });
     await tell({ message, text: rfcReport(tags), thread, what: 'rfc report' });

@@ -5,6 +5,7 @@ import { tool } from 'ai';
 import { z } from 'zod';
 import { env } from '@/env';
 import { isSlackFileHost } from '@/harness/file-host';
+import { decodeThreadId } from '@/harness/thread-id';
 import { slack } from '@/lib/chat';
 import { askerMayUseFile, slackFileSchema } from '@/lib/slack/file-access';
 import { askerSlackToken, slackAuthorizeUrl } from '@/lib/slack-oauth';
@@ -77,7 +78,7 @@ async function openFile({
         ...(file?.channels ?? []),
         ...(file?.groups ?? []),
         ...(file?.ims ?? []),
-      ].includes(slack.decodeThreadId(threadId).channel);
+      ].includes(decodeThreadId(threadId).channel);
     if (file && (file.is_public === true || here)) {
       return {
         headers: (url) => slack.userAccountFileHeaders(url),

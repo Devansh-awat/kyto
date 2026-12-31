@@ -3,6 +3,7 @@ import { getThreadPromptSize } from '@repo/db/queries';
 import { z } from 'zod';
 import { mrkdwnToMarkdown } from '@/harness/markdown';
 import type { ThreadHandle as Thread } from '@/harness/thread';
+import { decodeThreadId, isDM } from '@/harness/thread-id';
 import type { Message } from '@/harness/types';
 import { loadThreadSummary } from '@/lib/agent/compaction';
 import {
@@ -74,6 +75,22 @@ function readThread({
       ...(oldest ? { oldest } : {}),
     })
     .catch(() => undefined);
+}
+
+/** The thread since its stored summary, with that summary and its size. */
+async function readSinceSummary({
+  asUserAccount,
+  threadId,
+}: {
+  asUserAccount: boolean;
+  threadId: string;
+}) {
+  const stored = await loadThreadSummary(threadId);
+  const [fetched, measured] = await Promise.all([
+    readThread({ asUserAccount, oldest: stored?.throughMessageId, threadId }),
+    getThreadPromptSize(threadId).catch(() => undefined),
+  ]);
+  return { fetched, measured, stored };
 }
 
 function authorLabel(message: Message): string {
@@ -251,7 +268,7 @@ export async function buildPrompt(
   // read is the slow part (~0.5s), and awaiting the rest in front of it put
   // every one of their round trips between the ping and the model request.
   const currentChannelId = thread
-    ? slack.decodeThreadId(thread.id).channel
+    ? decodeThreadId(thread.id).channel
     : undefined;
   const [
     current,
@@ -273,7 +290,7 @@ export async function buildPrompt(
     // channel's (lib/notebooks.ts). A failed read costs the notes, not the turn.
     thread && !memoriesOff
       ? renderNotebooks({
-          channelId: slack.decodeThreadId(thread.id).channel,
+          channelId: decodeThreadId(thread.id).channel,
           includeGlobal: asUserAccount,
         }).catch((error: unknown) => {
           logger.warn({ err: error }, '[prompt] could not load the notebooks');
@@ -289,17 +306,7 @@ export async function buildPrompt(
           // Start the read at the newest message an earlier turn already
           // digested. Everything before it is in the summary, so re-reading it
           // would be Slack API work whose only output we already have written down.
-          loadThreadSummary(thread.id).then(async (stored) => ({
-            fetched: await readThread({
-              asUserAccount,
-              oldest: stored?.throughMessageId,
-              threadId: thread.id,
-            }),
-            measured: await getThreadPromptSize(thread.id).catch(
-              () => undefined
-            ),
-            stored,
-          })),
+          readSinceSummary({ asUserAccount, threadId: thread.id }),
         ])
       : undefined,
     thread ? threadRevisions(thread.id) : new Map<string, MessageRevision[]>(),
@@ -339,7 +346,7 @@ export async function buildPrompt(
 
   // A native code channel's one conversation, not a thread (lib/code-channels).
   const inChannelConversation =
-    thread !== undefined && !slack.decodeThreadId(thread.id).threadTs;
+    thread !== undefined && !decodeThreadId(thread.id).threadTs;
   let history: string[] = [];
   let jevLines: string[] = [];
   let compacted = '';
@@ -369,7 +376,7 @@ export async function buildPrompt(
     // RFC 2i: a channel tagged both `no-agent-reads` and
     // `no-agent-thread-subscriptions` lets kyto read only the messages that
     // mention it directly (and its own), even in the thread it was asked in.
-    const tags = await channelTags(slack.decodeThreadId(thread.id).channel);
+    const tags = await channelTags(decodeThreadId(thread.id).channel);
     const kytoIds = [slack.botUserId, slack.userAccountId].filter(
       (id): id is string => Boolean(id)
     );
@@ -392,16 +399,11 @@ export async function buildPrompt(
     // either: someone pulled it in partway, so most of what follows is people
     // talking to each other, and answering all of it was the complaint. Only
     // when the root was actually read — unknown means the old behaviour.
-    const { threadTs } = slack.decodeThreadId(thread.id);
+    const { threadTs } = decodeThreadId(thread.id);
     const selfId = asUserAccount ? slack.userAccountId : slack.botUserId;
     const root = fetched?.messages.find((entry) => entry.id === threadTs);
     pulledInLater =
-      !(
-        includeHidden ||
-        codeChannel ||
-        message.isMention ||
-        slack.isDM(thread.id)
-      ) &&
+      !(includeHidden || codeChannel || message.isMention || isDM(thread.id)) &&
       message.id !== threadTs &&
       root !== undefined &&
       selfId !== undefined &&

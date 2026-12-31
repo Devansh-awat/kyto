@@ -310,26 +310,33 @@ export function onAnchorMessage(rawEvent: unknown): void {
   ) {
     return;
   }
-  loadAnchors()
-    .then((map) => {
-      const anchor = map.get(channel);
-      if (!anchor || Number(ts) <= Number(anchor.messageTs)) {
-        return;
-      }
-      clearTimeout(pending.get(channel));
-      const timer = setTimeout(() => {
-        pending.delete(channel);
-        inChannel(channel, () => repost(channel)).catch((error: unknown) => {
-          logger.warn(
-            { ...toLogError(error), channelId: channel },
-            '[anchors] repost failed'
-          );
-        });
-      }, REPOST_DEBOUNCE_MS);
-      timer.unref?.();
-      pending.set(channel, timer);
-    })
-    .catch((error: unknown) => {
-      logger.warn({ ...toLogError(error) }, '[anchors] could not load');
+  scheduleRepost({ channel, ts }).catch((error: unknown) => {
+    logger.warn({ ...toLogError(error) }, '[anchors] could not load');
+  });
+}
+
+async function scheduleRepost({
+  channel,
+  ts,
+}: {
+  channel: string;
+  ts: string;
+}): Promise<void> {
+  const anchors = await loadAnchors();
+  const anchor = anchors.get(channel);
+  if (!anchor || Number(ts) <= Number(anchor.messageTs)) {
+    return;
+  }
+  clearTimeout(pending.get(channel));
+  const timer = setTimeout(() => {
+    pending.delete(channel);
+    inChannel(channel, () => repost(channel)).catch((error: unknown) => {
+      logger.warn(
+        { ...toLogError(error), channelId: channel },
+        '[anchors] repost failed'
+      );
     });
+  }, REPOST_DEBOUNCE_MS);
+  timer.unref?.();
+  pending.set(channel, timer);
 }

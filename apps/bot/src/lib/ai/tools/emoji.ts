@@ -16,6 +16,7 @@ import {
   removeEmoji,
 } from '@/lib/emoji-upload';
 import logger from '@/lib/logger';
+import { mapConcurrent } from '@/lib/utils/concurrency';
 import { errorMessage } from '@/lib/utils/error';
 
 // Custom emoji: reading what one actually IS, and submitting a new one.
@@ -415,15 +416,11 @@ export function submitEmojiTool({
       cache = undefined;
       // The emoji channel's bot is read one submission at a time (its verdict
       // is found by scanning the channel), so only the direct path is parallel.
-      const parallel = emojiUploadConfigured() ? UPLOAD_CONCURRENCY : 1;
-      const results: Awaited<ReturnType<typeof submitOne>>[] = [];
-      for (let index = 0; index < emojis.length; index += parallel) {
-        results.push(
-          ...(await Promise.all(
-            emojis.slice(index, index + parallel).map(submitOne)
-          ))
-        );
-      }
+      const results = await mapConcurrent({
+        items: emojis,
+        limit: emojiUploadConfigured() ? UPLOAD_CONCURRENCY : 1,
+        run: submitOne,
+      });
       if (results.length === 1) {
         return results[0];
       }

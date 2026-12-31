@@ -1591,30 +1591,26 @@ async function captureThoughtSignatures(
   body: ReadableStream<Uint8Array>,
   signatures: Map<string, string>
 ): Promise<void> {
-  const reader = body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
   let scanned = 0;
   try {
-    while (scanned < MAX_SIGNATURE_SCAN_BYTES) {
-      const { done, value } = await reader.read();
-      if (done) {
-        break;
-      }
-      scanned += value.byteLength;
-      buffer += decoder.decode(value, { stream: true });
+    for await (const chunk of body) {
+      scanned += chunk.byteLength;
+      buffer += decoder.decode(chunk, { stream: true });
       let newline = buffer.indexOf('\n');
       while (newline !== -1) {
         recordSignatureLine(buffer.slice(0, newline), signatures);
         buffer = buffer.slice(newline + 1);
         newline = buffer.indexOf('\n');
       }
+      if (scanned >= MAX_SIGNATURE_SCAN_BYTES) {
+        break;
+      }
     }
   } catch {
     // Best-effort: a missed signature just re-surfaces the original 400, which
     // the fallback machinery already handles.
-  } finally {
-    await reader.cancel().catch(() => undefined);
   }
 }
 
@@ -1673,16 +1669,11 @@ const refusalChunkSchema = z.object({
 async function captureRefusal(
   body: ReadableStream<Uint8Array>
 ): Promise<string | undefined> {
-  const reader = body.getReader();
   const decoder = new TextDecoder();
   let pending = '';
   try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) {
-        return;
-      }
-      pending += decoder.decode(value, { stream: true });
+    for await (const bytes of body) {
+      pending += decoder.decode(bytes, { stream: true });
       const lines = pending.split('\n');
       pending = lines.pop() ?? '';
       for (const line of lines) {
@@ -1702,32 +1693,26 @@ async function captureRefusal(
     }
   } catch {
     // Diagnostic only: a parse or read failure must not touch the turn.
-  } finally {
-    await reader.cancel().catch(() => undefined);
   }
 }
 
 async function readResolvedModel(
   body: ReadableStream<Uint8Array>
 ): Promise<string | undefined> {
-  const reader = body.getReader();
   const decoder = new TextDecoder();
   let scanned = '';
   try {
-    while (scanned.length < MAX_SCAN_BYTES) {
-      const { done, value } = await reader.read();
-      if (done) {
-        break;
-      }
-      scanned += decoder.decode(value, { stream: true });
+    for await (const chunk of body) {
+      scanned += decoder.decode(chunk, { stream: true });
       const match = scanned.match(MODEL_FIELD);
       if (match) {
         return match[1];
       }
+      if (scanned.length >= MAX_SCAN_BYTES) {
+        return;
+      }
     }
   } catch {
     // Capturing the model is purely cosmetic.
-  } finally {
-    await reader.cancel().catch(() => undefined);
   }
 }

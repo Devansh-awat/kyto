@@ -1415,11 +1415,13 @@ bot.onModalSubmit(
       return;
     }
     try {
-      for (const type of IDENTITY_TYPES) {
-        await setIdentityProfile(type, {
-          icon: event.values[`identity_${type}_icon`]?.trim() || null,
-        });
-      }
+      await Promise.all(
+        IDENTITY_TYPES.map((type) =>
+          setIdentityProfile(type, {
+            icon: event.values[`identity_${type}_icon`]?.trim() || null,
+          })
+        )
+      );
       resetIdentityCache();
     } catch (error) {
       logger.warn(

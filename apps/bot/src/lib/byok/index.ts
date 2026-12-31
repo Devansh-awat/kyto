@@ -75,13 +75,11 @@ export async function resolveUserRouting({
   // Any own attempt that fails hands the turn to kyto's models (GLM on kyto's
   // Hack Club key first, `ownFallback` in attempt-router): there is no
   // "stop instead" setting any more (owner's call 2026-12-10).
-  const own: ModelAttempt[] = [];
-  if (chatgpt) {
-    own.push(chatgpt.attempt);
-  }
-  for (const credential of credentials) {
+  const attemptFor = async (
+    credential: (typeof credentials)[number]
+  ): Promise<ModelAttempt | undefined> => {
     if (!isByokProviderId(credential.provider)) {
-      continue;
+      return;
     }
     let apiKey: string;
     try {
@@ -97,7 +95,7 @@ export async function resolveUserRouting({
         status: 'invalid',
         userId,
       }).catch(() => undefined);
-      continue;
+      return;
     }
     registerSecret({
       label: `a ${credential.provider} model key`,
@@ -112,7 +110,7 @@ export async function resolveUserRouting({
       reasoningEffort: credential.reasoningEffort,
     });
     if (!attempt) {
-      continue;
+      return;
     }
     // Re-checked every turn, not only at save: the name may since have been
     // re-pointed at an address inside kyto's network.
@@ -128,11 +126,16 @@ export async function resolveUserRouting({
         }
       );
       if (blocked) {
-        continue;
+        return;
       }
     }
-    own.push(attempt);
-  }
+    return attempt;
+  };
+  const saved = await Promise.all(credentials.map(attemptFor));
+  const own = [
+    ...(chatgpt ? [chatgpt.attempt] : []),
+    ...saved.filter((attempt) => attempt !== undefined),
+  ];
 
   if (own.length === 0) {
     return SERVICE_ONLY;

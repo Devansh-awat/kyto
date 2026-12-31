@@ -221,12 +221,18 @@ export async function fetchGithubSkill(url: string): Promise<
   const entries = listing?.ok
     ? contentsSchema.safeParse(await listing.json())
     : undefined;
-  for (const entry of (entries?.success ? entries.data : [])
-    .filter((item) => item.type === 'file' && item.name.endsWith('.md'))
-    .slice(0, MAX_REFERENCE_FILES)) {
-    const text = await fetchText(`${base}/references/${entry.name}`);
+  const references = await Promise.all(
+    (entries?.success ? entries.data : [])
+      .filter((item) => item.type === 'file' && item.name.endsWith('.md'))
+      .slice(0, MAX_REFERENCE_FILES)
+      .map(async ({ name }) => ({
+        name,
+        text: await fetchText(`${base}/references/${name}`),
+      }))
+  );
+  for (const { name, text } of references) {
     if (text) {
-      files[`references/${entry.name}`] = text;
+      files[`references/${name}`] = text;
     }
   }
   return {

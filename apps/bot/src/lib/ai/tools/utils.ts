@@ -1,3 +1,4 @@
+import { channelIdFromThreadId, decodeThreadId } from '@/harness/thread-id';
 import { bot, slack } from '@/lib/chat';
 import {
   mayReadChannel,
@@ -35,9 +36,7 @@ export async function assertTagsAllowRead({
   /** The thread being read; omitted for a whole-channel read. */
   threadTs?: string;
 }): Promise<void> {
-  const current = currentThreadId
-    ? slack.decodeThreadId(currentThreadId)
-    : undefined;
+  const current = currentThreadId ? decodeThreadId(currentThreadId) : undefined;
   const refusal = await readRefusal({
     channelId,
     currentChannelId: current?.channel,
@@ -54,7 +53,7 @@ export async function assertReadableChannel(
   options: { askerUserId: string; currentThreadId?: string }
 ) {
   const currentChannelId = options.currentThreadId
-    ? slack.channelIdFromThreadId(options.currentThreadId)
+    ? channelIdFromThreadId(options.currentThreadId)
     : undefined;
   const isCurrent = Boolean(
     currentChannelId && chatChannelId === currentChannelId
@@ -137,9 +136,7 @@ export async function dmSourceNote({
   channelIds: (string | undefined)[];
   currentThreadId: string;
 }): Promise<string | undefined> {
-  const current = toRawSlackChannelId(
-    slack.channelIdFromThreadId(currentThreadId)
-  );
+  const current = toRawSlackChannelId(channelIdFromThreadId(currentThreadId));
   const dms = [
     ...new Set(
       channelIds.filter(

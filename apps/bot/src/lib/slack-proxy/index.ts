@@ -8,6 +8,9 @@ import {
 } from '@/lib/slack/channel-access';
 import { searchChannelDirectory } from '@/lib/slack/channel-links';
 import { readRefusal } from '@/lib/slack/rule-tags';
+import { mapConcurrent } from '@/lib/utils/concurrency';
+
+const CHECKS_AT_ONCE = 8;
 
 // A host-side, READ-ONLY Slack proxy the sandbox can call so a script can batch
 // Slack reads (e.g. "who is in the most channels") without N LLM round-trips —
@@ -164,29 +167,30 @@ async function readableOnly<T extends { channel?: string; id?: string }>({
   key: 'channel' | 'id';
   token: ProxyToken;
 }): Promise<T[]> {
-  const kept: T[] = [];
-  for (const entry of entries) {
+  const readable = async (entry: T): Promise<boolean> => {
     const channelId = entry[key];
     // A listing entry Slack itself marks public is readable by anyone in the
     // workspace. Probing each one with conversations.info, one at a time, made
     // `conversations.list` of public channels time out before it answered
     // (#132); only the rest still need the asker's membership checked.
     if (channelId && isPublicListing(entry)) {
-      kept.push(entry);
-      continue;
+      return true;
     }
-    if (
+    return Boolean(
       channelId &&
-      (await mayReadChannel({
-        askerUserId: token.userId,
-        channelId,
-        currentChannelId: token.channelId,
-      }))
-    ) {
-      kept.push(entry);
-    }
-  }
-  return kept;
+        (await mayReadChannel({
+          askerUserId: token.userId,
+          channelId,
+          currentChannelId: token.channelId,
+        }))
+    );
+  };
+  const kept = await mapConcurrent({
+    items: entries,
+    limit: CHECKS_AT_ONCE,
+    run: readable,
+  });
+  return entries.filter((_, index) => kept[index]);
 }
 
 function json(body: unknown, status: number): Response {

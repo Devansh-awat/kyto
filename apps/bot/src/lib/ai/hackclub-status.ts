@@ -34,40 +34,38 @@ export function hackclubOutage(): Promise<string | undefined> {
   if (cached && Date.now() - cached.at < CACHE_MS) {
     return cached.outage;
   }
-  const outage = fetch(STATUS_URL, {
-    signal: AbortSignal.timeout(STATUS_TIMEOUT_MS),
-  })
-    .then(async (response): Promise<string | undefined> => {
-      // A 503 still carries the per-part report; only a body that isn't that
-      // report (a gateway error page) means the whole site is down.
-      const parsed = statusSchema.safeParse(
-        await response.json().catch(() => undefined)
-      );
-      if (!parsed.success) {
-        return response.ok
-          ? undefined
-          : `Hack Club AI's status page answers ${response.status}`;
-      }
-      const status = parsed.data;
-      if (status.postgres === false) {
-        return "Hack Club AI's database is down";
-      }
-      if (status.openRouter === false) {
-        return "Hack Club AI's model provider is down";
-      }
-      if (
-        status.balanceRemaining !== undefined &&
-        status.balanceRemaining <= 0
-      ) {
-        return 'Hack Club AI is out of credit';
-      }
-    })
-    .catch((error: unknown): undefined => {
-      logger.warn(
-        { err: errorMessage(error) },
-        '[hackclub-status] status check failed'
-      );
-    });
+  const outage = readOutage().catch((error: unknown): undefined => {
+    logger.warn(
+      { err: errorMessage(error) },
+      '[hackclub-status] status check failed'
+    );
+  });
   cached = { at: Date.now(), outage };
   return outage;
+}
+
+async function readOutage(): Promise<string | undefined> {
+  const response = await fetch(STATUS_URL, {
+    signal: AbortSignal.timeout(STATUS_TIMEOUT_MS),
+  });
+  // A 503 still carries the per-part report; only a body that isn't that
+  // report (a gateway error page) means the whole site is down.
+  const parsed = statusSchema.safeParse(
+    await response.json().catch(() => undefined)
+  );
+  if (!parsed.success) {
+    return response.ok
+      ? undefined
+      : `Hack Club AI's status page answers ${response.status}`;
+  }
+  const status = parsed.data;
+  if (status.postgres === false) {
+    return "Hack Club AI's database is down";
+  }
+  if (status.openRouter === false) {
+    return "Hack Club AI's model provider is down";
+  }
+  if (status.balanceRemaining !== undefined && status.balanceRemaining <= 0) {
+    return 'Hack Club AI is out of credit';
+  }
 }

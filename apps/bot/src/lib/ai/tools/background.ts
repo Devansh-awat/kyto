@@ -643,15 +643,19 @@ export function backgroundProcessTools({
     context: SandboxContext;
     except?: string;
   }): Promise<FinishedJob[]> {
+    const looks = await Promise.all(
+      [...current().processes]
+        .filter(
+          ([id, proc]) => id !== except && proc.watching && !proc.collected
+        )
+        .map(async ([id, proc]) => ({
+          id,
+          proc,
+          result: await pollManaged(id, { context, whileRunning: 'status' }),
+        }))
+    );
     const finished: FinishedJob[] = [];
-    for (const [id, proc] of [...current().processes]) {
-      if (id === except || !proc.watching || proc.collected) {
-        continue;
-      }
-      const result = await pollManaged(id, {
-        context,
-        whileRunning: 'status',
-      });
+    for (const { id, proc, result } of looks) {
       // Re-checked: getProcessOutput may have shown it during the read.
       if (result?.finished && !proc.collected) {
         proc.collected = true;

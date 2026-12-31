@@ -12,6 +12,7 @@ import {
   PRIVATE_CHANNEL_REFUSAL,
 } from '@/lib/slack/channel-access';
 import { toRawSlackChannelId } from '@/lib/slack/ids';
+import { mapConcurrent } from '@/lib/utils/concurrency';
 import { errorMessage } from '@/lib/utils/error';
 
 // One part of a page. A longer page is read in parts via `offset`: a hard cut
@@ -537,23 +538,14 @@ async function readCappedBytes(response: Response): Promise<ArrayBuffer> {
   if (!response.body) {
     return new ArrayBuffer(0);
   }
-  const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
   let bytes = 0;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) {
-        break;
-      }
-      chunks.push(value);
-      bytes += value.byteLength;
-      if (bytes >= MAX_BODY_BYTES) {
-        break;
-      }
+  for await (const chunk of response.body) {
+    chunks.push(chunk);
+    bytes += chunk.byteLength;
+    if (bytes >= MAX_BODY_BYTES) {
+      break;
     }
-  } finally {
-    await reader.cancel().catch(() => undefined);
   }
   const out = new Uint8Array(bytes);
   let offset = 0;
@@ -568,24 +560,15 @@ async function readCapped(response: Response): Promise<string> {
   if (!response.body) {
     return '';
   }
-  const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let text = '';
   let bytes = 0;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) {
-        break;
-      }
-      bytes += value.byteLength;
-      text += decoder.decode(value, { stream: true });
-      if (bytes >= MAX_BODY_BYTES) {
-        break;
-      }
+  for await (const chunk of response.body) {
+    bytes += chunk.byteLength;
+    text += decoder.decode(chunk, { stream: true });
+    if (bytes >= MAX_BODY_BYTES) {
+      break;
     }
-  } finally {
-    await reader.cancel().catch(() => undefined);
   }
   return text;
 }
@@ -654,12 +637,10 @@ export function fetchUrlsTool({
         };
       }
       const unique = [...new Set(urls)];
-      const results: Record<string, unknown>[] = [];
-      let next = 0;
-      const worker = async (): Promise<void> => {
-        while (next < unique.length) {
-          const url = unique[next] ?? '';
-          next += 1;
+      const results = await mapConcurrent({
+        items: unique,
+        limit: BULK_CONCURRENCY,
+        run: async (url): Promise<Record<string, unknown>> => {
           try {
             const { page, savedCopy } = await Promise.race([
               pageForThread({ threadId, url }),
@@ -678,30 +659,19 @@ export function fetchUrlsTool({
               context,
               url,
             });
-            results.push({
+            return {
               path,
               totalChars: page.content.length,
               url,
               via: page.via,
               ...(page.warning ? { warning: page.warning } : {}),
               ...(savedCopy ? { savedCopy: true } : {}),
-            });
+            };
           } catch (error) {
-            results.push({ error: errorMessage(error), url });
+            return { error: errorMessage(error), url };
           }
-        }
-      };
-      await Promise.all(
-        Array.from(
-          { length: Math.min(BULK_CONCURRENCY, unique.length) },
-          worker
-        )
-      );
-      const order = new Map(unique.map((url, index) => [url, index]));
-      results.sort(
-        (a, b) =>
-          (order.get(String(a.url)) ?? 0) - (order.get(String(b.url)) ?? 0)
-      );
+        },
+      });
       const failed = results.filter((row) => 'error' in row).length;
       return {
         pages: results,

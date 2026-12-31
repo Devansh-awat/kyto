@@ -1,6 +1,7 @@
 import { tool } from 'ai';
 import { z } from 'zod';
 import type { ThreadHandle } from '@/harness/thread';
+import { decodeThreadId } from '@/harness/thread-id';
 import { postLiveView } from '@/lib/browser/live-view-post';
 import logger from '@/lib/logger';
 import type { SlackBrowserSession } from '@/lib/slack-browser';
@@ -199,7 +200,7 @@ export function slackBrowserTool({
   // Built here, not by the model: it glued a channel id where the workspace id
   // goes and landed on Slack's "There's been a glitch" page.
   const team = thread.adapter.teamId ?? '';
-  const here = thread.adapter.decodeThreadId(thread.id);
+  const here = decodeThreadId(thread.id);
   // It starts in the thread it was asked from (owner's ask, 2026-10-13) — the
   // button it is usually there for is a reply in it. Not in the APP's DM:
   // kyto's user account isn't in that conversation, so it opens Slack's home.
@@ -208,20 +209,22 @@ export function slackBrowserTool({
       ? clientUrl({ ...here, team })
       : undefined;
 
+  const open = async (): Promise<SlackBrowserSession> => {
+    const opened = await startSlackBrowser({ startUrl });
+    // In the thread, like the plain browser's (owner's call, 2026-10-02) —
+    // anyone there can watch kyto's Slack, DMs included, while it runs.
+    await postLiveView({
+      asUserAccount,
+      thread,
+      title: "watching kyto's Slack browser live",
+      url: opened.viewUrl,
+    }).catch((error: unknown) =>
+      logger.warn(toLogError(error), '[slack-browser] live view post failed')
+    );
+    return opened;
+  };
   const start = (): Promise<SlackBrowserSession> => {
-    const started = startSlackBrowser({ startUrl }).then(async (opened) => {
-      // In the thread, like the plain browser's (owner's call, 2026-10-02) —
-      // anyone there can watch kyto's Slack, DMs included, while it runs.
-      await postLiveView({
-        asUserAccount,
-        thread,
-        title: "watching kyto's Slack browser live",
-        url: opened.viewUrl,
-      }).catch((error: unknown) =>
-        logger.warn(toLogError(error), '[slack-browser] live view post failed')
-      );
-      return opened;
-    });
+    const started = open();
     // A failed start is retried by the next call, not cached.
     started.catch(() => {
       if (session === started) {

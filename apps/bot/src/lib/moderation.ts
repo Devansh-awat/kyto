@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { env } from '@/env';
 import type { ThreadHandle as Thread } from '@/harness/thread';
+import { decodeThreadId } from '@/harness/thread-id';
 import { bot } from '@/lib/chat';
 import logger from '@/lib/logger';
 import type { ModerationItem } from '@/lib/moderation-flags';
@@ -127,7 +128,7 @@ export async function moderateTurn({
     const client = asUserAccount
       ? thread.adapter.requireUserAccountClient()
       : thread.adapter.webClient;
-    const { channel } = thread.adapter.decodeThreadId(thread.id);
+    const { channel } = decodeThreadId(thread.id);
     const info = await client.conversations
       .info({ channel })
       .catch(() => undefined);

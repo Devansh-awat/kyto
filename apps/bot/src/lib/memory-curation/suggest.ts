@@ -10,6 +10,7 @@ import {
 } from '@repo/db/queries';
 import { z } from 'zod';
 import { env } from '@/env';
+import { decodeThreadId } from '@/harness/thread-id';
 import { mrkdwn, plainText } from '@/harness/views';
 import { bot, slack } from '@/lib/chat';
 import logger from '@/lib/logger';
@@ -197,7 +198,7 @@ export async function suggestPromotions(): Promise<void> {
     ),
     fallbackText: 'Memories worth sharing with everyone',
   });
-  const messageChannel = slack.decodeThreadId(dm.id).channel;
+  const messageChannel = decodeThreadId(dm.id).channel;
   await Promise.all(
     suggestions.map(({ id }) =>
       setMemorySuggestion({ id, messageChannel, messageTs: sent.id })

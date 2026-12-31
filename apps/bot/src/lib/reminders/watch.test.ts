@@ -2,6 +2,7 @@ import { afterAll, beforeEach, expect, mock, test } from 'bun:test';
 import type { Reminder, ReminderWatchState } from '@repo/db/queries';
 import * as realQueries from '@repo/db/queries';
 import * as realUrl from '@/lib/ai/tools/url';
+import { WatchEndedError } from '@/lib/errors/watch-ended';
 import * as realBash from './bash';
 
 const saved: { end?: boolean; fired: boolean; state: ReminderWatchState }[] =
@@ -24,8 +25,7 @@ mock.module('./bash', () => ({
   ...realBash,
   runReminderCommand: () => Promise.resolve(command),
 }));
-const { checkWatch, judgeWatch, WATCH_SANDBOX_MS, WatchEndedError } =
-  await import('./watch');
+const { checkWatch, judgeWatch, WATCH_SANDBOX_MS } = await import('./watch');
 afterAll(() => {
   mock.module('@repo/db/queries', () => realQueries);
   mock.module('@/lib/ai/tools/url', () => realUrl);

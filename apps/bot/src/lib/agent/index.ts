@@ -39,6 +39,7 @@ import {
   restoreAnnotatedMentions,
 } from '@/harness/markdown';
 import type { ThreadHandle } from '@/harness/thread';
+import { decodeThreadId, isDM } from '@/harness/thread-id';
 import type { Message, StreamChunk } from '@/harness/types';
 import { addressedState, isAddressedToKyto } from '@/lib/agent/addressed';
 import { createAttemptRouter } from '@/lib/agent/attempt-router';
@@ -156,13 +157,13 @@ import {
   isNativeCodeChannel,
   sandboxKey,
 } from '@/lib/code-channels';
-import {
-  agentErrorMessage,
-  BudgetExhaustedError,
-  DegenerateOutputError,
-  SharedCapError,
-  StreamInterruptedError,
-} from '@/lib/errors';
+import { agentErrorMessage } from '@/lib/errors';
+import { AttemptTimeoutError } from '@/lib/errors/attempt-timeout';
+import { BudgetExhaustedError } from '@/lib/errors/budget-exhausted';
+import { DegenerateOutputError } from '@/lib/errors/degenerate-output';
+import { SharedCapError } from '@/lib/errors/shared-cap';
+import { StreamInterruptedError } from '@/lib/errors/stream-interrupted';
+import { SwitchToCodingModelError } from '@/lib/errors/switch-to-coding-model';
 import { parseFlags } from '@/lib/flags';
 import { scheduleKevinton } from '@/lib/kevinton';
 import logger, { threadLogContext } from '@/lib/logger';
@@ -323,20 +324,6 @@ function appendStreamedText(existing: string, text: string): string {
     : combined;
 }
 
-/**
- * The running attempt is on Hack Club and the turn was just caught doing
- * coding work, which Hack Club's terms forbid on its shared key. The attempt
- * ends where its next request would have gone out, so a model that may code
- * (the person's own key, else kyto's Vercel gateway key) sends that request
- * instead, with every result so far in it.
- */
-class SwitchToCodingModelError extends Error {
-  constructor() {
-    super('Coding work: moving the turn onto a model that may code.');
-    this.name = 'SwitchToCodingModelError';
-  }
-}
-
 // The owner's Gemini key is on the free tier: 250k input tokens a minute per
 // model. Handed a failed attempt's whole last request (900k-1.8M chars after a
 // 164-call luna turn), all three Gemini rungs 429'd within seconds and the turn
@@ -355,15 +342,6 @@ function sentTokens(sent: SentContext): number {
     (sent.inputTokens ?? 0) +
     Math.ceil(JSON.stringify(unmeasured).length / CHARS_PER_TOKEN)
   );
-}
-
-class AttemptTimeoutError extends Error {
-  constructor(ms: number) {
-    super(
-      `Model attempt exceeded ${Math.round(ms / 1000)}s without completing.`
-    );
-    this.name = 'AttemptTimeoutError';
-  }
 }
 
 export { stopAllTurns, stopTurn } from '@/lib/agent/turns';
@@ -460,7 +438,7 @@ export async function runTurn(input: {
   const askJev =
     !(
       input.message.isMention ||
-      slack.isDM(input.thread.id) ||
+      isDM(input.thread.id) ||
       input.secret ||
       typeof input.message.raw.ts !== 'string'
     ) && turn.message !== undefined;
@@ -909,7 +887,7 @@ async function executeTurn(
         await reply?.flush({ thread });
       } finally {
         if (!(reply?.hasPosted() || outputSeen) && planMessages.length > 0) {
-          const { channel } = slack.decodeThreadId(thread.id);
+          const { channel } = decodeThreadId(thread.id);
           for (const ts of planMessages) {
             await slack.webClient.chat
               .delete({ channel, ts })
@@ -1099,7 +1077,7 @@ async function executeTurn(
     releaseSandbox();
     // Slack's "Working…" in a native code channel (set by startThinking) stays
     // until it is told the turn is over.
-    const at = slack.decodeThreadId(threadId);
+    const at = decodeThreadId(threadId);
     if (!(asUserAccount || at.threadTs) && isNativeCodeChannel(at.channel)) {
       // A throw here skipped endTracking below, and its 30s heartbeat interval
       // then wrote to the DB for the life of the process.
@@ -1184,8 +1162,7 @@ async function executeTurn(
       const addressed =
         !(secret || answeredBy) &&
         (worked ||
-          (!moderationReply.trim() &&
-            (message.isMention || slack.isDM(threadId))));
+          (!moderationReply.trim() && (message.isMention || isDM(threadId))));
       const carried = [
         ...(answeredBy ? [] : unanswered),
         ...(addressed ? [message] : []),
@@ -1565,7 +1542,7 @@ async function executeTurn(
     );
     // Always at hand in a native code channel: its tabs and context bar are
     // much of the point of working there, so not left to Jev noticing.
-    if (isNativeCodeChannel(slack.decodeThreadId(threadId).channel)) {
+    if (isNativeCodeChannel(decodeThreadId(threadId).channel)) {
       built.preload([
         'listCodeChannelViews',
         'readCodeChannelCanvas',
@@ -1667,8 +1644,14 @@ async function executeTurn(
       });
     };
 
-    while (attempt) {
-      const currentAttempt = attempt;
+    // One model's go at the turn: its own flags, timers and callbacks, so
+    // nothing of a dead attempt is shared with the one after it.
+    const runAttempt = async function* (
+      currentAttempt: ModelAttempt
+    ): AsyncGenerator<
+      string | StreamChunk,
+      { handled: true } | { handled: false; next: ModelAttempt }
+    > {
       // Card id per attempt. `truncationRetries` is part of it because a retried
       // attempt does not push onto `attempts` — without it the retry would try to
       // re-open a card it had already completed.
@@ -1805,6 +1788,7 @@ async function executeTurn(
       // steps) stayed in memory: 3.4M Functions and a 1.1 GB heap after one
       // busy morning on 2026-11-18.
       let progressTimer: ReturnType<typeof setInterval> | undefined;
+      let ended = false;
       const turnSignal = AbortSignal.any([
         controller.signal,
         attemptAbort.signal,
@@ -2004,8 +1988,10 @@ async function executeTurn(
             // the thread's from now on (compaction.ts). Never a `!secret`
             // turn's, which must leave nothing kyto can read back.
             if (event.phase === 'done' && event.summary && !secret) {
-              resultsAfterCompaction = gatheredResults.length;
-              thinkingAfterCompaction = attemptThinking.length;
+              if (!ended) {
+                resultsAfterCompaction = gatheredResults.length;
+                thinkingAfterCompaction = attemptThinking.length;
+              }
               const previous = savingCompaction ?? Promise.resolve();
               const { summary } = event;
               savingCompaction = previous.then(() =>
@@ -2143,6 +2129,12 @@ async function executeTurn(
             mayCode,
           }),
           onSentContext: (context) => {
+            // An attempt cut off while its history was being compacted gets
+            // here late: the next model's own record must not be replaced, or
+            // results nobody was sent count as sent.
+            if (ended || sdkAbort.signal.aborted) {
+              return;
+            }
             lastSentContext = context;
             resultsSent = gatheredResults.length;
             if (
@@ -2500,8 +2492,7 @@ async function executeTurn(
               error: new Error(`Escalated to a stronger model: ${reason}`),
             });
             router.markFailed(currentAttempt);
-            attempt = target;
-            continue;
+            return { handled: false, next: target };
           }
           logger.warn(
             { reason, threadId },
@@ -2537,6 +2528,14 @@ async function executeTurn(
           attemptFinishReason === 'length' &&
           !lastOutputWasText;
         const silentUpload = attemptText && !skipped && endedOnUpload;
+        // Reply text written after the attempt's own stream.
+        const noteText = (text: string): void => {
+          producedText = true;
+          errorStage = 'after_text';
+          streamedText = appendStreamedText(streamedText, text);
+          moderationReply += text;
+          armWatchdog(ATTEMPT_TIMEOUT_MS);
+        };
         let nudgeText = '';
         let nudgeFinish: string | undefined;
         if (
@@ -2566,12 +2565,8 @@ async function executeTurn(
             },
             onText: (text) => {
               nudgeText += text;
-              producedText = true;
               attemptText = true;
-              errorStage = 'after_text';
-              streamedText = appendStreamedText(streamedText, text);
-              moderationReply += text;
-              armWatchdog(ATTEMPT_TIMEOUT_MS);
+              noteText(text);
             },
             results: gatheredResults,
             secret,
@@ -2631,11 +2626,7 @@ async function executeTurn(
               },
               onText: (text) => {
                 continuationWrote = true;
-                producedText = true;
-                errorStage = 'after_text';
-                streamedText = appendStreamedText(streamedText, text);
-                moderationReply += text;
-                armWatchdog(ATTEMPT_TIMEOUT_MS);
+                noteText(text);
               },
               results: gatheredResults,
               secret,
@@ -2710,7 +2701,7 @@ async function executeTurn(
             },
             '[agent] stream was cut off before the model said anything; retrying the same model'
           );
-          continue;
+          return { handled: false, next: currentAttempt };
         }
         // The output cap fell while the model was still THINKING: no text, no
         // tool call, just a reasoning block. BYOK GLM did this on plain
@@ -2739,7 +2730,7 @@ async function executeTurn(
             },
             '[agent] thinking filled the output cap before any reply; retrying the same model at low effort'
           );
-          continue;
+          return { handled: false, next: currentAttempt };
         }
         if (!handled) {
           if (!attemptToolActivity) {
@@ -2765,9 +2756,11 @@ async function executeTurn(
                 })
               );
               const kept = (await readdir(dir)).sort().reverse();
-              for (const old of kept.slice(MAX_KEPT_REFUSALS)) {
-                await rm(`${dir}/${old}`, { force: true });
-              }
+              await Promise.all(
+                kept
+                  .slice(MAX_KEPT_REFUSALS)
+                  .map((old) => rm(`${dir}/${old}`, { force: true }))
+              );
             }
             throw new Error(
               `Model ${currentAttempt.model} was refused by its provider's safety filter: ${holder.refusal}`
@@ -2902,7 +2895,7 @@ async function executeTurn(
         if (attemptText) {
           answeredBy = currentAttempt;
         }
-        return;
+        return { handled: true };
       } catch (error) {
         {
           // Say on the card why this model ended, unless the turn itself was
@@ -3036,8 +3029,7 @@ async function executeTurn(
             });
           }
         }
-        attempt = router.next();
-        const retryAttempt = attempt;
+        const retryAttempt = router.next();
         // A turn that already streamed reply text normally must NOT fall back —
         // the next model would restate the answer and the user would read it
         // twice. Three exceptions: a provider that died mid-task (kyto was cut
@@ -3137,13 +3129,24 @@ async function executeTurn(
             )
             .catch(() => undefined);
         }
-        attempt = retryAttempt;
+        return { handled: false, next: retryAttempt };
       } finally {
+        ended = true;
         clearTimeout(attemptTimer);
         clearInterval(progressTimer);
         showLine = undefined;
         turnSignal.removeEventListener('abort', forwardAbort);
       }
+    };
+
+    while (attempt) {
+      const outcome:
+        | { handled: true }
+        | { handled: false; next: ModelAttempt } = yield* runAttempt(attempt);
+      if (outcome.handled) {
+        return;
+      }
+      attempt = outcome.next;
     }
   }
 
@@ -3199,7 +3202,7 @@ async function executeTurn(
     // when the deleted question was itself the thread ROOT, `thread_ts` now
     // points at a message that no longer exists and Slack rejects the
     // ephemeral. Thread it only when the root is some other message.
-    const { channel, threadTs } = slack.decodeThreadId(turnThread.id);
+    const { channel, threadTs } = decodeThreadId(turnThread.id);
     const inThread = Boolean(threadTs && threadTs !== turnMessage.id);
     // Deliberately NO DM fallback: a DM to kyto is a thread kyto can read back
     // next turn, which is exactly what a secret answer must not become. If Slack
@@ -3246,7 +3249,7 @@ async function executeTurn(
     const startTyping = () => {
       stopTyping ??= slack.startUserAccountTyping(turnThread.id);
     };
-    if (turnMessage.isMention || slack.isDM(turnThread.id)) {
+    if (turnMessage.isMention || isDM(turnThread.id)) {
       startTyping();
     }
     // `--show-reasoning` (owner's ask 2026-10-13): the app's "Thinking" cards
@@ -3356,7 +3359,7 @@ async function executeTurn(
       return;
     }
     const blocks: unknown[] = [];
-    if (hints.customization?.prompt && !slack.isDM(threadId) && !outputOnly) {
+    if (hints.customization?.prompt && !isDM(threadId) && !outputOnly) {
       blocks.push({
         elements: [
           {
@@ -3415,7 +3418,7 @@ async function executeTurn(
     const cardText = createCardExtractor();
     let cardsStreamed = 0;
     let pending = await nextRendered();
-    while (!pending.done) {
+    const streamMessage = async (): Promise<void> => {
       segmenter.newMessage();
       // Whether this message carries reply text. Under `outputOnly` the ones
       // that don't (the thinking and tool cards from before the tool was
@@ -3569,7 +3572,7 @@ async function executeTurn(
       if (outputOnly && !segmentHasText && !broadcast) {
         for (const ts of segmentMessages) {
           await slack.webClient.chat
-            .delete({ channel: slack.decodeThreadId(threadId).channel, ts })
+            .delete({ channel: decodeThreadId(threadId).channel, ts })
             .catch((error: unknown) => {
               logger.warn(
                 { err: error, threadId, ts },
@@ -3588,6 +3591,9 @@ async function executeTurn(
             );
           });
       }
+    };
+    while (!pending.done) {
+      await streamMessage();
     }
     // Only a card a broadcast reply cut off is left: that reply is posted, not
     // streamed, so its card follows it.

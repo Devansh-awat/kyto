@@ -2,6 +2,7 @@ import type { Logger } from '@repo/logging/logger';
 import { SocketModeClient } from '@slack/socket-mode';
 import { LogLevel } from '@slack/web-api';
 import { z } from 'zod';
+import { encodeThreadId } from '@/harness/thread-id';
 import { onAnchorMessage } from '@/lib/anchors';
 import { recordRevision } from '@/lib/message-revisions';
 import { onSlackMessage, onSlackReaction } from '@/lib/reminders/events';
@@ -279,9 +280,7 @@ export class KytoBot {
     const raw = channelId.startsWith('slack:')
       ? (channelId.split(':')[1] ?? channelId)
       : channelId;
-    return this.thread(
-      this.harness.encodeThreadId({ channel: raw, threadTs: '' })
-    );
+    return this.thread(encodeThreadId({ channel: raw, threadTs: '' }));
   }
 
   async openDM(user: Author | string): Promise<ThreadHandle> {
@@ -650,35 +649,31 @@ export class KytoBot {
     await runAll2(this.subscribedHandlers, thread, message);
   }
 
-  private handleSlashCommand(envelope: SocketEnvelope): void {
+  private async handleSlashCommand(envelope: SocketEnvelope): Promise<void> {
     const { body } = envelope;
     const text = typeof body.text === 'string' ? body.text : '';
     const userId = typeof body.user_id === 'string' ? body.user_id : '';
-    const reply = this.slashHandler
-      ? this.slashHandler({
-          channelId: typeof body.channel_id === 'string' ? body.channel_id : '',
-          command: typeof body.command === 'string' ? body.command : '',
-          text,
-          triggerId:
-            typeof body.trigger_id === 'string' ? body.trigger_id : undefined,
-          userId,
-        })
-      : Promise.resolve(undefined);
-    reply
-      .then((answer) =>
-        answer === null
-          ? envelope.ack()
-          : envelope.ack({
-              response_type: 'ephemeral',
-              text:
-                answer ??
-                "hi, i'm kyto! just @mention me in a channel or DM me — no slash command needed.",
-            })
-      )
-      .catch((error: unknown) => {
-        this.slackLogger.warn({ err: error }, '[harness] slash ack failed');
-        return envelope.ack().catch(() => undefined);
+    try {
+      const answer = await this.slashHandler?.({
+        channelId: typeof body.channel_id === 'string' ? body.channel_id : '',
+        command: typeof body.command === 'string' ? body.command : '',
+        text,
+        triggerId:
+          typeof body.trigger_id === 'string' ? body.trigger_id : undefined,
+        userId,
       });
+      await (answer === null
+        ? envelope.ack()
+        : envelope.ack({
+            response_type: 'ephemeral',
+            text:
+              answer ??
+              "hi, i'm kyto! just @mention me in a channel or DM me — no slash command needed.",
+          }));
+    } catch (error) {
+      this.slackLogger.warn({ err: error }, '[harness] slash ack failed');
+      await envelope.ack().catch(() => undefined);
+    }
   }
 
   private handleInteractive(envelope: SocketEnvelope): void {
@@ -776,7 +771,7 @@ export class KytoBot {
         container.channel_id ??
         actionChannelSchema.safeParse(body).data?.channel?.id;
       const threadId = channel
-        ? this.harness.encodeThreadId({
+        ? encodeThreadId({
             channel,
             threadTs: container.thread_ts || container.message_ts || '',
           })

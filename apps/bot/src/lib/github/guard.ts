@@ -302,16 +302,21 @@ export async function guardGithubTargets({
     if (untrusted.length > 0) {
       // Don't hold the turn open waiting for a decision — a turn can't block
       // for hours. Record it, refuse, and let them ask again once approved.
-      for (const repo of untrusted) {
-        await recordGithubRequest({
-          command: command.slice(0, REQUEST_COMMAND_MAX),
-          repo,
-          threadId,
-          userId,
-        }).catch((error: unknown) => {
-          logger.warn({ err: error, repo }, '[github] failed to queue request');
-        });
-      }
+      await Promise.all(
+        untrusted.map((repo) =>
+          recordGithubRequest({
+            command: command.slice(0, REQUEST_COMMAND_MAX),
+            repo,
+            threadId,
+            userId,
+          }).catch((error: unknown) => {
+            logger.warn(
+              { err: error, repo },
+              '[github] failed to queue request'
+            );
+          })
+        )
+      );
       // …and ask the owner IN THE THREAD as well, not only on the dashboard.
       // The dashboard row is easy to never look at, and the person who asked
       // had no way to see their request existed at all. Approving either one
@@ -366,13 +371,18 @@ export async function guardGithubTargets({
   return {
     allowed: true,
     claim: async () => {
-      for (const repo of toClaim) {
-        await claimGithubRepo({ ownerUserId: userId, repo }).catch(
-          (error: unknown) => {
-            logger.warn({ err: error, repo }, '[github] failed to claim repo');
-          }
-        );
-      }
+      await Promise.all(
+        toClaim.map((repo) =>
+          claimGithubRepo({ ownerUserId: userId, repo }).catch(
+            (error: unknown) => {
+              logger.warn(
+                { err: error, repo },
+                '[github] failed to claim repo'
+              );
+            }
+          )
+        )
+      );
     },
   };
 }

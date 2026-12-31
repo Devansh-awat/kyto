@@ -1,6 +1,7 @@
 import { tool } from 'ai';
 import { z } from 'zod';
 import type { ThreadHandle } from '@/harness/thread';
+import { decodeThreadId, encodeThreadId, isDM } from '@/harness/thread-id';
 import type { Message } from '@/harness/types';
 import { parseBlocks } from '@/lib/ai/tools/post-message';
 import { bot, slack } from '@/lib/chat';
@@ -212,13 +213,13 @@ async function handOff({
   originThreadId: string;
   task?: string;
 }): Promise<void> {
-  const threadId = slack.encodeThreadId({ channel, threadTs: '' });
+  const threadId = encodeThreadId({ channel, threadTs: '' });
   const thread = bot.thread(threadId);
   const sent = await thread.post(
     task ? `Picking this up here: ${task}` : 'Set up and ready.'
   );
   const { channel: originChannel, threadTs: originTs } =
-    slack.decodeThreadId(originThreadId);
+    decodeThreadId(originThreadId);
   const next = task
     ? `Carry on with it: ${task}`
     : 'All they asked for was the channel, so say briefly that it is ready, or skip.';
@@ -249,8 +250,9 @@ export function codeChannelTools({
   thread: ThreadHandle;
 }) {
   const authorUserId = message.author.userId;
-  const { channel: currentChannel, threadTs: currentThreadTs } =
-    slack.decodeThreadId(thread.id);
+  const { channel: currentChannel, threadTs: currentThreadTs } = decodeThreadId(
+    thread.id
+  );
 
   /** The native code channel this turn is in, or why the action can't run. */
   async function hereNative(): Promise<
@@ -292,7 +294,7 @@ export function codeChannelTools({
         ? { is_private: Boolean(isPrivate || originPrivate) }
         : {}),
     };
-    let linked = !(slack.isDM(thread.id) || origin?.channel?.is_mpim);
+    let linked = !(isDM(thread.id) || origin?.channel?.is_mpim);
     let response = linked
       ? await callAgents({
           method: 'agents.conversations.create',
@@ -460,9 +462,7 @@ export function codeChannelTools({
     const summaryTs = summary
       ? (
           await bot
-            .thread(
-              slack.encodeThreadId({ channel: here.channel, threadTs: '' })
-            )
+            .thread(encodeThreadId({ channel: here.channel, threadTs: '' }))
             .post(summary)
         ).id
       : undefined;

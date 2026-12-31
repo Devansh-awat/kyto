@@ -5,6 +5,7 @@
 // themselves, checked against what Slack says about the file. Fails closed.
 
 import { z } from 'zod';
+import { channelIdFromThreadId } from '@/harness/thread-id';
 import { slack } from '@/lib/chat';
 import { mayReadChannel } from '@/lib/slack/channel-access';
 
@@ -122,7 +123,7 @@ export async function askerMayUseFile({
   need: FileNeed;
   threadId: string;
 }): Promise<boolean> {
-  const currentChannelId = slack.channelIdFromThreadId(threadId);
+  const currentChannelId = channelIdFromThreadId(threadId);
   try {
     return await mayUseFile({
       askerUserId,

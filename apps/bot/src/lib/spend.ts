@@ -10,11 +10,9 @@ import {
   sumUserSharedSpendSince,
 } from '@repo/db/queries';
 import { z } from 'zod';
-import {
-  GatewayCapError,
-  SharedCapError,
-  timeUntilUtcMidnight,
-} from '@/lib/errors';
+import { timeUntilUtcMidnight } from '@/lib/errors';
+import { GatewayCapError } from '@/lib/errors/gateway-cap';
+import { SharedCapError } from '@/lib/errors/shared-cap';
 import logger, { threadLogContext } from '@/lib/logger';
 import { errorMessage } from '@/lib/utils/error';
 

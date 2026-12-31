@@ -11,6 +11,7 @@ import {
   startInflightTurn,
 } from '@repo/db/queries';
 import type { KytoBot } from '@/harness/bot';
+import { decodeThreadId } from '@/harness/thread-id';
 import type { Message } from '@/harness/types';
 import { slack } from '@/lib/chat';
 import logger from '@/lib/logger';
@@ -428,7 +429,7 @@ async function refetchMessage({
   messageId: string;
   threadId: string;
 }): Promise<Message | null> {
-  const { channel, threadTs } = slack.decodeThreadId(threadId);
+  const { channel, threadTs } = decodeThreadId(threadId);
   // The user account's turns are often in its DMs, which the app can't read.
   const client = asUserAccount
     ? slack.requireUserAccountClient()

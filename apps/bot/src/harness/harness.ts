@@ -1,11 +1,18 @@
 import type { Logger } from '@repo/logging/logger';
 import { WebClient } from '@slack/web-api';
 import { z } from 'zod';
+import { readReplies } from '@/harness/replies';
+import { decodeThreadId, encodeThreadId } from '@/harness/thread-id';
 import { isSlackFileHost } from './file-host';
 import { mrkdwnToMarkdown } from './markdown';
 import { createStreamFilter, filterOutboundDeep } from './outbound';
 import { cannotPostCode, cannotPostNote, threadGoneCode } from './post-refusal';
 import { ThreadCache } from './thread-cache';
+import {
+  STREAM_BUFFER_CHARS,
+  startedStreamSchema,
+  TopLevelStreamer,
+} from './top-level-streamer';
 import type { Author, Message, MessageAttachment, StreamChunk } from './types';
 import { hasUnderline, splitUnderlines } from './underline';
 import { UserAccountGateway } from './user-gateway';
@@ -124,8 +131,6 @@ function observePosts({
 // for more is not an error, it just silently returns fewer — so paging a long
 // thread with a bigger number costs the same calls and looks like it worked.
 const SLACK_MAX_PAGE = 1000;
-const MS_PER_SECOND = 1000;
-const SECONDS_PER_DAY = 86_400;
 // The page budget of a thread refresh, the same as the prompt's own read.
 const CACHED_THREAD_MAX_PAGES = 20;
 const SLACK_FILE_HOST = 'files.slack.com';
@@ -332,113 +337,10 @@ export function reactionName(name: string): string {
   return name.trim().replace(/^:+|:+$/gu, '');
 }
 
-// ChatStreamer's text buffer size: fewer appendStream calls for the same text.
-const STREAM_BUFFER_CHARS = 256;
 const LEADING_BLANK_LINES = /^(?:[ \t]*\n)+/u;
 const TRAILING_WHITESPACE = /\s+$/u;
 // The plain-text twin of a refused stream's fallback post, for notifications.
 const NOTIFICATION_TEXT_CHARS = 3000;
-const startedStreamSchema = z.looseObject({ ts: z.string() });
-
-/**
- * `chatStream` at a channel's TOP level, which Slack allows only in a code
- * channel. The SDK's streamer insists on a `thread_ts` (its types do, even in
- * v8), so this speaks chat.startStream/appendStream/stopStream itself, the
- * same way and with the same text buffer.
- */
-class TopLevelStreamer {
-  private readonly args: { channel: string } & Record<string, unknown>;
-  private buffer = '';
-  private readonly client: WebClient;
-  private readonly logger: Logger;
-  // Slack refused to start the stream: what would have gone in it is dropped,
-  // not thrown — it holds only the plan's task cards (the reply itself is
-  // posted on its own), and those are not worth failing the turn over.
-  private refused = false;
-  private streamTs: string | undefined;
-
-  constructor({
-    args,
-    client,
-    logger,
-  }: {
-    args: { channel: string } & Record<string, unknown>;
-    client: WebClient;
-    logger: Logger;
-  }) {
-    this.args = args;
-    this.client = client;
-    this.logger = logger;
-  }
-
-  get ts(): string | undefined {
-    return this.streamTs;
-  }
-
-  async append({
-    chunks,
-    markdown_text,
-  }: {
-    chunks?: unknown[];
-    markdown_text?: string;
-  }): Promise<void> {
-    if (markdown_text) {
-      this.buffer += markdown_text;
-    }
-    if (chunks || this.buffer.length >= STREAM_BUFFER_CHARS) {
-      await this.flush(chunks);
-    }
-  }
-
-  async stop({ blocks }: { blocks?: unknown[] } = {}): Promise<void> {
-    if (!this.streamTs) {
-      await this.flush();
-    }
-    if (this.refused || !this.streamTs) {
-      return;
-    }
-    await this.client.apiCall('chat.stopStream', {
-      ...(blocks ? { blocks } : {}),
-      channel: this.args.channel,
-      chunks: this.takeBuffer(),
-      ts: this.streamTs,
-    });
-  }
-
-  private takeBuffer(): unknown[] {
-    const text = this.buffer;
-    this.buffer = '';
-    return text ? [{ text, type: 'markdown_text' }] : [];
-  }
-
-  private async flush(chunks: unknown[] = []): Promise<void> {
-    const all = [...this.takeBuffer(), ...chunks];
-    if (this.refused || all.length === 0) {
-      return;
-    }
-    if (this.streamTs) {
-      await this.client.apiCall('chat.appendStream', {
-        channel: this.args.channel,
-        chunks: all,
-        ts: this.streamTs,
-      });
-      return;
-    }
-    try {
-      const started = await this.client.apiCall('chat.startStream', {
-        ...this.args,
-        chunks: all,
-      });
-      this.streamTs = startedStreamSchema.parse(started).ts;
-    } catch (error) {
-      this.refused = true;
-      this.logger.warn(
-        { channel: this.args.channel, err: error },
-        '[harness] top-level stream refused; dropping its cards'
-      );
-    }
-  }
-}
 
 export class SlackHarness {
   readonly webClient: WebClient;
@@ -455,7 +357,7 @@ export class SlackHarness {
    * id `slack:C…` instead of each rooting a thread. Set by lib/chat; must be
    * synchronous, as messages are built synchronously.
    */
-  isChannelConversation: (channel: string) => boolean = () => false;
+  isChannelConversation: ((channel: string) => boolean) | undefined;
   /** The `U…` id of kyto's own Slack USER account, when its session is set.
    * Its posts are kyto's too — a human-looking message from it must never be
    * answered, or kyto replies to itself (every message in a code channel is). */
@@ -557,7 +459,7 @@ export class SlackHarness {
     if (!gateway) {
       return () => undefined;
     }
-    const { channel, threadTs } = this.decodeThreadId(threadId);
+    const { channel, threadTs } = decodeThreadId(threadId);
     const pulse = () =>
       gateway.typing({ channel, threadTs: threadTs || undefined });
     pulse();
@@ -603,29 +505,6 @@ export class SlackHarness {
 
   // ── Thread ids ──────────────────────────────────────────────────────────
 
-  encodeThreadId({
-    channel,
-    threadTs,
-  }: {
-    channel: string;
-    threadTs: string;
-  }): string {
-    return threadTs ? `slack:${channel}:${threadTs}` : `slack:${channel}`;
-  }
-
-  decodeThreadId(threadId: string): { channel: string; threadTs: string } {
-    const [, channel = '', threadTs = ''] = threadId.split(':');
-    return { channel, threadTs };
-  }
-
-  channelIdFromThreadId(threadId: string): string {
-    return `slack:${this.decodeThreadId(threadId).channel}`;
-  }
-
-  isDM(threadId: string): boolean {
-    return this.decodeThreadId(threadId).channel.startsWith('D');
-  }
-
   // ── Messages ────────────────────────────────────────────────────────────
 
   buildMessage(event: RawSlackMessage, author: Author): Message {
@@ -637,7 +516,7 @@ export class SlackHarness {
     // root of a thread, read back from history) belongs to the channel.
     const isRoot = !event.thread_ts || event.thread_ts === ts;
     const threadTs =
-      isRoot && this.isChannelConversation(channel)
+      isRoot && this.isChannelConversation?.(channel)
         ? ''
         : event.thread_ts || ts;
     const text = event.text ?? '';
@@ -661,7 +540,7 @@ export class SlackHarness {
       },
       raw: event as Record<string, unknown>,
       text: body,
-      threadId: this.encodeThreadId({ channel, threadTs }),
+      threadId: encodeThreadId({ channel, threadTs }),
     };
   }
 
@@ -866,7 +745,7 @@ export class SlackHarness {
       oldest?: string;
     } = {}
   ): Promise<{ messages: Message[]; nextCursor?: string }> {
-    const { channel, threadTs } = this.decodeThreadId(threadId);
+    const { channel, threadTs } = decodeThreadId(threadId);
     const pageSize = Math.min(limit, SLACK_MAX_PAGE);
     let raw: RawSlackMessage[] = [];
     let nextCursor = cursor;
@@ -924,7 +803,7 @@ export class SlackHarness {
       return { messages: await this.hydrateMessages(newest(held), channel) };
     }
     const replies = (reader: WebClient) =>
-      this.readReplies({
+      readReplies({
         channel,
         client: reader,
         cursor,
@@ -962,7 +841,7 @@ export class SlackHarness {
    * the next one sees kyto's own reply exactly as Slack has it.
    */
   async refreshCachedThread(threadId: string): Promise<void> {
-    const { channel, threadTs } = this.decodeThreadId(threadId);
+    const { channel, threadTs } = decodeThreadId(threadId);
     const held = threadTs
       ? this.threadCache.oldestOf(`${channel}:${threadTs}`)
       : undefined;
@@ -991,7 +870,7 @@ export class SlackHarness {
     const key = `${channel}:${threadTs}`;
     this.threadCache.beginRead(key);
     try {
-      const read = await this.readReplies({
+      const read = await readReplies({
         channel,
         client: this.webClient,
         oldest,
@@ -1057,67 +936,6 @@ export class SlackHarness {
       );
       return await read(this.userAccountClient, true);
     }
-  }
-
-  /**
-   * A thread's raw messages, oldest first. Slack pages a thread NEWEST first
-   * (each page oldest-first inside, and led by the thread's first message)
-   * unless only `oldest` is given, when it pages forward; measured 2026-12-23.
-   * Taken for forward paging, a thread past one page came back in the wrong
-   * order and "the newest 40" were from hours earlier (#84). So `latest` always
-   * goes along, and the pages are put in order here.
-   */
-  async readReplies({
-    channel,
-    client,
-    cursor,
-    latest,
-    oldest,
-    pages,
-    pageSize,
-    threadTs,
-    want = Number.POSITIVE_INFINITY,
-  }: {
-    channel: string;
-    client: WebClient;
-    cursor?: string;
-    latest?: string;
-    oldest: string | undefined;
-    pages: number;
-    pageSize: number;
-    threadTs: string;
-    /** Stop once this many replies are in; the rest are older. */
-    want?: number;
-  }): Promise<{ nextCursor?: string; raw: RawSlackMessage[] }> {
-    const byTs = new Map<string, RawSlackMessage>();
-    let nextCursor = cursor;
-    // A day ahead, so a clock behind Slack's never hides the newest message.
-    const until =
-      latest ?? (Date.now() / MS_PER_SECOND + SECONDS_PER_DAY).toFixed(6);
-    for (let page = 0; page < pages; page += 1) {
-      const result = await client.conversations.replies({
-        channel,
-        ...(nextCursor ? { cursor: nextCursor } : {}),
-        inclusive: latest !== undefined,
-        latest: until,
-        ...(oldest ? { oldest } : {}),
-        limit: pageSize,
-        ts: threadTs,
-      });
-      for (const message of (result.messages ?? []) as RawSlackMessage[]) {
-        if (message.ts) {
-          byTs.set(message.ts, message);
-        }
-      }
-      nextCursor = result.response_metadata?.next_cursor || undefined;
-      if (!nextCursor || byTs.size > want) {
-        break;
-      }
-    }
-    return {
-      nextCursor,
-      raw: [...byTs.values()].sort((a, b) => Number(a.ts) - Number(b.ts)),
-    };
   }
 
   /** Top-level channel history, newest first (Slack's native order). */
@@ -1257,7 +1075,7 @@ export class SlackHarness {
     messageId: string,
     name: string
   ): Promise<unknown> {
-    const { channel } = this.decodeThreadId(threadId);
+    const { channel } = decodeThreadId(threadId);
     return this.webClient.reactions.add({
       channel,
       name: reactionName(name),
@@ -1270,7 +1088,7 @@ export class SlackHarness {
     messageId: string,
     name: string
   ): Promise<unknown> {
-    const { channel } = this.decodeThreadId(threadId);
+    const { channel } = decodeThreadId(threadId);
     return this.webClient.reactions.remove({
       channel,
       name: reactionName(name),
@@ -1355,7 +1173,7 @@ export class SlackHarness {
         options.onPosted?.(ts);
       },
     };
-    const { channel, threadTs } = this.decodeThreadId(threadId);
+    const { channel, threadTs } = decodeThreadId(threadId);
     const streamArgs = {
       channel,
       recipient_team_id: options.recipientTeamId,
@@ -1975,6 +1793,55 @@ export class SlackHarness {
         );
       }
     };
+    // Closes a stopped message's cards; false when Slack refused.
+    const settleCards = async ({
+      blocks,
+      settle,
+      ts,
+    }: {
+      blocks: unknown[] | undefined;
+      settle: StreamChunk[];
+      ts: string;
+    }): Promise<boolean> => {
+      try {
+        await this.webClient.apiCall('chat.stopStream', {
+          channel,
+          chunks: settle.map((chunk) => filterOutboundDeep(chunk)),
+          ts,
+          ...(blocks ? { blocks } : {}),
+        });
+        return true;
+      } catch {
+        // A full message can refuse the settle chunks too (#191, back-to-back
+        // msg_too_long). Closing a card needs only its id and status, so try
+        // once more with nothing else.
+      }
+      try {
+        await this.webClient.apiCall('chat.stopStream', {
+          channel,
+          chunks: settle.flatMap((chunk) =>
+            chunk.type === 'task_update'
+              ? [
+                  {
+                    id: chunk.id,
+                    status: chunk.status,
+                    title: chunk.title.slice(0, 60),
+                    type: 'task_update',
+                  },
+                ]
+              : []
+          ),
+          ts,
+        });
+        return true;
+      } catch (error) {
+        this.logger.warn(
+          { err: error },
+          '[harness] settling stop failed; open cards left as they were'
+        );
+        return false;
+      }
+    };
     // A message stops with every card it holds closed as done, whatever ended
     // it, EXCEPT a turn that failed outright (`showFailure`, #242: no model
     // was left to answer). A provider failing mid-turn while another model
@@ -2048,46 +1915,9 @@ export class SlackHarness {
         if (streamer.ts) {
           const { ts } = streamer;
           const settled =
-            settle.length > 0 && (structuredSupported || closesCards)
-              ? await this.webClient
-                  .apiCall('chat.stopStream', {
-                    channel,
-                    chunks: settle.map((chunk) => filterOutboundDeep(chunk)),
-                    ts,
-                    ...(blocks ? { blocks } : {}),
-                  })
-                  .then(() => true)
-                  // A full message can refuse the settle chunks too (#191,
-                  // back-to-back msg_too_long). Closing a card needs only its
-                  // id and status, so try once more with nothing else.
-                  .catch(() =>
-                    this.webClient
-                      .apiCall('chat.stopStream', {
-                        channel,
-                        chunks: settle.flatMap((chunk) =>
-                          chunk.type === 'task_update'
-                            ? [
-                                {
-                                  id: chunk.id,
-                                  status: chunk.status,
-                                  title: chunk.title.slice(0, 60),
-                                  type: 'task_update',
-                                },
-                              ]
-                            : []
-                        ),
-                        ts,
-                      })
-                      .then(() => true)
-                  )
-                  .catch((settleError: unknown) => {
-                    this.logger.warn(
-                      { err: settleError },
-                      '[harness] settling stop failed; open cards left as they were'
-                    );
-                    return false;
-                  })
-              : false;
+            settle.length > 0 &&
+            (structuredSupported || closesCards) &&
+            (await settleCards({ blocks, settle, ts }));
           if (!settled) {
             await this.webClient
               .apiCall('chat.stopStream', { channel, ts })
@@ -2293,16 +2123,12 @@ export class SlackHarness {
         // that runs longer than the stream lives (a long `wait`)
         // sends nothing meanwhile, so the stream used to expire under its
         // in-flight card and the card's result landed in a dead message.
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        const next = await Promise.race([
-          pending,
-          new Promise<'rotate'>((resolve) => {
-            timer = setTimeout(
-              () => resolve('rotate'),
-              Math.max(0, STREAM_ROTATE_MS - (Date.now() - streamStartedAt))
-            );
-          }),
-        ]);
+        const due = Promise.withResolvers<'rotate'>();
+        const timer = setTimeout(
+          () => due.resolve('rotate'),
+          Math.max(0, STREAM_ROTATE_MS - (Date.now() - streamStartedAt))
+        );
+        const next = await Promise.race([pending, due.promise]);
         clearTimeout(timer);
         if (next === 'rotate') {
           await rotateIfStale();

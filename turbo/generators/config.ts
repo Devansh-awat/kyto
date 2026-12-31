@@ -60,16 +60,22 @@ export default function generator(plop: PlopTypes.NodePlopAPI): void {
             readFileSync(`packages/${answers.name}/package.json`, 'utf8')
           ) as PackageJson;
 
-          for (const dep of answers.deps.split(' ').filter(Boolean)) {
-            const version = await fetch(
-              `https://registry.npmjs.org/-/package/${dep}/dist-tags`
-            )
-              .then((res) => res.json() as Promise<Record<string, string>>)
-              .then((json) => json.latest);
-
-            pkg.dependencies ??= {};
-            pkg.dependencies[dep] = `^${version}`;
-          }
+          const versions = await Promise.all(
+            answers.deps
+              .split(' ')
+              .filter(Boolean)
+              .map(async (dep) => {
+                const response = await fetch(
+                  `https://registry.npmjs.org/-/package/${dep}/dist-tags`
+                );
+                const tags = (await response.json()) as Record<string, string>;
+                return [dep, `^${tags.latest}`] as const;
+              })
+          );
+          pkg.dependencies = {
+            ...pkg.dependencies,
+            ...Object.fromEntries(versions),
+          };
 
           writeFileSync(
             `packages/${answers.name}/package.json`,
