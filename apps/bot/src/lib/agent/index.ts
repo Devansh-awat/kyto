@@ -172,6 +172,7 @@ import { moderateTurn } from '@/lib/moderation';
 import type { ModerationItem } from '@/lib/moderation-flags';
 import { openSandboxProxies } from '@/lib/sandbox/proxies';
 import { acquireThreadSandbox, threadSandboxStore } from '@/lib/sandbox/store';
+import { claimSharedCapNotice } from '@/lib/shared-cap-notice';
 import { ensureChannelIndex } from '@/lib/slack/channel-links';
 import { setSessionStatus } from '@/lib/slack/code-channel-api';
 import {
@@ -631,10 +632,17 @@ async function executeTurn(
         { spent, threadId, userId: message.author.userId },
         '[spend] user hit the daily shared-key cap'
       );
-      const notice = new SharedCapError(DAILY_SHARED_CAP_USD).message;
-      await thread.postEphemeral(message.author, notice).catch(async () => {
-        await thread.post({ markdown: notice }).catch(() => undefined);
-      });
+      if (
+        claimSharedCapNotice({
+          threadId,
+          userId: message.author.userId,
+        })
+      ) {
+        const notice = new SharedCapError(DAILY_SHARED_CAP_USD).message;
+        await thread.postEphemeral(message.author, notice).catch(async () => {
+          await thread.post({ markdown: notice }).catch(() => undefined);
+        });
+      }
       return;
     }
     spendContext.sharedCap = 'enforced';
@@ -1068,15 +1076,22 @@ async function executeTurn(
       }
       // Theirs alone too, and the same words a turn refused at its start gets.
       if (error instanceof SharedCapError) {
-        await thread
-          .postEphemeral(message.author, error.message)
-          .catch(() => thread.post({ markdown: error.message }))
-          .catch((postError: unknown) => {
-            logger.warn(
-              { err: postError, threadId },
-              '[agent] could not post the shared-cap notice'
-            );
-          });
+        if (
+          claimSharedCapNotice({
+            threadId,
+            userId: message.author.userId,
+          })
+        ) {
+          await thread
+            .postEphemeral(message.author, error.message)
+            .catch(() => thread.post({ markdown: error.message }))
+            .catch((postError: unknown) => {
+              logger.warn(
+                { err: postError, threadId },
+                '[agent] could not post the shared-cap notice'
+              );
+            });
+        }
         return;
       }
       await thread
