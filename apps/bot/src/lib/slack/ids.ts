@@ -95,6 +95,15 @@ export function toChatSlackChannelId(channelId: string): string {
 const SLACK_PERMALINK =
   /^https:\/\/(?:[a-z0-9-]+\.)+slack\.com\/archives\/(?<channel>[CGD][A-Z0-9]+)\/p(?<seconds>\d{10})(?<micros>\d{6})(?:[/?#]|$)/u;
 const SLACK_TS = /^\d{10}\.\d{6}$/u;
+const DOTTED_MESSAGE_PATH = /(?<path>\/archives\/[^/?#]+\/p\d{10})\./u;
+
+/**
+ * Search hits can carry the ts dot in the path (`p1796649142.027269`), which
+ * Slack opens at the wrong time and `parseSlackPermalink` rejects (#451).
+ */
+export function withoutTsDot(url: string): string {
+  return url.replace(DOTTED_MESSAGE_PATH, '$<path>');
+}
 
 /**
  * The channel, message ts and thread of a Slack message permalink, or null.

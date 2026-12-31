@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { parseSlackPermalink } from './ids';
+import { parseSlackPermalink, withoutTsDot } from './ids';
 
 describe('parseSlackPermalink', () => {
   test('a top-level message is its own thread', () => {
@@ -51,5 +51,23 @@ describe('parseSlackPermalink', () => {
       )
     ).toBe(null);
     expect(parseSlackPermalink('1777485207.073979')).toBe(null);
+  });
+});
+
+describe('withoutTsDot', () => {
+  test('a dotted search permalink becomes one that parses', () => {
+    const fixed = withoutTsDot(
+      'https://hackclub.enterprise.slack.com/archives/C0C78SG9L/p1796649142.027269?thread_ts=1796648843.241669&cid=C0C78SG9L'
+    );
+    expect(fixed).toBe(
+      'https://hackclub.enterprise.slack.com/archives/C0C78SG9L/p1796649142027269?thread_ts=1796648843.241669&cid=C0C78SG9L'
+    );
+    expect(parseSlackPermalink(fixed)?.ts).toBe('1796649142.027269');
+  });
+
+  test('a good permalink is left alone', () => {
+    const url =
+      'https://hackclub.slack.com/archives/C0266FRGT/p1777485207073979?thread_ts=1776901976.751049';
+    expect(withoutTsDot(url)).toBe(url);
   });
 });
