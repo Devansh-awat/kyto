@@ -6,6 +6,7 @@ import { channelIdFromThreadId } from '@/harness/thread-id';
 import type { Message } from '@/harness/types';
 import { slack } from '@/lib/chat';
 import logger from '@/lib/logger';
+import { withoutTsDot } from '@/lib/slack/ids';
 import { channelTags, READS_TAG } from '@/lib/slack/rule-tags';
 import { askerSlackToken, slackAuthorizeUrl } from '@/lib/slack-oauth';
 import { toLogError } from '@/lib/utils/error';
@@ -152,7 +153,9 @@ const slackSearchResponseSchema = z.looseObject({
               isAuthorBot: message.is_author_bot,
               messageTs: message.message_ts ?? undefined,
               messageIso: tsIso(message.message_ts),
-              permalink: message.permalink ?? undefined,
+              permalink: message.permalink
+                ? withoutTsDot(message.permalink)
+                : undefined,
               teamId: message.team_id ?? undefined,
             }))
         )
@@ -251,7 +254,9 @@ const userSearchResponseSchema = z.looseObject({
               ),
               messageTs: match.ts ?? undefined,
               messageIso: tsIso(match.ts),
-              permalink: match.permalink ?? undefined,
+              permalink: match.permalink
+                ? withoutTsDot(match.permalink)
+                : undefined,
               teamId: match.team ?? undefined,
             }))
         )
