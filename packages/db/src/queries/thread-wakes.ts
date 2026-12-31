@@ -1,4 +1,4 @@
-import { and, asc, eq, lte } from 'drizzle-orm';
+import { and, asc, eq, lte, sql } from 'drizzle-orm';
 import { db } from '../client';
 import { type ThreadWake, threadWakes } from '../schema';
 
@@ -15,6 +15,32 @@ export async function createThreadWake(input: {
     throw new Error('Saving the wake returned no row.');
   }
   return row;
+}
+
+/**
+ * Queue work under a fixed id; more of it joins the same wake. One statement,
+ * so reports finishing together can't overwrite each other or wake the thread
+ * once each.
+ */
+export async function appendThreadWake(input: {
+  asUserAccount: boolean;
+  chain: number;
+  id: string;
+  note: string;
+  threadId: string;
+  userId: string;
+  wakeAt: Date;
+}): Promise<void> {
+  await db
+    .insert(threadWakes)
+    .values(input)
+    .onConflictDoUpdate({
+      set: {
+        chain: sql`greatest(${threadWakes.chain}, excluded.chain)`,
+        note: sql`${threadWakes.note} || chr(10) || chr(10) || excluded.note`,
+      },
+      target: threadWakes.id,
+    });
 }
 
 export async function listThreadWakes(threadId: string): Promise<ThreadWake[]> {
