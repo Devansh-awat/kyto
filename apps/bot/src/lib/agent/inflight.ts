@@ -479,6 +479,7 @@ async function resumeOnce({
   for (const row of claimed) {
     // A throw here (a users.info lookup failing while the message is rebuilt)
     // would strand this row and every one after it: claimed, never run.
+    // biome-ignore lint/performance/noAwaitInLoops: resumed one by one, so a restart doesn't rebuild every thread at once.
     const message = await refetchMessage(row).catch((error: unknown) => {
       logger.warn(
         { ...toLogError(error), threadId: row.threadId },

@@ -8,6 +8,7 @@ import { runTurn, stopTurn } from '@/lib/agent';
 import { isAwaitedReply } from '@/lib/agent/awaited-reply';
 import { isFocusAllowed } from '@/lib/agent/focus';
 import { isUserAllowed } from '@/lib/allowed-users';
+import { onAnchorMessage } from '@/lib/anchors';
 import { activeBan, banNotice, runBanCommand } from '@/lib/bans';
 import {
   allowBotTurn,
@@ -27,12 +28,14 @@ import { handleCommand } from '@/lib/commands';
 import { withoutFlags } from '@/lib/flags';
 import { helpText } from '@/lib/help';
 import logger from '@/lib/logger';
+import { recordRevision } from '@/lib/message-revisions';
 import {
   acceptOptIn,
   OPT_IN_ACCEPT_ACTION,
   OPT_IN_NO_JOIN_ACTION,
   offerOptIn,
 } from '@/lib/onboarding';
+import { onSlackMessage, onSlackReaction } from '@/lib/reminders/events';
 import { handleSecret, secretQuestion } from '@/lib/secret';
 import { kytoIsAgentOf } from '@/lib/slack/code-channel-api';
 import type { ChannelTags } from '@/lib/slack/rule-tags';
@@ -42,6 +45,7 @@ import {
   memberRefusalFor,
   subscriptionRefusalFor,
 } from '@/lib/slack/rule-tags';
+import { onThreadMessage } from '@/lib/todo-list';
 import { toLogError } from '@/lib/utils/error';
 import {
   isAddressedOnly,
@@ -216,6 +220,24 @@ async function answerAsAccount({
  */
 function listen(target: KytoBot): void {
   const asUserAccount = target.answersAs === 'user';
+  target.onRawEvent((event) => {
+    if (event.type === 'reaction_added') {
+      return onSlackReaction(event);
+    }
+  });
+  for (const observer of [
+    recordRevision,
+    // A live to-do list, and an anchored card, move under anything newer.
+    onThreadMessage,
+    onAnchorMessage,
+    onSlackMessage,
+  ]) {
+    target.onRawEvent((event) => {
+      if (event.type === 'message') {
+        return observer(event);
+      }
+    });
+  }
   target.onNewMention(async (mentionThread, mentionMessage) => {
     if (!asUserAccount && skipsCodeChannelOpener(mentionMessage)) {
       return;

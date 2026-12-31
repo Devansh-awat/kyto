@@ -109,6 +109,7 @@ describe('readFile', () => {
     let next: { content: string; nextColumn?: number; nextLine?: number } =
       first;
     while (next.nextLine === 1) {
+      // biome-ignore lint/performance/noAwaitInLoops: each read starts where the last one ended.
       next = (await call(read, {
         column: next.nextColumn,
         path: 'long.txt',

@@ -299,6 +299,7 @@ async function awaitVerdict(
     .catch(() => undefined);
   const deadline = Date.now() + VERDICT_TIMEOUT_MS;
   while (Date.now() < deadline) {
+    // biome-ignore lint/performance/noAwaitInLoops: a poll: look, then wait.
     await new Promise((resolve) => setTimeout(resolve, VERDICT_POLL_MS));
     const replies = await slack.webClient.conversations
       .replies({ channel: channelId, limit: 5, ts })

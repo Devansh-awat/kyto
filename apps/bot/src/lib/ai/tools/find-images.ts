@@ -134,6 +134,7 @@ export function findImagesTool({
           page += 1
         ) {
           const result = filesListSchema.parse(
+            // biome-ignore lint/performance/noAwaitInLoops: another page only if this one had too few.
             await slack.webClient.apiCall('files.list', {
               channel: channelId,
               count: PAGE_SIZE,

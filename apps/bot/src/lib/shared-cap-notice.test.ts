@@ -103,6 +103,7 @@ describe('refuseCappedTurn', () => {
   test('reports are held under one wake after the reset, with one notice', async () => {
     const { ephemerals, held, hold, thread } = fakes({ id: 'R2' });
     for (const job of ['subagent-report-sub-1-1', 'process-report-1-bg-1-1']) {
+      // biome-ignore lint/performance/noAwaitInLoops: one after another is what it tests.
       await refuseCappedTurn({
         asUserAccount: false,
         hold,

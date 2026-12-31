@@ -27,7 +27,7 @@ import {
   EVENT_COOLDOWN_SECONDS_BY_KIND,
   refreshEventReminders,
   webhookUrl,
-} from '@/lib/reminders/events';
+} from '@/lib/reminders/event-cache';
 import {
   describePostTarget,
   ensurePostGrant,
@@ -318,6 +318,7 @@ async function askForPostTargets({
       lines.push(`${where}: needs no approval`);
       continue;
     }
+    // biome-ignore lint/performance/noAwaitInLoops: each may post an approval card, in order.
     const grant = await ensurePostGrant({ askAgain: true, reminder, target });
     if (grant.state === 'granted') {
       lines.push(`${where}: already approved`);

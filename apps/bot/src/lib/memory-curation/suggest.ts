@@ -59,6 +59,7 @@ async function choose(memories: Memory[]) {
     .join('\n\n');
   for (const attempt of drawnAttempts()) {
     try {
+      // biome-ignore lint/performance/noAwaitInLoops: the next model runs only if this one failed.
       const text = await streamAttempt({
         abortSignal: AbortSignal.timeout(TIMEOUT_MS),
         attempt,

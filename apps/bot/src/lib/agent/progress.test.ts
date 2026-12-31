@@ -27,6 +27,7 @@ function setup({ line = 'still reading' }: { line?: string | undefined } = {}) {
     const end = time + minutes * MINUTE;
     while (time < end) {
       time += MINUTE / 4;
+      // biome-ignore lint/performance/noAwaitInLoops: the clock moves one tick at a time.
       await progress.tick();
     }
   };
@@ -67,6 +68,7 @@ describe('progress updates', () => {
   test('a turn that keeps talking is left alone', async () => {
     const { posted, progress, run } = setup();
     for (let round = 0; round < 10; round += 1) {
+      // biome-ignore lint/performance/noAwaitInLoops: the clock moves one tick at a time.
       await run(2);
       progress.spoke();
     }

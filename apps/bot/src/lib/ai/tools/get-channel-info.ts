@@ -52,7 +52,7 @@ export function getChannelInfoTool({
         const base = {
           id: info.id,
           name: info.name,
-          isDM: info.isDM ?? false,
+          isDM: info.isDM,
           memberCount: info.memberCount,
           channelVisibility: info.channelVisibility,
           isArchived: info.isArchived,
@@ -65,6 +65,7 @@ export function getChannelInfoTool({
         const ids: string[] = [];
         let cursor: string | undefined;
         do {
+          // biome-ignore lint/performance/noAwaitInLoops: each page needs the cursor of the one before.
           const page = await slack.webClient.conversations.members({
             channel: toRawSlackChannelId(chatChannelId),
             cursor,
@@ -166,7 +167,7 @@ export function getChannelsInfoTool({
             return {
               id: info.id,
               name: info.name,
-              isDM: info.isDM ?? false,
+              isDM: info.isDM,
               memberCount: info.memberCount,
               channelVisibility: info.channelVisibility,
               isArchived: info.isArchived,

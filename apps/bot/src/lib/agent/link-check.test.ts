@@ -31,6 +31,7 @@ async function reply({
   async function* source() {
     for (let at = 0; at < text.length; at += size) {
       yield text.slice(at, at + size);
+      // biome-ignore lint/performance/noAwaitInLoops: streamed in order.
       await Promise.resolve();
     }
   }
@@ -49,6 +50,7 @@ const opened = {
 
 test('a tidied-up dead address becomes the one kyto opened (#424)', async () => {
   for (const size of [1, 7, 500]) {
+    // biome-ignore lint/performance/noAwaitInLoops: each case runs on its own.
     const { out, tried } = await reply({
       dead: [GITBOOK],
       results: [opened],

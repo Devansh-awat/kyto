@@ -322,8 +322,8 @@ async function scheduleRepost({
   channel: string;
   ts: string;
 }): Promise<void> {
-  const anchors = await loadAnchors();
-  const anchor = anchors.get(channel);
+  const saved = await loadAnchors();
+  const anchor = saved.get(channel);
   if (!anchor || Number(ts) <= Number(anchor.messageTs)) {
     return;
   }

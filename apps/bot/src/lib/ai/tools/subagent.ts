@@ -15,9 +15,12 @@ import type { ThreadHandle } from '@/harness/thread';
 import { decodeThreadId } from '@/harness/thread-id';
 import type { Message, StreamChunk } from '@/harness/types';
 import { createCompactionReporter } from '@/lib/agent/compaction-card';
+import { runTurn } from '@/lib/agent/run-turn';
+import { getTurn, USER_ACCOUNT_TURN_SUFFIX } from '@/lib/agent/turns';
 import { requestHints } from '@/lib/ai/hints';
 import { renderStream } from '@/lib/ai/stream';
 import { stripToolComplaints } from '@/lib/ai/stream/tool-complaints';
+import type { buildTools as BuildTools } from '@/lib/ai/toolset';
 import { slack } from '@/lib/chat';
 import logger, { threadLogContext } from '@/lib/logger';
 import { errorMessage } from '@/lib/utils/error';
@@ -212,6 +215,7 @@ function forgetLater({
 export function runSubagentTool({
   asUserAccount = false,
   bot,
+  buildTools,
   extendAttemptDeadline,
   getSandboxContext,
   guardCodeTool,
@@ -219,6 +223,12 @@ export function runSubagentTool({
   thread,
 }: {
   bot: KytoBot;
+  /**
+   * Gives the subagent its own full set (recursion is bounded by the depth cap
+   * below). Passed in: lib/ai/toolset registers this tool, so this file can't
+   * import it back.
+   */
+  buildTools: typeof BuildTools;
   /** Holds the parent's stall watchdog open while the turn waits on a run. */
   extendAttemptDeadline?: (extraMs: number) => () => void;
   // The PARENT turn's sandbox context — the subagent runs in the SAME sandbox,
@@ -343,10 +353,6 @@ export function runSubagentTool({
           // parent to pick up). The parent owns this sandbox's lifecycle (it pauses
           // it at turn end), so the subagent must NOT create or destroy it.
           const sandboxContext = getSandboxContext();
-          // Lazy import breaks the cycle: toolset.ts registers this tool, and
-          // this tool needs toolset.ts's buildTools to give the subagent its own
-          // full set (recursion is bounded by the depth cap above).
-          const { buildTools } = await import('@/lib/ai/toolset');
           // The subagent's label: the display name on its own streamed message,
           // so its work is never mistaken for the main agent's. Fixed on
           // purpose (owner's call): the name is only ever "kyto",
@@ -493,6 +499,7 @@ export function runSubagentTool({
                     attempt.model
                   );
                   if (report.trim()) {
+                    // biome-ignore lint/performance/noAwaitInLoops: the next model runs only if this one failed.
                     const [{ messages }, steps] = await Promise.all([
                       result.response,
                       result.steps,
@@ -634,6 +641,7 @@ export function runSubagentTool({
             // bubble back rather than leave it unexplained in the thread.
             const { channel } = decodeThreadId(thread.id);
             for (const ts of postedPlan) {
+              // biome-ignore lint/performance/noAwaitInLoops: one at a time, within Slack's rate limits.
               await slack.webClient.chat
                 .delete({ channel, ts })
                 .catch(() => undefined);
@@ -814,13 +822,11 @@ async function wakeThread({
   thread: ThreadHandle;
 }): Promise<void> {
   try {
-    const { getTurn, USER_ACCOUNT_TURN_SUFFIX } = await import(
-      '@/lib/agent/turns'
-    );
     const slot = asUserAccount
       ? `${thread.id}${USER_ACCOUNT_TURN_SUFFIX}`
       : thread.id;
     while (getTurn({ threadId: slot })) {
+      // biome-ignore lint/performance/noAwaitInLoops: a poll: look, then wait.
       await new Promise((resolve) => setTimeout(resolve, WAKE_POLL_MS));
     }
     // The thread went quiet — but if the model already collected this report via
@@ -834,7 +840,6 @@ async function wakeThread({
       );
       return;
     }
-    const { runTurn } = await import('@/lib/agent');
     logger.info(
       { id: job.id, status: job.status, threadId: thread.id },
       '[subagent] waking the thread with a background report'

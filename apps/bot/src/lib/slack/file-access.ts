@@ -89,6 +89,7 @@ export async function mayUseFile({
       shares.some((byChannel) =>
         byChannel[channelId]?.some(({ access }) => enough(access))
       );
+    // biome-ignore lint/performance/noAwaitInLoops: stops at the first conversation that allows it.
     if (strongEnough && (await mayRead(channelId))) {
       return true;
     }

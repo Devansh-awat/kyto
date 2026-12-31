@@ -21,6 +21,7 @@ export function createSideChunks<T>() {
           }
           const woken = Promise.withResolvers<'woken'>();
           wake = woken.resolve;
+          // biome-ignore lint/performance/noAwaitInLoops: a stream is read in order.
           const winner = await Promise.race([next, woken.promise]);
           wake = undefined;
           if (winner === 'woken') {

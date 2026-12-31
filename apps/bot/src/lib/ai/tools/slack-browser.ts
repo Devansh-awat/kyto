@@ -269,6 +269,7 @@ export function slackBrowserTool({
       const steps = [first, ...next];
       const results: Awaited<ReturnType<typeof runOne>>[] = [];
       for (const step of steps) {
+        // biome-ignore lint/performance/noAwaitInLoops: each step acts on the page the last one left.
         const result = await runOne({ abortSignal, requested: step });
         results.push(result);
         if (!result.success) {

@@ -574,6 +574,7 @@ export function canvasEditTool({ turn }: { turn: CanvasTurn }) {
         for (const { find, replace } of edits) {
           // Read for each one: it is always applied to the canvas as it is now,
           // and an edit gives sections new ids.
+          // biome-ignore lint/performance/noAwaitInLoops: each edit applies to the canvas the last one left.
           const { blocks } = await readCanvas({ canvasId: targetId, turn });
           const plan = planCanvasEdit({ blocks, find, replace });
           if ('error' in plan) {
@@ -585,6 +586,7 @@ export function canvasEditTool({ turn }: { turn: CanvasTurn }) {
             };
           }
           for (const change of plan.changes) {
+            // biome-ignore lint/performance/noAwaitInLoops: each change applies to the canvas the last one left.
             await changeCanvas({ canvasId: targetId, change });
           }
           done += 1;

@@ -138,6 +138,7 @@ async function resourceMetadata(serverUrl: string) {
     `${server.origin}/.well-known/oauth-protected-resource`
   );
   for (const candidate of candidates) {
+    // biome-ignore lint/performance/noAwaitInLoops: stops at the first that answers.
     const parsed = resourceMetadataSchema.safeParse(await tryJson(candidate));
     if (parsed.success && parsed.data.authorization_servers?.length) {
       return parsed.data;
@@ -159,6 +160,7 @@ async function serverMetadata(issuer: string) {
     ...(path ? [`${url.origin}${path}/.well-known/openid-configuration`] : []),
   ];
   for (const candidate of candidates) {
+    // biome-ignore lint/performance/noAwaitInLoops: stops at the first that answers.
     const parsed = serverMetadataSchema.safeParse(await tryJson(candidate));
     if (parsed.success) {
       return parsed.data;

@@ -5,6 +5,9 @@ import type { AppRequest } from '@/lib/hosting';
 
 type NewHostedApp = Parameters<typeof realQueries.createHostedApp>[0];
 
+// Apps' variables are stored encrypted.
+process.env.BYOK_ENCRYPTION_KEY ??= 'test-key-test-key-test-key-test-key-123';
+
 const env = {
   HOSTING_ORCHARD_PROJECT: 'b85a4ba7-5e13-4503-9601-1dd69515ae87',
   HOSTING_ORCHARD_TOKEN: 'orch_test',

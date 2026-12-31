@@ -199,6 +199,7 @@ export async function fetchWithGatewayRetry(
   const poolBudget = options.poolBudget ?? { used: 0 };
   while (!init?.signal?.aborted) {
     const gateway = isGatewayStatus(response.status);
+    // biome-ignore lint/performance/noAwaitInLoops: a retry follows the answer before it.
     const pool = !gateway && (await isUpstreamPoolLimit(response));
     const delays = gateway ? RETRY_DELAY_MS : RATE_LIMIT_RETRY_DELAY_MS;
     const retry = gateway ? gatewayRetries + 1 : poolBudget.used + 1;

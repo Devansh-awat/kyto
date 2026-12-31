@@ -81,6 +81,7 @@ function childEnv(home: string): Record<string, string> {
 async function waitForDevtoolsPort(profileDir: string): Promise<number> {
   const deadline = Date.now() + START_TIMEOUT_MS;
   while (Date.now() < deadline) {
+    // biome-ignore lint/performance/noAwaitInLoops: a poll: look, then wait.
     const content = await readFile(
       nodePath.join(profileDir, 'DevToolsActivePort'),
       'utf8'

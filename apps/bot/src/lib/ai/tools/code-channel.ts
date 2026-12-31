@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { ThreadHandle } from '@/harness/thread';
 import { decodeThreadId, encodeThreadId, isDM } from '@/harness/thread-id';
 import type { Message } from '@/harness/types';
+import { runTurn } from '@/lib/agent/run-turn';
 import { parseBlocks } from '@/lib/ai/tools/post-message';
 import { bot, slack } from '@/lib/chat';
 import {
@@ -224,7 +225,6 @@ async function handOff({
     ? `Carry on with it: ${task}`
     : 'All they asked for was the channel, so say briefly that it is ready, or skip.';
   const text = `[Handoff: nobody typed this. You just created the code channel "${name}" for <@${message.author.userId}> from <https://slack.com/archives/${originChannel}/p${originTs.replace('.', '')}|this thread> (read it with readConversationHistory if you need what was said there). ${next}]`;
-  const { runTurn } = await import('@/lib/agent');
   await runTurn({
     message: {
       attachments: [],

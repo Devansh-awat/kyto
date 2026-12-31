@@ -183,6 +183,7 @@ export async function channelsOf(userId: string): Promise<Set<string>> {
   const ids = new Set<string>();
   let cursor: string | undefined;
   do {
+    // biome-ignore lint/performance/noAwaitInLoops: each page needs the cursor of the one before.
     const page = await slack.webClient.users.conversations({
       cursor,
       limit: CHANNELS_PAGE,

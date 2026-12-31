@@ -63,6 +63,7 @@ async function proposePlan(memories: Memory[]) {
         system: CURATOR_SYSTEM,
         tools: {},
       });
+      // biome-ignore lint/performance/noAwaitInLoops: the next model runs only if this one failed.
       const text = await result.text;
       const json = text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1);
       const parsed = planSchema.safeParse(JSON.parse(json));
@@ -119,6 +120,7 @@ async function curate(author: string): Promise<void> {
     if (!body) {
       continue;
     }
+    // biome-ignore lint/performance/noAwaitInLoops: two fixes can touch the same memory.
     await updateMemory({ body, id: memory.id });
     changes.push({
       action: 'fix',
@@ -134,6 +136,7 @@ async function curate(author: string): Promise<void> {
     if (!kept || absorbed.length === 0) {
       continue;
     }
+    // biome-ignore lint/performance/noAwaitInLoops: a merge can use what the last one wrote.
     await updateMemory({
       body: mergedBody({ absorbed, kept }),
       id: kept.id,
@@ -152,6 +155,7 @@ async function curate(author: string): Promise<void> {
     if (!memory) {
       continue;
     }
+    // biome-ignore lint/performance/noAwaitInLoops: kept in `changes` as each one lands.
     await deleteMemory(memory.id);
     changes.push({
       action: 'remove',
@@ -192,6 +196,7 @@ export function startMemoryCuration(): void {
       minMemories: MIN_MEMORIES,
     });
     for (const author of authors.slice(0, AUTHORS_PER_POLL)) {
+      // biome-ignore lint/performance/noAwaitInLoops: one model run at a time in the background.
       await curate(author).catch((error: unknown) => {
         logger.warn(
           { author, err: errorMessage(error) },

@@ -11,7 +11,7 @@ import {
   siteUrl,
 } from './paths';
 
-const COPIES_AT_ONCE = 8;
+const COPIES_AT_ONCE = 4;
 
 // Limits keep a single deploy from exhausting host disk or hanging on a huge
 // build directory. Static sites are small; these are generous ceilings.

@@ -2,7 +2,7 @@
 // `lookupEmoji`'s question). Runs on the cheap non-turn rungs, Gemini behind.
 
 import type { ImageInput } from './agent';
-import { streamAttempt } from './agent';
+import { setImageDescriber, streamAttempt } from './agent';
 import {
   drawnAttempts,
   modelSupportsVision,
@@ -81,6 +81,7 @@ export async function describeImages({
         system: question ? ANSWER_INSTRUCTION : DESCRIBE_INSTRUCTION,
         tools: {},
       });
+      // biome-ignore lint/performance/noAwaitInLoops: the next model runs only if this one failed.
       const text = (await result.text).trim();
       if (text) {
         return text;
@@ -94,3 +95,5 @@ export async function describeImages({
   }
   return null;
 }
+
+setImageDescriber(describeImages);

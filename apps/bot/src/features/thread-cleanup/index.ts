@@ -152,6 +152,7 @@ async function kytoMessagesIn({
       let cursor: string | undefined;
       do {
         const page = replyPageSchema.parse(
+          // biome-ignore lint/performance/noAwaitInLoops: each page needs the cursor of the one before.
           await client.conversations.replies({
             channel: channelId,
             cursor,
@@ -200,6 +201,7 @@ async function deleteKytoReplies({
       threadTs,
     })) {
       try {
+        // biome-ignore lint/performance/noAwaitInLoops: one at a time, within Slack's rate limits.
         await clientFor(identity).chat.delete({ channel: channelId, ts });
         deleted += 1;
       } catch (error) {

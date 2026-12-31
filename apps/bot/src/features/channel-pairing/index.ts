@@ -66,6 +66,7 @@ async function listChannelIds(identity: Identity): Promise<string[]> {
   const ids: string[] = [];
   let cursor: string | undefined;
   do {
+    // biome-ignore lint/performance/noAwaitInLoops: each page needs the cursor of the one before.
     const page = await client.users.conversations({
       exclude_archived: true,
       limit: PAGE_SIZE,
@@ -207,6 +208,7 @@ async function sweep(identity: Identity): Promise<void> {
     return;
   }
   for (const channelId of fresh) {
+    // biome-ignore lint/performance/noAwaitInLoops: one at a time, within Slack's rate limits.
     await pairChannel({ channelId, joined: identity });
   }
 }
@@ -217,6 +219,7 @@ async function sweepAll(): Promise<void> {
     return;
   }
   for (const identity of ['app', 'user'] as const) {
+    // biome-ignore lint/performance/noAwaitInLoops: the second sweep sees what the first one changed.
     await sweep(identity).catch((error: unknown) => {
       logger.warn(
         { ...toLogError(error), identity },

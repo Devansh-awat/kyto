@@ -100,6 +100,7 @@ import {
   condemnsHackclub,
   isPromptConstructionError,
 } from '@/lib/agent/routing';
+import { setTurnRunner } from '@/lib/agent/run-turn';
 import { createSegmenter, isVisibleText } from '@/lib/agent/segmentation';
 import { createSideChunks } from '@/lib/agent/side-chunks';
 import { couldBeSkipText, isBareSkipText } from '@/lib/agent/skip-text';
@@ -345,6 +346,8 @@ function sentTokens(sent: SentContext): number {
 }
 
 export { stopAllTurns, stopTurn } from '@/lib/agent/turns';
+
+setTurnRunner(runTurn);
 
 function turnSlot({
   asUserAccount,
@@ -889,6 +892,7 @@ async function executeTurn(
         if (!(reply?.hasPosted() || outputSeen) && planMessages.length > 0) {
           const { channel } = decodeThreadId(thread.id);
           for (const ts of planMessages) {
+            // biome-ignore lint/performance/noAwaitInLoops: one at a time, within Slack's rate limits.
             await slack.webClient.chat
               .delete({ channel, ts })
               .catch((error: unknown) => {
@@ -3208,6 +3212,7 @@ async function executeTurn(
     // next turn, which is exactly what a secret answer must not become. If Slack
     // refuses the ephemeral the answer is lost, and that is the safer failure.
     for (const chunk of splitForEphemeral(text)) {
+      // biome-ignore lint/performance/noAwaitInLoops: posted in order.
       await slack.webClient.chat
         .postEphemeral({
           channel,
@@ -3262,6 +3267,7 @@ async function executeTurn(
     const postThoughts = async (): Promise<void> => {
       while (thoughts.length > 0) {
         const blocks = thoughts.splice(0, MAX_THOUGHT_CARDS);
+        // biome-ignore lint/performance/noAwaitInLoops: posted in order.
         await turnThread
           .post({ blocks, fallbackText: 'reasoning', fromUserAccount: true })
           .catch(async (error: unknown) => {
@@ -3452,6 +3458,7 @@ async function executeTurn(
             return;
           }
           if (action === 'drop') {
+            // biome-ignore lint/performance/noAwaitInLoops: a stream is read in order.
             pending = await nextRendered();
             continue;
           }
@@ -3571,6 +3578,7 @@ async function executeTurn(
       });
       if (outputOnly && !segmentHasText && !broadcast) {
         for (const ts of segmentMessages) {
+          // biome-ignore lint/performance/noAwaitInLoops: one at a time, within Slack's rate limits.
           await slack.webClient.chat
             .delete({ channel: decodeThreadId(threadId).channel, ts })
             .catch((error: unknown) => {
@@ -3593,6 +3601,7 @@ async function executeTurn(
       }
     };
     while (!pending.done) {
+      // biome-ignore lint/performance/noAwaitInLoops: each message holds what the one before left over.
       await streamMessage();
     }
     // Only a card a broadcast reply cut off is left: that reply is posted, not
@@ -3604,6 +3613,7 @@ async function executeTurn(
           { reason: card.error, spec: spec.slice(0, SPEC_LOG_CHARS), threadId },
           '[agent] a spec fence was not a valid card'
         );
+        // biome-ignore lint/performance/noAwaitInLoops: posted in order.
         await turnThread
           .post({ markdown: CARD_FAILED_NOTE })
           .catch(() => undefined);

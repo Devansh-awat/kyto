@@ -2,7 +2,7 @@ import { TurnAbort } from '@/lib/agent/steering';
 import {
   hasThreadProcesses,
   killThreadProcesses,
-} from '@/lib/ai/tools/background';
+} from '@/lib/ai/tools/thread-processes';
 import logger from '@/lib/logger';
 import type { ActiveTurn } from '@/types/agent';
 
@@ -148,6 +148,7 @@ export async function stopAllTurns({
   }
   const deadline = Date.now() + settleMs;
   while (turns.size > 0 && Date.now() < deadline) {
+    // biome-ignore lint/performance/noAwaitInLoops: a poll: look, then wait.
     await Bun.sleep(SETTLE_POLL_MS);
   }
 }

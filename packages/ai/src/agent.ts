@@ -168,6 +168,19 @@ function usableImages(
   return kept;
 }
 
+type DescribeImages = (input: {
+  images: ImageInput[];
+  signal?: AbortSignal;
+}) => Promise<string | null>;
+
+// Set by vision.ts, which runs its descriptions through streamAttempt and so
+// can't be imported from here.
+let describeImage: DescribeImages | undefined;
+
+export function setImageDescriber(describe: DescribeImages): void {
+  describeImage = describe;
+}
+
 /**
  * For a text-only model (Mercury 3): every image part becomes the vision
  * model's description of it — the raw image 404s the request, and an image
@@ -188,6 +201,21 @@ async function describedImageParts({
     part.type === 'file' &&
     typeof part.mediaType === 'string' &&
     part.mediaType.startsWith('image/');
+  const describe = async (image: {
+    bytes: Uint8Array;
+    mediaType: string;
+  }): Promise<void> => {
+    const text = await describeImage?.({
+      images: [image],
+      signal: abortSignal,
+    }).catch(() => null);
+    if (text) {
+      descriptions.set(
+        image.bytes,
+        `[An image, described for you because you can't see images: ${text}]`
+      );
+    }
+  };
   let found = false;
   const pending: Promise<void>[] = [];
   for (const message of messages) {
@@ -208,25 +236,7 @@ async function describedImageParts({
         continue;
       }
       descriptions.set(data, '[An image was here; it could not be described.]');
-      // Imported here: vision.ts runs its descriptions through streamAttempt.
-      pending.push(
-        import('./vision')
-          .then(({ describeImages }) =>
-            describeImages({
-              images: [{ bytes: data, mediaType }],
-              signal: abortSignal,
-            })
-          )
-          .then((text) => {
-            if (text) {
-              descriptions.set(
-                data,
-                `[An image, described for you because you can't see images: ${text}]`
-              );
-            }
-          })
-          .catch(() => undefined)
-      );
+      pending.push(describe({ bytes: data, mediaType }));
     }
   }
   if (!found) {

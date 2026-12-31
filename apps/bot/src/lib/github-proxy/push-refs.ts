@@ -129,6 +129,7 @@ export async function peekPushRefs(
   let size = 0;
   let refs: string[] | null | undefined;
   while (refs === undefined && size < MAX_PEEK_BYTES) {
+    // biome-ignore lint/performance/noAwaitInLoops: a stream is read in order.
     const { done, value } = await reader.read();
     if (done) {
       break;

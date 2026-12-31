@@ -1,8 +1,6 @@
 import { expect, test } from 'bun:test';
 
-// Loaded first to settle an import cycle (see background.test.ts).
-await import('@/lib/github/contributions');
-const { insideWorkspace } = await import('./copy-from-thread');
+import { insideWorkspace } from './copy-from-thread';
 
 test('only paths inside the other workspace can be asked for', () => {
   expect(insideWorkspace('output/video.mp4')).toBe('output/video.mp4');

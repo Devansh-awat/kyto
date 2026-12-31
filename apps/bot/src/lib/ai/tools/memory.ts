@@ -70,6 +70,7 @@ export function titleCandidates(given: string): string[] {
 
 async function memoryTitled(actor: MemoryActor, title: string) {
   for (const candidate of titleCandidates(title)) {
+    // biome-ignore lint/performance/noAwaitInLoops: stops at the first that matches.
     const row = await getMemory({
       scope: actorScope(actor),
       title: candidate,
@@ -454,6 +455,7 @@ export function restoreMemoryTool(actor: MemoryActor) {
             );
             if (removed) {
               const created =
+                // biome-ignore lint/performance/noAwaitInLoops: returns right after it.
                 (await createMemory({
                   body: removed.body,
                   createdBy: actor.authorUserId,

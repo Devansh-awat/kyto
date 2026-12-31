@@ -91,6 +91,7 @@ export async function buildAllowlist(): Promise<void> {
     const allowedUsers = new Set<string>();
     let cursor: string | undefined;
     do {
+      // biome-ignore lint/performance/noAwaitInLoops: each page needs the cursor of the one before.
       const response = await slack.webClient.conversations.members({
         channel,
         cursor,

@@ -267,6 +267,7 @@ export async function channelTags(
     ...(slack.userAccountId ? [slack.requireUserAccountClient()] : []),
   ]) {
     try {
+      // biome-ignore lint/performance/noAwaitInLoops: stops at the first that answers.
       const info = await client.conversations.info({ channel });
       if (info.channel) {
         tags = tagsFromChannel({ ...info.channel, id: channel });
@@ -495,6 +496,7 @@ async function pollChannelTags(): Promise<number> {
   const seen = new Set<string>();
   let cursor: string | undefined;
   for (let page = 0; page < MAX_LIST_PAGES; page += 1) {
+    // biome-ignore lint/performance/noAwaitInLoops: each page needs the cursor of the one before.
     const reply = await slack.webClient.users.conversations({
       cursor,
       exclude_archived: true,
@@ -506,6 +508,7 @@ async function pollChannelTags(): Promise<number> {
       seen.add(tags.channelId);
       rememberChannelTags(tags);
       if (memberRefusalFor(tags)) {
+        // biome-ignore lint/performance/noAwaitInLoops: one at a time, within Slack's rate limits.
         await leaveTaggedChannel(tags.channelId);
         left += 1;
       }
@@ -525,6 +528,7 @@ async function pollChannelTags(): Promise<number> {
     if (seen.has(id) || isDmId(id)) {
       continue;
     }
+    // biome-ignore lint/performance/noAwaitInLoops: one at a time, within Slack's rate limits.
     if (await enforceMembership(id)) {
       left += 1;
     }

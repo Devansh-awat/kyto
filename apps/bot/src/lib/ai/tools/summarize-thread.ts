@@ -66,6 +66,7 @@ export function summarizeThreadTool({
             system: 'You summarize Slack threads accurately and concisely.',
             tools: {},
           });
+          // biome-ignore lint/performance/noAwaitInLoops: the next model runs only if this one failed.
           text = (await summary.text).trim();
         } catch {
           // The next model.

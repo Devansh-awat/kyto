@@ -12,7 +12,7 @@ import type { ModalSubmitEvent, ModalSubmitResult } from '@/harness/types';
 import { bot, slack } from '@/lib/chat';
 import logger from '@/lib/logger';
 import { reminderChannelRefusal } from '@/lib/reminders/channel';
-import { refreshEventReminders } from '@/lib/reminders/events';
+import { refreshEventReminders } from '@/lib/reminders/event-cache';
 import type { ScheduleArgs } from '@/lib/reminders/rules';
 import { buildSchedule, changesWhatReminderRuns } from '@/lib/reminders/rules';
 import { fireReminder } from '@/lib/reminders/scheduler';

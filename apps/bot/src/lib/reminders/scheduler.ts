@@ -252,6 +252,7 @@ async function runReminder({
   let lastError: unknown;
   for (const [attempt, delayMs] of POST_RETRY_DELAYS_MS.entries()) {
     if (delayMs > 0) {
+      // biome-ignore lint/performance/noAwaitInLoops: waits, then retries.
       await Bun.sleep(delayMs);
     }
     try {

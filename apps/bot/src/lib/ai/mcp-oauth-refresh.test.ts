@@ -57,6 +57,7 @@ describe('a refused refresh grant', () => {
     tokenPosts = 0;
     const server = serverWith('dead-refresh');
     for (let turn = 0; turn < 3; turn += 1) {
+      // biome-ignore lint/performance/noAwaitInLoops: one turn after another is what it tests.
       const out = (await withMcpOauth(server)) as { authorization?: string };
       expect(out.authorization).toBe('Bearer old-access');
     }

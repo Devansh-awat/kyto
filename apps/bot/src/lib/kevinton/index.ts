@@ -20,6 +20,7 @@ import { buildPrompt } from '@/lib/agent/prompt';
 import { requestHints } from '@/lib/ai/hints';
 import { buildMcpTools } from '@/lib/ai/mcp';
 import { withMcpOauth } from '@/lib/ai/mcp-oauth';
+import { buildTools } from '@/lib/ai/toolset';
 import { bot } from '@/lib/chat';
 import logger from '@/lib/logger';
 import { redactSecretsDeep } from '@/lib/redact';
@@ -277,7 +278,6 @@ async function review({
     session: sandbox,
     sessionWorkDir: sandbox.workDir,
   };
-  const { buildTools } = await import('@/lib/ai/toolset');
   let close: (() => Promise<void>) | undefined;
   try {
     const [prompt, hints] = await Promise.all([
@@ -348,6 +348,7 @@ async function review({
         });
         let text = '';
         let failed: unknown;
+        // biome-ignore lint/performance/noAwaitInLoops: the next model runs only if this one failed.
         for await (const part of result.fullStream) {
           if (part.type === 'text-delta') {
             text += part.text;
@@ -420,6 +421,7 @@ async function poll(): Promise<void> {
   for (const row of due) {
     // Marked reviewed up to when it STARTED: a turn during the review pushes
     // lastActivityAt past this, so that turn gets its own review later.
+    // biome-ignore lint/performance/noAwaitInLoops: one model run at a time in the background.
     const reviewed = await review(row).catch((error: unknown) => {
       logger.warn(
         { ...toLogError(error), threadId: row.threadId },

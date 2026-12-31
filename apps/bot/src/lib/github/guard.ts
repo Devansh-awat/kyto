@@ -225,6 +225,7 @@ export async function guardGithubTargets({
     ) {
       continue;
     }
+    // biome-ignore lint/performance/noAwaitInLoops: the first refusal ends it.
     if (forkRefs && inKytoNamespace(claim.repo) && (await isFork(claim.repo))) {
       const prefix = `refs/heads/${forkBranchPrefix(userId)}`;
       if (
@@ -323,6 +324,7 @@ export async function guardGithubTargets({
       // grants the same trust.
       if (threadId) {
         for (const repo of untrusted) {
+          // biome-ignore lint/performance/noAwaitInLoops: each posts a card in the thread, in order.
           await requestApproval({
             detail: command.slice(0, REQUEST_COMMAND_MAX),
             kind: 'github',

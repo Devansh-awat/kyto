@@ -328,7 +328,12 @@ export class ThreadHandle {
       }
       return { id: target.file_id, title: file.filename };
     };
-    const [first, ...rest] = await Promise.all((post.files ?? []).map(upload));
+    const uploaded: { id: string; title: string }[] = [];
+    for (const file of post.files ?? []) {
+      // biome-ignore lint/performance/noAwaitInLoops: `send` runs a command in the sandbox, where two at once are not safe.
+      uploaded.push(await upload(file));
+    }
+    const [first, ...rest] = uploaded;
     if (!first) {
       throw new Error('A file post needs at least one file.');
     }

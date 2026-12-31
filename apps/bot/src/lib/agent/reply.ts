@@ -117,7 +117,8 @@ export function createReply({
       // never throws (resolveIdentity swallows load errors).
       const identity = fromUserAccount
         ? { fromUserAccount }
-        : await resolveIdentity('normal');
+        : // biome-ignore lint/performance/noAwaitInLoops: posted in order.
+          await resolveIdentity('normal');
       try {
         // `post` denies broadcasts by default; the owner's reply is one of the
         // two paths allowed to opt in (this thread IS the channel kyto was

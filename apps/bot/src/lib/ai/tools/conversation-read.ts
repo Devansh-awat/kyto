@@ -331,6 +331,7 @@ export async function readWindow({
     cursor = page.nextCursor;
   } else {
     do {
+      // biome-ignore lint/performance/noAwaitInLoops: each page needs the cursor of the one before.
       const page = await reader.channel({
         ...bounds,
         cursor,

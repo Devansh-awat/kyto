@@ -759,6 +759,7 @@ export class SlackHarness {
       // read, which callers take the same way as an unfinished thread walk.
       const walk = async (reader: WebClient) => {
         for (let page = 0; page < maxPages; page += 1) {
+          // biome-ignore lint/performance/noAwaitInLoops: each page needs the cursor of the one before.
           const result = await reader.conversations.history({
             channel,
             ...(nextCursor ? { cursor: nextCursor } : {}),
@@ -1230,6 +1231,7 @@ export class SlackHarness {
       currentHasBlocks || currentTextChars > unflushedText.length;
     const deleteWordless = async (): Promise<void> => {
       for (const ts of wordless.splice(0)) {
+        // biome-ignore lint/performance/noAwaitInLoops: one at a time, within Slack's rate limits.
         await this.webClient.chat
           .delete({ channel, ts })
           .then(() => {
@@ -1351,6 +1353,7 @@ export class SlackHarness {
         const content = planBlocks(plan);
         try {
           if (plan.ts) {
+            // biome-ignore lint/performance/noAwaitInLoops: a plan must never be posted under a later one.
             await this.webClient.apiCall('chat.update', {
               ...content,
               channel,
@@ -1956,6 +1959,7 @@ export class SlackHarness {
       rotating = true;
       try {
         for (const chunk of options.onRotate?.() ?? []) {
+          // biome-ignore lint/performance/noAwaitInLoops: posted in order.
           await appendChunk(chunk);
         }
       } finally {
@@ -2054,6 +2058,7 @@ export class SlackHarness {
           MESSAGE_TEXT_CHARS - currentTextChars - cardsCost()
         );
         if (rest.length <= room) {
+          // biome-ignore lint/performance/noAwaitInLoops: posted in order.
           await sendReplyText(rest);
           return;
         }
@@ -2128,6 +2133,7 @@ export class SlackHarness {
           () => due.resolve('rotate'),
           Math.max(0, STREAM_ROTATE_MS - (Date.now() - streamStartedAt))
         );
+        // biome-ignore lint/performance/noAwaitInLoops: a stream is read in order.
         const next = await Promise.race([pending, due.promise]);
         clearTimeout(timer);
         if (next === 'rotate') {
@@ -2155,6 +2161,7 @@ export class SlackHarness {
           if (text && hasUnderline(text) && structuredSupported) {
             for (const part of splitUnderlines(text)) {
               if ('block' in part) {
+                // biome-ignore lint/performance/noAwaitInLoops: posted in order.
                 await pushCard({ blocks: [part.block], type: 'blocks' });
               } else if (part.markdown) {
                 await pushText(filterReply.push(`${part.markdown}\n`));
@@ -2212,6 +2219,7 @@ export class SlackHarness {
         for (const chunk of (cutShort ? options.onRotate?.() : undefined) ??
           []) {
           if (chunk.type === 'task_update' && planOfCard.has(chunk.id)) {
+            // biome-ignore lint/performance/noAwaitInLoops: posted in order.
             await plainCard(chunk);
           }
         }

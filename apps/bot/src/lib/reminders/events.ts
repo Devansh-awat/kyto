@@ -1,17 +1,21 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import type { Reminder, ReminderKind, ReminderTrigger } from '@repo/db/queries';
+import type { Reminder, ReminderTrigger } from '@repo/db/queries';
 import {
   claimEventFire,
   claimEventMark,
   getMessageOrigin,
   getReminder,
-  listActiveEventReminders,
 } from '@repo/db/queries';
 import { z } from 'zod';
-import { env } from '@/env';
 import type { KytoBot as Chat } from '@/harness/bot';
 import { slack } from '@/lib/chat';
 import logger from '@/lib/logger';
+import {
+  activeEventReminders,
+  EVENT_COOLDOWN_SECONDS_BY_KIND,
+  refreshEventReminders,
+  WEBHOOK_PREFIX,
+} from '@/lib/reminders/event-cache';
 import { fireReminder } from '@/lib/reminders/scheduler';
 import { mayReadChannel } from '@/lib/slack/channel-access';
 import { channelTags, READS_TAG } from '@/lib/slack/rule-tags';
@@ -25,44 +29,16 @@ import { isIgnoredText } from '@/lib/utils/message';
 // refreshed every 30s and right after one is created or changed, because a
 // DB query per Slack message would be one per message kyto can see.
 const REFRESH_INTERVAL_MS = 30_000;
-// Two events in one burst (a flurry of messages, a GitHub push of ten
-// commits) fire a reminder once; a 'bash' or 'agent' fire is a sandbox or a
-// model run, so those wait longer.
-export const EVENT_COOLDOWN_SECONDS_BY_KIND: Record<ReminderKind, number> = {
-  agent: 10 * 60,
-  bash: 5 * 60,
-  message: 60,
-  script: 60,
-};
 const PAYLOAD_MAX_CHARS = 6000;
 const MATCH_TEXT_MAX_CHARS = 4000;
 const WEBHOOK_BODY_MAX_BYTES = 1_000_000;
-const WEBHOOK_PREFIX = '/_hooks/';
 
 let bot: Chat | undefined;
-let cache: Reminder[] = [];
-
-export async function refreshEventReminders(): Promise<void> {
-  cache = await listActiveEventReminders().catch((error: unknown) => {
-    logger.warn(
-      { err: errorMessage(error) },
-      '[reminders] could not load event reminders'
-    );
-    return cache;
-  });
-}
 
 export function startEventReminders(chat: Chat): void {
   bot = chat;
   refreshEventReminders();
   setInterval(refreshEventReminders, REFRESH_INTERVAL_MS).unref();
-}
-
-export function webhookUrl(reminder: Reminder): string {
-  const base = `https://${env.SITES_PUBLIC_HOST}${WEBHOOK_PREFIX}${reminder.id}`;
-  return reminder.trigger?.source === 'webhook'
-    ? `${base}/${reminder.webhookSecret ?? ''}`
-    : base;
 }
 
 function clip(text: string, max: number): string {
@@ -216,7 +192,7 @@ const isKyto = (user: string | undefined, botId: string | undefined) =>
 
 /** A Slack `message` event; never awaited by the event loop. */
 export async function onSlackMessage(rawEvent: unknown): Promise<void> {
-  if (cache.length === 0) {
+  if (activeEventReminders().length === 0) {
     return;
   }
   const parsed = messageEventSchema.safeParse(rawEvent);
@@ -256,7 +232,7 @@ export async function onSlackMessage(rawEvent: unknown): Promise<void> {
     return;
   }
   const author = user ?? botId ?? 'unknown';
-  const matching = cache.filter((reminder) => {
+  const matching = activeEventReminders().filter((reminder) => {
     const { trigger } = reminder;
     return (
       trigger?.source === 'slack_message' &&
@@ -323,7 +299,7 @@ async function onEventDeleted({
   ts: string;
 }): Promise<void> {
   const ids = new Set(
-    cache
+    activeEventReminders()
       .filter(
         (reminder) =>
           reminder.trigger?.source === 'slack_message' &&
@@ -369,6 +345,7 @@ async function onEventDeleted({
     return;
   }
   for (const reply of replies) {
+    // biome-ignore lint/performance/noAwaitInLoops: one at a time, within Slack's rate limits.
     await slack.webClient.chat
       .delete({ channel, ts: reply.ts })
       .catch((error: unknown) => {
@@ -414,7 +391,7 @@ async function onThreadReply({
   channel: string;
   threadTs: string;
 }): Promise<void> {
-  const matching = cache.filter((reminder) => {
+  const matching = activeEventReminders().filter((reminder) => {
     const { trigger } = reminder;
     return (
       trigger?.source === 'slack_replies' &&
@@ -516,7 +493,7 @@ const reactedMessageSchema = z.looseObject({
 
 /** A Slack `reaction_added` event. */
 export async function onSlackReaction(rawEvent: unknown): Promise<void> {
-  if (cache.length === 0) {
+  if (activeEventReminders().length === 0) {
     return;
   }
   const parsed = reactionEventSchema.safeParse(rawEvent);
@@ -528,7 +505,7 @@ export async function onSlackReaction(rawEvent: unknown): Promise<void> {
   if (item.type !== 'message' || !channel || !ts || isKyto(user, undefined)) {
     return;
   }
-  const matching = cache.filter((reminder) => {
+  const matching = activeEventReminders().filter((reminder) => {
     const { trigger } = reminder;
     return (
       trigger?.source === 'slack_reaction' &&

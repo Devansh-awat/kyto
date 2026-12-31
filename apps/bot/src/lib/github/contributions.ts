@@ -379,6 +379,7 @@ async function review({
         system: REVIEWER_SYSTEM,
         tools: {},
       });
+      // biome-ignore lint/performance/noAwaitInLoops: the next model runs only if this one failed.
       const reply = await result.text;
       const json = reply.slice(reply.indexOf('{'), reply.lastIndexOf('}') + 1);
       const parsed = verdictSchema.safeParse(JSON.parse(json));

@@ -83,6 +83,7 @@ async function refresh(onFirstPage: () => void): Promise<void> {
   const next = new Map<string, DirectoryChannel>();
   let cursor: string | undefined;
   do {
+    // biome-ignore lint/performance/noAwaitInLoops: each page needs the cursor of the one before.
     const response = await slack.webClient.conversations.list({
       cursor,
       exclude_archived: true,

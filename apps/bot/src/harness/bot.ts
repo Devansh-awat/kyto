@@ -3,10 +3,6 @@ import { SocketModeClient } from '@slack/socket-mode';
 import { LogLevel } from '@slack/web-api';
 import { z } from 'zod';
 import { encodeThreadId } from '@/harness/thread-id';
-import { onAnchorMessage } from '@/lib/anchors';
-import { recordRevision } from '@/lib/message-revisions';
-import { onSlackMessage, onSlackReaction } from '@/lib/reminders/events';
-import { onThreadMessage } from '@/lib/todo-list';
 import { rememberActionToken } from './action-tokens';
 import type { RawSlackMessage, SlackHarness } from './harness';
 import { MemoryKV } from './kv';
@@ -111,6 +107,10 @@ interface SocketEnvelope {
   type?: string;
 }
 
+type RawEventObserver = (
+  event: Record<string, unknown>
+) => Promise<void> | void;
+
 /**
  * kyto's own Slack app runtime: Socket Mode connection + event routing.
  * Replaces the chat-sdk `Chat` class. All handlers mirror the old names so
@@ -135,6 +135,7 @@ export class KytoBot {
   private readonly subscribedHandlers: ThreadMessageHandler[] = [];
   private readonly actionHandlers = new Map<string, ActionHandler>();
   private readonly shortcutHandlers = new Map<string, MessageShortcutHandler>();
+  private readonly rawEventObservers: RawEventObserver[] = [];
   private slashHandler: SlashCommandHandler | undefined;
   private unhandledActionHandler: ActionHandler | undefined;
   private readonly sessionStoppedHandlers: ((
@@ -218,6 +219,15 @@ export class KytoBot {
     handler: (event: AgentSessionStoppedEvent) => Promise<void>
   ): void {
     this.sessionStoppedHandlers.push(handler);
+  }
+
+  /**
+   * See every message and reaction event as Slack sent it, before any of the
+   * filtering that decides on a turn. Run in the order added, never awaited: a
+   * slow observer must not hold up the turn.
+   */
+  onRawEvent(observer: RawEventObserver): void {
+    this.rawEventObservers.push(observer);
   }
 
   onMessageShortcut(callbackId: string, handler: MessageShortcutHandler): void {
@@ -425,6 +435,18 @@ export class KytoBot {
     });
   }
 
+  private observe(event: Record<string, unknown>): void {
+    for (const observer of this.rawEventObservers) {
+      const run = async () => observer(event);
+      run().catch((error: unknown) => {
+        this.slackLogger.warn(
+          { err: error, type: event.type },
+          '[harness] event observer failed'
+        );
+      });
+    }
+  }
+
   private async dispatchEvent(body: Record<string, unknown>): Promise<void> {
     const event = body.event as Record<string, unknown> | undefined;
     if (!event) {
@@ -435,18 +457,7 @@ export class KytoBot {
         // Before any filtering: an edit or a deletion is never a turn, but the
         // cached copy of its thread has to follow it (harness/thread-cache).
         this.harness.threadCache.apply(event as RawSlackMessage);
-        // Never awaited: a slow DB write must not hold up the turn.
-        recordRevision(event);
-        // A live to-do list moves under anything newer (lib/todo-list).
-        onThreadMessage(event);
-        // An anchored card moves under any newer top-level message (lib/anchors).
-        onAnchorMessage(event);
-        onSlackMessage(event).catch((error: unknown) => {
-          this.slackLogger.warn(
-            { err: error },
-            '[harness] event reminder match failed'
-          );
-        });
+        this.observe(event);
         if (
           typeof event.action_token === 'string' &&
           typeof event.channel === 'string' &&
@@ -471,7 +482,7 @@ export class KytoBot {
         await this.dispatchMessage(event as RawSlackMessage);
         return;
       case 'reaction_added':
-        await onSlackReaction(event);
+        this.observe(event);
         break;
       case 'app_home_opened':
         await runAll(this.appHomeHandlers, {
@@ -776,6 +787,7 @@ export class KytoBot {
             threadTs: container.thread_ts || container.message_ts || '',
           })
         : '';
+      // biome-ignore lint/performance/noAwaitInLoops: one click's actions run in Slack's order.
       await handler({
         actionId: action.action_id ?? '',
         messageId: container.message_ts,

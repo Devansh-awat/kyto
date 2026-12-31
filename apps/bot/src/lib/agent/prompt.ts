@@ -13,7 +13,7 @@ import {
 import { isFocusAllowed } from '@/lib/agent/focus';
 import { annotateMentions, nameField } from '@/lib/agent/mentions';
 import { recallThinking, renderThinking } from '@/lib/agent/thinking';
-import { takeOrphanedCommands } from '@/lib/ai/tools/background';
+import { takeOrphanedCommands } from '@/lib/ai/tools/thread-processes';
 import { slack } from '@/lib/chat';
 import { parseFlags, withoutFlags } from '@/lib/flags';
 import logger from '@/lib/logger';

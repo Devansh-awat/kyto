@@ -40,6 +40,7 @@ export async function readReplies({
   const until =
     latest ?? (Date.now() / MS_PER_SECOND + SECONDS_PER_DAY).toFixed(6);
   for (let page = 0; page < pages; page += 1) {
+    // biome-ignore lint/performance/noAwaitInLoops: each page needs the cursor of the one before.
     const result = await client.conversations.replies({
       channel,
       ...(nextCursor ? { cursor: nextCursor } : {}),

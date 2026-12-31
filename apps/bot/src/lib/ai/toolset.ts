@@ -727,6 +727,7 @@ export async function buildTools({
     let size = await session.fileSize({ path: sandboxPath });
     const deadline = Date.now() + UPLOAD_WAIT_MS;
     while (size === null && Date.now() < deadline) {
+      // biome-ignore lint/performance/noAwaitInLoops: a poll: look, then wait.
       await Bun.sleep(UPLOAD_POLL_MS);
       size = await session.fileSize({ path: sandboxPath });
     }
@@ -919,6 +920,7 @@ export async function buildTools({
               index < files.length;
               index += MAX_FILES_PER_POST
             ) {
+              // biome-ignore lint/performance/noAwaitInLoops: posted in order.
               await thread.post({
                 ...sender,
                 files: files.slice(index, index + MAX_FILES_PER_POST),
@@ -1145,6 +1147,7 @@ export async function buildTools({
     ...(subagentAttempt
       ? (() => {
           const subagent = runSubagentTool({
+            buildTools,
             asUserAccount,
             extendAttemptDeadline,
             getSandboxContext,

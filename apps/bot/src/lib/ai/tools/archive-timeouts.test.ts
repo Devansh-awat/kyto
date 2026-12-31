@@ -1,8 +1,6 @@
 import { expect, test } from 'bun:test';
 
-// Loaded first to settle an import cycle (see background.test.ts).
-await import('@/lib/github/contributions');
-const { withArchiveTimeouts } = await import('./sandbox');
+import { withArchiveTimeouts } from './sandbox';
 
 test('only a curl or wget to an archive gets the short limits (#179)', async () => {
   for (const command of [

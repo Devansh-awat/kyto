@@ -16,6 +16,7 @@ import type { Message } from '@/harness/types';
 import { requestHints } from '@/lib/ai/hints';
 import { stripToolComplaints } from '@/lib/ai/stream/tool-complaints';
 import { pickPreloadTools } from '@/lib/ai/tool-preload';
+import { buildTools } from '@/lib/ai/toolset';
 import { bot } from '@/lib/chat';
 import { sandboxKey } from '@/lib/code-channels';
 import logger from '@/lib/logger';
@@ -126,6 +127,7 @@ export async function runReminderAgent(
     const reasons: string[] = [];
     for (const attempt of roster) {
       try {
+        // biome-ignore lint/performance/noAwaitInLoops: the next model runs only if this one failed.
         return await runAgent(reminder, attempt);
       } catch (error) {
         // Only a run that did NOTHING is retried on the next model: one that
@@ -238,7 +240,6 @@ async function runAgent(
     sessionWorkDir: sandboxSession.workDir,
   };
 
-  const { buildTools } = await import('@/lib/ai/toolset');
   let close: (() => Promise<void>) | undefined;
   try {
     // The tools a job names are deferred behind loadTools, and an unattended

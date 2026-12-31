@@ -6,16 +6,10 @@ import type { SandboxContext } from '@repo/ai';
 import type { Tool } from 'ai';
 import type { Message } from '@/harness/types';
 
-// background.ts reaches lib/github/guard, which sits in an import cycle with
-// lib/github/contributions (its GITHUB_LOGIN is read before it is set when the
-// guard is the entry point). The app loads contributions first; so does this.
-await import('@/lib/github/contributions');
-const {
-  backgroundProcessTools,
-  backgroundRegistrySizes,
-  hasThreadProcesses,
-  killThreadProcesses,
-} = await import('./background');
+import { backgroundProcessTools } from './background';
+
+const { backgroundRegistrySizes, hasThreadProcesses, killThreadProcesses } =
+  await import('./thread-processes');
 
 // A sandbox whose jobs finish when the test says so. Files are a Map; `run`
 // answers the three shell shapes background.ts sends: the launcher (prints a
@@ -363,6 +357,7 @@ describe('background polling', () => {
       ['set -e; false; echo never', 1],
       ['cd /tmp && exit 0', 0],
     ] as const) {
+      // biome-ignore lint/performance/noAwaitInLoops: each case runs on its own.
       const started = await background.startManaged(command);
       if ('error' in started) {
         throw new Error(started.error);

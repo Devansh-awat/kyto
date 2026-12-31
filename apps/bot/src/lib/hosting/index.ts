@@ -342,6 +342,7 @@ async function checkApps(): Promise<void> {
       continue;
     }
     try {
+      // biome-ignore lint/performance/noAwaitInLoops: background clean-up; no hurry, and Orchard deletes one at a time.
       await removeApp(app);
     } catch (error) {
       logger.warn(

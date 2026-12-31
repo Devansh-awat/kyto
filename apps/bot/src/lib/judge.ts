@@ -72,6 +72,7 @@ Reply with one JSON object and nothing else, like ${JSON.stringify(Object.fromEn
         system,
         tools: {},
       });
+      // biome-ignore lint/performance/noAwaitInLoops: the next model runs only if this one failed.
       const json = /\{[^{}]*\}/u.exec(await result.text)?.[0];
       const answer = answerSchema.parse(JSON.parse(json ?? 'null'));
       const scores: Record<string, number> = {};

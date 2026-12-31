@@ -425,6 +425,7 @@ describe('messages with only cards in them (#359)', () => {
     async function* chunks(): AsyncGenerator<string | StreamChunk> {
       for (const { at, chunk } of parts) {
         setSystemTime(start + at);
+        // biome-ignore lint/performance/noAwaitInLoops: streamed in order.
         yield await Promise.resolve(chunk);
       }
     }

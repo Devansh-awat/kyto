@@ -212,6 +212,7 @@ export function readUserActivityTool({ message }: { message: Message }) {
         { length: Math.min(PAGES_AT_ONCE, pages - from + 1) },
         (_, index) => from + index
       );
+      // biome-ignore lint/performance/noAwaitInLoops: the next batch only if this one didn't reach far enough back.
       const more = await Promise.all(numbers.map(page));
       found.push(...more.flatMap((messages) => messages?.matches ?? []));
       const last = Number(found.at(-1)?.ts ?? 0);

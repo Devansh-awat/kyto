@@ -230,6 +230,7 @@ async function runEdit({
       paths.push(saved);
     }
     if (shouldUpload) {
+      // biome-ignore lint/performance/noAwaitInLoops: posted in order.
       await upload({ bytes, index, mediaType, total });
       uploaded += 1;
     } else {
@@ -323,6 +324,7 @@ export function generateImageTool({
             paths.push(saved);
           }
           if (shouldUpload) {
+            // biome-ignore lint/performance/noAwaitInLoops: posted in order.
             await upload({ bytes, index, mediaType, total });
             uploaded += 1;
           }

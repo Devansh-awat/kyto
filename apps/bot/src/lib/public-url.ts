@@ -219,6 +219,7 @@ export async function publicFetchFollowed(
 ): Promise<{ finalUrl: string; response: Response }> {
   let current = url;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
+    // biome-ignore lint/performance/noAwaitInLoops: each hop is known only from the last.
     await assertPublicHost(current);
     const response = await fetch(current, { ...init, redirect: 'manual' });
     const location = response.headers.get('location');

@@ -89,6 +89,7 @@ describe('fetchWithGatewayRetry', () => {
   test('does not retry a model-side failure', async () => {
     for (const status of [400, 401, 403, 429, 500]) {
       const { calls, send } = fakeFetch([status, 200]);
+      // biome-ignore lint/performance/noAwaitInLoops: each case runs on its own.
       const response = await fetchWithGatewayRetry(
         'https://proxy/v1',
         undefined,
