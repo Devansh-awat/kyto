@@ -61,7 +61,7 @@ export async function upgradeWhiteboardSocket({
   const url = new URL(request.url);
   const id = url.pathname
     .slice(WHITEBOARD_SOCKET_PREFIX.length)
-    .replace(/\/+$/, '');
+    .replace(/\/+$/u, '');
   if (!isValidEmbedId(id)) {
     return new Response('Not found', { status: 404 });
   }

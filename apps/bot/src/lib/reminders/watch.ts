@@ -26,7 +26,7 @@ const MAX_OUTPUT_CHARS = 3000;
 /** The watch has stopped for good; the message says why. */
 export class WatchEndedError extends Error {}
 
-const flat = (text: string) => text.replace(/\s+/g, ' ').trim().toLowerCase();
+const flat = (text: string) => text.replace(/\s+/gu, ' ').trim().toLowerCase();
 
 const linesWith = ({ output, text }: { output: string; text: string }) =>
   output

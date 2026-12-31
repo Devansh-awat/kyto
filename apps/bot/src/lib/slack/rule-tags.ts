@@ -42,7 +42,7 @@ const ANY_TAG_CHAR = /[\u{E0000}-\u{E007F}]/u;
 const ALL_TAG_CHARS = /[\u{E0000}-\u{E007F}]/gu;
 // The content can't itself contain `!--`, so `!-- !--no-agents--!` still finds
 // the real tag (and the first `!--` is reported as never closed).
-const TAG_PATTERN = /!--((?:(?!!--)[\s\S])*?)--!/g;
+const TAG_PATTERN = /!--(?<body>(?:(?!!--)[\s\S])*?)--!/gu;
 
 const CACHE_TTL_MS = 2 * 60 * 1000;
 const POLL_INTERVAL_MS = 10 * 60 * 1000;

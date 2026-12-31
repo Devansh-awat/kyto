@@ -52,7 +52,7 @@ async function clipStream(
 const MAX_TIMEOUT_SECONDS = 600;
 const MS_PER_SECOND = 1000;
 
-const WAYBACK = /web\.archive\.org/i;
+const WAYBACK = /web\.archive\.org/iu;
 
 export function bashTool({
   background,
@@ -197,7 +197,7 @@ export function bashTool({
 }
 
 const ARCHIVE_DOWNLOAD =
-  /(?=[\s\S]*\b(?:curl|wget)\b)[\s\S]*\barchive\.(?:org|ph|today|is)\b/;
+  /(?=[\s\S]*\b(?:curl|wget)\b)[\s\S]*\barchive\.(?:org|ph|today|is)\b/u;
 
 /**
  * curl and wget give up on an archive that sends nothing for 15 seconds: two

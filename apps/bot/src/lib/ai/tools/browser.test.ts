@@ -15,7 +15,7 @@ test('an eval inside batch keeps its quotes (#416)', () => {
   const command = chainAgentBrowser(
     `batch --bail "open https://a.co" "eval document.querySelectorAll('h1').length"`
   );
-  const encoded = /"eval -b (\S+)"/.exec(command)?.[1] ?? '';
+  const encoded = /"eval -b (?<script>\S+)"/u.exec(command)?.[1] ?? '';
   expect(Buffer.from(encoded, 'base64').toString()).toBe(
     "document.querySelectorAll('h1').length"
   );

@@ -7,7 +7,7 @@ import { errorMessage } from '@/lib/utils/error';
 const MAX_HITS = 10;
 
 const plain = (name: string | undefined): string =>
-  (name ?? '').toLowerCase().replace(/^@/, '').trim();
+  (name ?? '').toLowerCase().replace(/^@/u, '').trim();
 
 /**
  * People by name. kyto had only a lookup by id, so "what does twa think" went

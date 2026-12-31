@@ -15,7 +15,7 @@ const TIMEOUT_MS = 30_000;
 const RECENT_PRS = 40;
 const POLICY_LINES = 8;
 const POLICY_LINE_CHARS = 260;
-const REPO_NAME = /^[\w.-]+\/[\w.-]+$/;
+const REPO_NAME = /^[\w.-]+\/[\w.-]+$/u;
 
 const POLICY_FILES = [
   'CONTRIBUTING.md',
@@ -29,7 +29,7 @@ const POLICY_FILES = [
 ];
 // What decides whether an outsider's or an AI-written PR survives.
 const DECIDES =
-  /\bA\.?I\b|\bLLMs?\b|copilot|chatgpt|claude|generated code|coding agents?|\bCLA\b|contributor license|signed-off-by|\bDCO\b|open an issue (?:first|before)|before (?:opening|submitting|starting)|not accept|unsolicited|assigned/i;
+  /\bA\.?I\b|\bLLMs?\b|copilot|chatgpt|claude|generated code|coding agents?|\bCLA\b|contributor license|signed-off-by|\bDCO\b|open an issue (?:first|before)|before (?:opening|submitting|starting)|not accept|unsolicited|assigned/iu;
 
 const issueSchema = z.object({
   assignees: z.object({ totalCount: z.number() }),
@@ -122,7 +122,7 @@ function policyLines(repo: z.infer<typeof repoSchema>): string[] {
   for (const [index, file] of POLICY_FILES.entries()) {
     const text = blobSchema.safeParse(repo[`f${index}`] ?? null).data?.text;
     for (const line of text?.split('\n') ?? []) {
-      const clean = line.replace(/<!--.*?-->/g, '').trim();
+      const clean = line.replace(/<!--.*?-->/gu, '').trim();
       if (clean && DECIDES.test(clean)) {
         lines.push(`${file}: ${clean.slice(0, POLICY_LINE_CHARS)}`);
       }

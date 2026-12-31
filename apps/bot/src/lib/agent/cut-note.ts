@@ -1,7 +1,7 @@
 const CUT_NOTE = ' … _(cut off here)_';
 // A finished sentence, whatever markdown or bracket closes after it.
-const SENTENCE_END = /[.!?…]["')*_`~\]]*\s*$/;
-const LIST_OR_TABLE_END = /\n\s*$|\|\s*$/;
+const SENTENCE_END = /[.!?…]["')*_`~\]]*\s*$/u;
+const LIST_OR_TABLE_END = /\n\s*$|\|\s*$/u;
 
 /**
  * What to add to a reply whose turn was aborted while it was being written. A
@@ -16,6 +16,6 @@ export function cutNote(written: string): string {
     return '';
   }
   // Inside a code block the note would be part of the code.
-  const openFence = (written.match(/^\s*```/gm)?.length ?? 0) % 2 === 1;
+  const openFence = (written.match(/^\s*```/gmu)?.length ?? 0) % 2 === 1;
   return openFence ? `\n\`\`\`\n${CUT_NOTE.trim()}` : CUT_NOTE;
 }

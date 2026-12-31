@@ -72,7 +72,7 @@ interface BotCommand {
 // for "proper mentions"); a bare id is accepted because it costs nothing and a
 // pasted id is otherwise silently dropped.
 const MENTIONED_USER =
-  /<@([UW][A-Z0-9]{6,})(?:\|[^>]+)?>|\b([UW][A-Z0-9]{6,})\b/g;
+  /<@(?<mentioned>[UW][A-Z0-9]{6,})(?:\|[^>]+)?>|\b(?<bare>[UW][A-Z0-9]{6,})\b/gu;
 const CLEAR_WORDS = new Set(['clear', 'off', 'none', 'stop']);
 // `none` is a real effort, so it can't clear `--reasoning`.
 const DEFAULT_WORDS = new Set(['default', 'random', 'reset', 'clear', 'off']);
@@ -92,7 +92,7 @@ function nearSharedModel(slug: string): string | undefined {
   );
 }
 // What a `--model` slug may look like (`openai/gpt-5.1`, `claude-sonnet-4-5@x`).
-const MODEL_SLUG = /^[\w.:/@-]{1,200}$/;
+const MODEL_SLUG = /^[\w.:/@-]{1,200}$/u;
 
 export async function handleCommand({
   message,
@@ -559,7 +559,7 @@ async function tell({
 function cmd(message: Message): BotCommand | null {
   const body = withoutLeadingMentions(rawText(message)).trim();
 
-  const match = body.match(/^!(\w+)\b(.*)$/is);
+  const match = body.match(/^!(?<name>\w+)\b(?<rest>.*)$/isu);
   if (!match?.[1]) {
     return null;
   }

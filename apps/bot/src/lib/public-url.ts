@@ -57,7 +57,7 @@ const BYTE = 256;
 function ipv6Groups(address: string): number[] {
   let value = address.split('%')[0] ?? '';
   // A dotted IPv4 tail (`::ffff:10.0.0.1`) is two more groups.
-  const tail = /(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(value);
+  const tail = /(?<a>\d+)\.(?<b>\d+)\.(?<c>\d+)\.(?<d>\d+)$/u.exec(value);
   if (tail) {
     const [a = 0, b = 0, c = 0, d = 0] = tail.slice(1).map(Number);
     const high = (a * BYTE + b).toString(16);
@@ -111,7 +111,7 @@ function isPrivateIpv6(address: string): boolean {
 
 /** Is this literal IP address one the bot must never be pointed at? */
 export function isPrivateAddress(address: string): boolean {
-  const value = address.replace(/^\[|\]$/g, '');
+  const value = address.replace(/^\[|\]$/gu, '');
   const family = isIP(value);
   if (family === 4) {
     return isPrivateIpv4(value);
@@ -145,8 +145,8 @@ export function checkPublicUrl(raw: string | undefined): PublicUrlCheck {
   }
   const hostname = url.hostname
     .toLowerCase()
-    .replace(/^\[|\]$/g, '')
-    .replace(/\.$/, '');
+    .replace(/^\[|\]$/gu, '')
+    .replace(/\.$/u, '');
   if (!hostname) {
     return { ok: false, reason: 'Enter an http(s) URL.' };
   }
@@ -175,7 +175,7 @@ export async function assertPublicHost(rawUrl: string): Promise<void> {
   if (!checked.ok) {
     throw new Error(checked.reason);
   }
-  const hostname = checked.url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  const hostname = checked.url.hostname.toLowerCase().replace(/^\[|\]$/gu, '');
   if (isIP(hostname)) {
     return;
   }

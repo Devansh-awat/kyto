@@ -59,8 +59,8 @@ function actorScope(actor: MemoryActor) {
 // What <memories> puts after a title to say who sees it. Copied along with the
 // title, it made every lookup miss a memory that was right there (#418).
 const LISTED_SCOPE =
-  /\s*\((?:global|private to <@[^>]*>|shared with this channel(?: group)?)\)$/;
-const WRAPPED = /^(?:- )?"([\s\S]*)"$/;
+  /\s*\((?:global|private to <@[^>]*>|shared with this channel(?: group)?)\)$/u;
+const WRAPPED = /^(?:- )?"(?<text>[\s\S]*)"$/u;
 
 /** The titles a memory may be meant by: as given, then as the list shows it. */
 export function titleCandidates(given: string): string[] {
@@ -566,7 +566,7 @@ export function attachMemoryFilesTool(actor: MemoryFilesActor) {
         const [sizeLine, ...listed] = packed.stdout.trim().split('\n');
         const size = Number(sizeLine);
         const paths = listed
-          .map((line) => line.replace(/^\.\//, ''))
+          .map((line) => line.replace(/^\.\//u, ''))
           .filter(Boolean);
         if (paths.length === 0) {
           return {
@@ -655,8 +655,8 @@ export function restoreMemoryFilesTool(actor: MemoryFilesActor) {
       const slug =
         trimmedTitle
           .toLowerCase()
-          .replace(/[^a-z0-9]+/g, '-')
-          .replace(/^-|-$/g, '') || `memory-${row.id}`;
+          .replace(/[^a-z0-9]+/gu, '-')
+          .replace(/^-|-$/gu, '') || `memory-${row.id}`;
       const target = sandboxPath(context, path ?? `memory-files/${slug}`);
       const archive = `/tmp/memory-files-${crypto.randomUUID()}.tgz`;
       try {

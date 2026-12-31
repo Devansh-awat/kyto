@@ -87,7 +87,7 @@ export async function lookupFlaronChannel({
 }): Promise<FlaronChannel | undefined> {
   const path = id
     ? `/cid/${encodeURIComponent(id)}`
-    : `/cname/${encodeURIComponent((name ?? '').replace(/^#/, ''))}`;
+    : `/cname/${encodeURIComponent((name ?? '').replace(/^#/u, ''))}`;
   const channel = channelSchema.safeParse(
     await getJson(path).catch(() => null)
   );

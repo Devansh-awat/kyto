@@ -20,7 +20,7 @@ const MAX_REPEATED_LINES = 8;
 const MIN_RUNAWAY_TOKENS = 24;
 const MAX_RUNAWAY_VOCABULARY = 2;
 
-const FENCE = /^(?:```|~~~)/;
+const FENCE = /^(?:```|~~~)/u;
 
 export interface RepetitionGuard {
   /**
@@ -86,7 +86,7 @@ export function createRepetitionGuard(): RepetitionGuard {
 }
 
 function isRunawayLine(line: string): boolean {
-  const tokens = line.trim().split(/\s+/);
+  const tokens = line.trim().split(/\s+/u);
   if (tokens.length < MIN_RUNAWAY_TOKENS) {
     return false;
   }

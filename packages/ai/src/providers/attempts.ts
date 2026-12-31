@@ -178,7 +178,7 @@ const TEXT_ONLY_MODELS = new Set<string>([FORMER_PRIMARY_MODEL, MERCURY_MODEL]);
 // restart relearns it with one failed attempt.
 const learnedTextOnly = new Set<string>();
 const IMAGE_INPUT_REFUSAL =
-  /support image input|Filter by Image Support|does not support image/i;
+  /support image input|Filter by Image Support|does not support image/iu;
 
 /** True unless the model's endpoint is known to reject image input. */
 export function modelSupportsVision(model: string): boolean {

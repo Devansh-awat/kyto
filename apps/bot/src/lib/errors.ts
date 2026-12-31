@@ -83,7 +83,7 @@ export class GatewayCapError extends Error {
   }
 }
 
-const SPEND_AMOUNT_PATTERN = /\$\d+(?:\.\d+)?/;
+const SPEND_AMOUNT_PATTERN = /\$\d+(?:\.\d+)?/u;
 
 const MINUTES_PER_HOUR = 60;
 const MS_PER_MINUTE = 60_000;
@@ -108,19 +108,19 @@ export function timeUntilUtcMidnight(now: Date = new Date()): {
 }
 
 const CREDIT_ERROR_PATTERN =
-  /\b(credit|credits|quota|daily limit|requires more credits)\b/i;
+  /\b(?:credit|credits|quota|daily limit|requires more credits)\b/iu;
 const CONTEXT_ERROR_PATTERN =
-  /\b(max_tokens|maximum context|context length|too many tokens)\b/i;
+  /\b(?:max_tokens|maximum context|context length|too many tokens)\b/iu;
 const PROVIDER_TIMEOUT_PATTERN =
-  /\b(5\d\d|gateway time-out|gateway timeout|cloudflare|timeout occurred|origin_response_timeout)\b/i;
+  /\b(?:5\d\d|gateway time-out|gateway timeout|cloudflare|timeout occurred|origin_response_timeout)\b/iu;
 
 const NETWORK_ERROR_PATTERN =
-  /fetch failed|network|socket|econn|etimedout|terminated|connection/i;
+  /fetch failed|network|socket|econn|etimedout|terminated|connection/iu;
 
 // Why every model failed, read off the last one's error: out of credits and
 // rate-limited say "wait", anything else just "none answered".
 const RATE_LIMIT_PATTERN =
-  /\b(429|rate.?limit|too many requests|resource.?exhausted|overloaded)\b/i;
+  /\b(?:429|rate.?limit|too many requests|resource.?exhausted|overloaded)\b/iu;
 
 /**
  * A throw from kyto's own code rather than from a model or provider: the

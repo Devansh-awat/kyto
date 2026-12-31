@@ -115,7 +115,7 @@ export function clipOutput(text: string, savedPath?: string): ClipResult {
 
 /** Where a clipped command's full output is kept inside the sandbox. */
 export function fullOutputPath(label: string, now = new Date()): string {
-  const stamp = now.toISOString().replace(/[:.]/g, '-');
+  const stamp = now.toISOString().replace(/[:.]/gu, '-');
   const suffix = Math.random().toString(36).slice(2, 8);
   return `/tmp/kyto-output/${stamp}-${label}-${suffix}.txt`;
 }

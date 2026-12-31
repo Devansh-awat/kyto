@@ -20,9 +20,9 @@
 // surely as saying nothing did. "Repository not found" from git itself stays,
 // because that IS GitHub masking an auth failure on a fetch or push.
 const AUTH_FAILURE =
-  /could not read Username|Authentication failed|Invalid username or (?:password|token)|Bad credentials|HTTP 401|401 Unauthorized|remote: (?:Invalid|Repository not found)|requires authentication/i;
+  /could not read Username|Authentication failed|Invalid username or (?:password|token)|Bad credentials|HTTP 401|401 Unauthorized|remote: (?:Invalid|Repository not found)|requires authentication/iu;
 
-const TOUCHES_GITHUB = /github\.com|gh:\s|\bgh\b/i;
+const TOUCHES_GITHUB = /github\.com|gh:\s|\bgh\b/iu;
 
 const HINT =
   "GitHub refused this for lack of valid credentials. kyto's GitHub token lives on the host, behind kyto's GitHub proxy, so nothing inside the sandbox can read, refresh, or replace it and `gh auth` commands won't help. If this was a WRITE (push, PR, issue, comment), the token is most likely dead and needs the bot owner to rotate GH_TOKEN — tell whoever asked rather than retrying. Public reads still work without it (the proxy leaves a dead token off), so a failing READ more likely means the repo really is private or the name is wrong.";
@@ -34,7 +34,7 @@ const HINT =
 // network to "propagate", checked `parent`, and retried five times before giving
 // up, because nothing told it the answer would never change.
 const PR_PERMISSION_FAILURE =
-  /does not have the correct permissions to execute .?CreatePullRequest|not authorized to create a pull request/i;
+  /does not have the correct permissions to execute .?CreatePullRequest|not authorized to create a pull request/iu;
 
 const PR_PERMISSION_HINT =
   "GitHub refused the pull request itself, not your credentials: that repository does not let kyto's account (kyto-agent) open a PR — some repos restrict pull requests to collaborators or to members of the org. This will NOT change on a retry, and it is not a fork problem: re-forking, waiting for the fork network, pushing again, or calling the REST API instead all hit the same wall. Stop retrying. Tell whoever asked that the branch is pushed and the repo won't accept a PR from kyto, and offer them the compare link (https://github.com/OWNER/REPO/compare/BASE...kyto-agent:BRANCH) so they can open it from their own account.";

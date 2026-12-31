@@ -18,8 +18,8 @@ import { errorMessage } from '@/lib/utils/error';
 const MAX_CANVASES = 2;
 const MAX_CANVAS_CHARS = 12_000;
 const DOWNLOAD_TIMEOUT_MS = 10_000;
-const CANVAS_LINK = /\/docs\/T[A-Z0-9]+\/(F[A-Z0-9]{6,})/g;
-const FILE_URL_ID = /\/files-pri\/T[A-Z0-9]+-(F[A-Z0-9]{6,})\//;
+const CANVAS_LINK = /\/docs\/T[A-Z0-9]+\/(?<fileId>F[A-Z0-9]{6,})/gu;
+const FILE_URL_ID = /\/files-pri\/T[A-Z0-9]+-(?<fileId>F[A-Z0-9]{6,})\//u;
 const CANVAS_MIME = 'application/vnd.slack-docs';
 
 const filesInfoSchema = z.looseObject({

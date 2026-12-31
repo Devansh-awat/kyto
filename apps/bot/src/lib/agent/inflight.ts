@@ -223,7 +223,9 @@ const EFFECT_STATE: Record<InflightEffect['status'], string> = {
  * to end and to wait out only what is left.
  */
 function describeCutWait(effect: InflightEffect, now: Date): string {
-  const seconds = Number(/"seconds":(\d+)/.exec(effect.input)?.[1] ?? 0);
+  const seconds = Number(
+    /"seconds":(?<seconds>\d+)/u.exec(effect.input)?.[1] ?? 0
+  );
   const dueAt = new Date(Date.parse(effect.at) + seconds * 1000);
   const left = Math.ceil((dueAt.getTime() - now.getTime()) / 1000);
   return left > 0
@@ -271,9 +273,9 @@ function scrubForJsonb(text: string): string {
   return (
     text
       // biome-ignore lint/suspicious/noControlCharactersInRegex: NUL is exactly what jsonb rejects.
-      .replace(/\u0000/g, '')
+      .replace(/\u0000/gu, '')
       .replace(
-        /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g,
+        /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/gu,
         '\uFFFD'
       )
   );

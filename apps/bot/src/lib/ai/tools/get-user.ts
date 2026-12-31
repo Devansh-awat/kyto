@@ -175,7 +175,7 @@ async function saveAvatar({
     const path = nodePath.join(
       sandbox.sessionWorkDir,
       'avatars',
-      `${userId.replace(/[^A-Za-z0-9]/g, '')}.${extension}`
+      `${userId.replace(/[^A-Za-z0-9]/gu, '')}.${extension}`
     );
     await sandbox.session.writeBinaryFile({
       content: new Uint8Array(await response.arrayBuffer()),
@@ -199,14 +199,14 @@ export function getUserTool({
       userId: z.string().min(1),
       hackatimeFrom: z
         .string()
-        .regex(/^\d{4}-\d{2}-\d{2}$/)
+        .regex(/^\d{4}-\d{2}-\d{2}$/u)
         .optional()
         .describe(
           'Hackatime stats from this date (YYYY-MM-DD, UTC) instead of all time: the result then has `hours`, `days`, `dailyAverageHours` and per-project hours for the range. Use it for "this week", "since the 1st", "average per day".'
         ),
       hackatimeTo: z
         .string()
-        .regex(/^\d{4}-\d{2}-\d{2}$/)
+        .regex(/^\d{4}-\d{2}-\d{2}$/u)
         .optional()
         .describe('End of that range (YYYY-MM-DD, UTC); default today.'),
       hackatimeProject: z

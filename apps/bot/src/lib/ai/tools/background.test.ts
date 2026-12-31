@@ -38,9 +38,9 @@ function fakeSandbox() {
         if (command.startsWith('nohup setsid bash')) {
           return Promise.resolve({ exitCode: 0, stderr: '', stdout: '4242\n' });
         }
-        const paths = [...command.matchAll(/"([^"]+\.(?:exit|out|err))"/g)].map(
-          (match) => match[1] ?? ''
-        );
+        const paths = [
+          ...command.matchAll(/"(?<path>[^"]+\.(?:exit|out|err))"/gu),
+        ].map((match) => match[1] ?? '');
         return Promise.resolve({
           exitCode: 0,
           stderr: '',
@@ -54,7 +54,7 @@ function fakeSandbox() {
   // Finish every job started so far, with this stdout.
   const finishAll = (stdout = 'done\n') => {
     for (const command of commands) {
-      const base = command.match(/\.kyto-bg-[^'"]+?(?=\.sh)/)?.[0];
+      const base = command.match(/\.kyto-bg-[^'"]+?(?=\.sh)/u)?.[0];
       if (base) {
         files.set(`/work/${base}.out`, stdout);
         files.set(`/work/${base}.err`, '');

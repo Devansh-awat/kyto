@@ -16,7 +16,7 @@ describe('redactSecrets', () => {
     expect(text).not.toContain('393-403');
     expect(text).not.toContain('393');
     expect(text).toContain('[redacted: possible auth code]');
-    expect(text).not.toMatch(/https?:\/\//);
+    expect(text).not.toMatch(/https?:\/\//u);
   });
 
   it('redacts a code that comes before its label (a subject line)', () => {
@@ -29,7 +29,7 @@ describe('redactSecrets', () => {
       const { redactions, text } = redactSecrets(subject);
       expect(redactions).toBe(1);
       expect(text).toContain('[redacted: possible auth code]');
-      expect(text).not.toMatch(/\d{3}/);
+      expect(text).not.toMatch(/\d{3}/u);
     }
   });
 

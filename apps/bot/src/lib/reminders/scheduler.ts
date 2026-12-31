@@ -83,7 +83,7 @@ async function notifyFailure({
     const dm = await bot.openDM(reminder.userId);
     await dm.post({
       markdown: `${opening}
-> ${preview.replace(/\n/g, ' ')}
+> ${preview.replace(/\n/gu, ' ')}
 
 _what went wrong:_ ${errorMessage(error).slice(0, FAILURE_ERROR_CHARS)}`,
     });

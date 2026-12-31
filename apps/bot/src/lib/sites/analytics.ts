@@ -16,7 +16,7 @@ const OVERFLOW_IP = 'overflow';
 // Link unfurlers and crawlers fetch a page the moment it's posted; counting
 // them would make every site look visited once per share.
 const NOT_A_PERSON =
-  /bot|crawl|spider|slurp|preview|facebookexternalhit|embedly|curl|wget|python-requests|headless/i;
+  /bot|crawl|spider|slurp|preview|facebookexternalhit|embedly|curl|wget|python-requests|headless/iu;
 
 // Counted in memory and written once a minute: a page view must never wait on
 // Postgres. A restart loses at most the last minute's counts.
@@ -137,7 +137,7 @@ export function recordSiteView({
     return;
   }
   const day = new Date().toISOString().slice(0, 10);
-  const page = pathname.slice(site.length + 1).replace(/\/+$/, '') || '/';
+  const page = pathname.slice(site.length + 1).replace(/\/+$/u, '') || '/';
   const key = `${site}\n${day}\n${page}`;
   pending.set(key, (pending.get(key) ?? 0) + 1);
 }

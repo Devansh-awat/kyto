@@ -1,6 +1,6 @@
 import type { Message } from '@/harness/types';
 
-const leadingMentions = /^\s*(?:<@[A-Z0-9][A-Z0-9._-]*(?:\|[^>]+)?>\s*)+/;
+const leadingMentions = /^\s*(?:<@[A-Z0-9][A-Z0-9._-]*(?:\|[^>]+)?>\s*)+/u;
 
 export function rawSlackText(message: Message): string | undefined {
   const { raw } = message;
@@ -41,7 +41,8 @@ export function withoutLeadingMentions(text: string): string {
 // `##`: `~## aside~` sits in front of the `##`, and kyto answered one.
 //
 // `####` gets no case of its own (RFC 2i forbids one): it starts with `##`.
-const HIDDEN_PREFIX = /^(?:[~*_]*#(?:#|<#[A-Z0-9]+(?:\|[^>]*)?>)|;;|aside ##)/i;
+const HIDDEN_PREFIX =
+  /^(?:[~*_]*#(?:#|<#[A-Z0-9]+(?:\|[^>]*)?>)|;;|aside ##)/iu;
 
 /** Raw Slack text no agent answers, acts on, or reads as context. */
 export function isIgnoredText(text: string): boolean {
@@ -59,7 +60,7 @@ export function isHiddenFromBot(message: Message): boolean {
 // A ping to a group rather than to kyto: a usergroup, `@here`, `@channel` or
 // `@everyone` (RFC i). Someone addressing a team in a thread kyto follows is
 // not talking to kyto.
-const GROUP_PING = /<!(?:subteam\^|here\b|channel\b|everyone\b)/;
+const GROUP_PING = /<!(?:subteam\^|here\b|channel\b|everyone\b)/u;
 
 export function pingsGroup(message: Message): boolean {
   return GROUP_PING.test(rawText(message));
@@ -68,7 +69,7 @@ export function pingsGroup(message: Message): boolean {
 // Slack escapes `<`, `>` and `&` in the message text it delivers, so a person
 // typing `<>` arrives as `&lt;&gt;`. Both forms are matched — the raw one
 // because a message built by an API caller need not be escaped.
-const ADDRESSED_ONLY = /^(?:<>|&lt;&gt;)/;
+const ADDRESSED_ONLY = /^(?:<>|&lt;&gt;)/u;
 
 /**
  * Does this message say "only the agents I actually mentioned should answer"?

@@ -10,7 +10,9 @@ test('App Home is five groups, each opened by one divider and a header', () => {
   });
   const outline = view.blocks.flatMap((block) => {
     if (block.type === 'header' || block.type === 'divider') {
-      return [JSON.stringify(block).match(/"text":"([^"]*)"/)?.[1] ?? '---'];
+      return [
+        JSON.stringify(block).match(/"text":"(?<text>[^"]*)"/u)?.[1] ?? '---',
+      ];
     }
     return [];
   });

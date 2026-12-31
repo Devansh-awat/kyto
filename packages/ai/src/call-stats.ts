@@ -80,7 +80,7 @@ function errorLabel(error: unknown): string {
 }
 
 function words(text: string): number {
-  return text.match(/\S+/g)?.length ?? 0;
+  return text.match(/\S+/gu)?.length ?? 0;
 }
 
 const ANSWER_CHUNKS = new Set(['text-delta', 'tool-input-start', 'tool-call']);

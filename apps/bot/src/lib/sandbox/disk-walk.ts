@@ -2,12 +2,13 @@
 // answered nothing the first half of the command hadn't, and then woke the
 // thread about itself (#374).
 
-const SEGMENTS = /&&|\|\||[;|\n]/;
-const WORDS = /"[^"]*"|'[^']*'|\S+/g;
-const RECURSIVE_FLAG = /^-[a-zA-Z]*[rR]/;
+const SEGMENTS = /&&|\|\||[;|\n]/u;
+const WORDS = /"[^"]*"|'[^']*'|\S+/gu;
+const RECURSIVE_FLAG = /^-[a-zA-Z]*[rR]/u;
 const MAX_SHOWN = 120;
 
-const bare = (word: string): string => word.replace(/^(["'])(.*)\1$/, '$2');
+const bare = (word: string): string =>
+  word.replace(/^(?<quote>["'])(?<word>.*)\1$/u, '$2');
 
 /** `/` itself, or `/*`: not a folder under it. */
 const isRoot = (word: string): boolean =>
@@ -27,7 +28,7 @@ export function wholeDiskWalk(command: string): string | undefined {
     const [name = '', ...rest] = words.slice(start);
     const walks =
       (name === 'find' &&
-        !/-maxdepth|-xdev|-mount|-prune/.test(segment) &&
+        !/-maxdepth|-xdev|-mount|-prune/u.test(segment) &&
         // Its paths come first; a later `/` is an argument of an expression.
         rest.some(
           (word, index) =>
@@ -43,7 +44,7 @@ export function wholeDiskWalk(command: string): string | undefined {
           .some(isRoot)) ||
       (name === 'tree' && rest.some(isRoot)) ||
       (name === 'ls' &&
-        rest.some((word) => /^-[a-zA-Z]*R/.test(word)) &&
+        rest.some((word) => /^-[a-zA-Z]*R/u.test(word)) &&
         rest.some(isRoot));
     if (walks) {
       return segment.trim().slice(0, MAX_SHOWN);

@@ -48,7 +48,7 @@ const REPO_SOURCE = new RegExp(
     '\\b(?:curl|wget|aria2c|scp|rsync|degit|git-archive)\\b',
     '\\b(?:unpack_archive|zipfile|tarfile|extractall)\\b',
   ].join('|'),
-  'i'
+  'iu'
 );
 
 /** Whether a command could have brought a git repo into the sandbox. */

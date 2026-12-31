@@ -36,7 +36,8 @@ const WEEKDAY_LABELS = [
 
 // A daily or weekly time set here is saved as a cron in the person's own
 // timezone, so it reads back as one.
-const SIMPLE_CRON = /^(\d{1,2}) (\d{1,2}) \* \* (\*|[0-6])$/;
+const SIMPLE_CRON =
+  /^(?<minute>\d{1,2}) (?<hour>\d{1,2}) \* \* (?<weekday>\*|[0-6])$/u;
 
 const option = (value: string, text: string) => ({
   text: plainText(text),

@@ -102,7 +102,7 @@ export function renderWhiteboardPage({
 }): string {
   // `id` is already a validated slug; the title is whatever the model wrote, so
   // it is stripped of anything that could close a tag rather than escaped.
-  const safeTitle = title.replace(/[<&>"]/g, '');
+  const safeTitle = title.replace(/[<&>"]/gu, '');
   return `<!doctype html>
 <html lang="en">
 <head>

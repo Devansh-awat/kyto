@@ -5,7 +5,7 @@
 // mrkdwn (`*bold*`, `<url|label>`, `&amp;` escapes) which the model should see
 // as regular markdown.
 
-const FENCE = /^\s*(?:```|~~~)/;
+const FENCE = /^\s*(?:```|~~~)/u;
 
 function decodeEntities(text: string): string {
   return text
@@ -17,14 +17,14 @@ function decodeEntities(text: string): string {
 // `<...>` tokens: links (`<url>`/`<url|label>`), mentions (`<@U…>`, `<#C…>`),
 // and specials (`<!here>`). Mentions/specials pass through untouched — the
 // agent's annotateMentions handles them later.
-const ANGLE_TOKEN = /<([^<>|]+)(?:\|([^<>]*))?>/g;
+const ANGLE_TOKEN = /<(?<target>[^<>|]+)(?:\|(?<label>[^<>]*))?>/gu;
 
 function convertAngleTokens(text: string): string {
   return text.replace(ANGLE_TOKEN, (whole, target: string, label?: string) => {
-    if (/^[@#!]/.test(target)) {
+    if (/^[@#!]/u.test(target)) {
       return whole;
     }
-    if (/^(?:https?|mailto):/i.test(target)) {
+    if (/^(?:https?|mailto):/iu.test(target)) {
       return label ? `[${label}](${target})` : target;
     }
     return whole;
@@ -34,15 +34,21 @@ function convertAngleTokens(text: string): string {
 // Inline styles outside code spans: *bold* → **bold**, ~strike~ → ~~strike~~.
 // Slack's mrkdwn has no italic/underscore ambiguity worth chasing here.
 function convertInlineStyles(line: string): string {
-  const parts = line.split(/(`[^`]*`)/);
+  const parts = line.split(/(?<code>`[^`]*`)/u);
   return parts
     .map((part, index) => {
       if (index % 2 === 1) {
         return part;
       }
       return part
-        .replace(/(^|\s)\*([^*\n]+)\*(?=\s|$|[.,!?;:])/g, '$1**$2**')
-        .replace(/(^|\s)~([^~\n]+)~(?=\s|$|[.,!?;:])/g, '$1~~$2~~');
+        .replace(
+          /(?<before>^|\s)\*(?<text>[^*\n]+)\*(?=\s|$|[.,!?;:])/gu,
+          '$1**$2**'
+        )
+        .replace(
+          /(?<before>^|\s)~(?<text>[^~\n]+)~(?=\s|$|[.,!?;:])/gu,
+          '$1~~$2~~'
+        );
     })
     .join('');
 }
@@ -58,8 +64,8 @@ const FENCE_LANGUAGES = new Set(
   )
 );
 const PLAIN_TAGS = new Set(['text', 'txt', 'plaintext']);
-const FENCE_OPEN = /^(\s*)(```|~~~)(.*)$/;
-const FENCE_ONLY = /^\s*(?:```|~~~)\s*$/;
+const FENCE_OPEN = /^(?<indent>\s*)(?<fence>```|~~~)(?<rest>.*)$/u;
+const FENCE_ONLY = /^\s*(?:```|~~~)\s*$/u;
 
 // The prompt forbids em dashes, yet a model still slips them in, so outbound
 // text gets them rewritten as the prompt asks: a comma. Never inside code.
@@ -68,22 +74,22 @@ function withoutEmDashes(line: string): string {
     return line;
   }
   return line
-    .split(/(`[^`]*`)/)
+    .split(/(?<code>`[^`]*`)/u)
     .map((part, index) =>
       index % 2 === 1
         ? part
         : part
-            .replace(/^(\s*)\u2014\s*/, '$1')
-            .replace(/\s*\u2014\s*$/, ',')
-            .replace(/\s*\u2014\s*/g, ', ')
-            .replace(/,\s*([,.;:!?)])/g, '$1')
+            .replace(/^(?<indent>\s*)\u2014\s*/u, '$1')
+            .replace(/\s*\u2014\s*$/u, ',')
+            .replace(/\s*\u2014\s*/gu, ', ')
+            .replace(/,\s*(?<mark>[,.;:!?)])/gu, '$1')
     )
     .join('');
 }
 
 // A Slack markdown block draws a table only at the top level with a blank line
 // around it; nested in a list item it showed as raw pipes.
-const TABLE_ROW = /^\s*\|.*\|\s*$/;
+const TABLE_ROW = /^\s*\|.*\|\s*$/u;
 
 /**
  * A line-by-line rewriter of code fences into the shape a CommonMark parser
@@ -119,7 +125,7 @@ export function createFenceNormalizer({ slack }: { slack: boolean }): {
           open = false;
           return line;
         }
-        const glued = /^(.*\S)\s*(?:```|~~~)\s*$/.exec(line);
+        const glued = /^(?<body>.*\S)\s*(?:```|~~~)\s*$/u.exec(line);
         if (glued) {
           open = false;
           return `${glued[1]}\n\`\`\``;
@@ -133,13 +139,13 @@ export function createFenceNormalizer({ slack }: { slack: boolean }): {
       previous = '';
       const [, indent = '', fence = '```', rest = ''] = match;
       const info = rest.trim();
-      const oneLine = /^(.*\S)\s*(?:```|~~~)$/.exec(info);
+      const oneLine = /^(?<body>.*\S)\s*(?:```|~~~)$/u.exec(info);
       if (oneLine) {
         // A model that flattened "```text\nline\nline```" onto one line leaves
         // its plain-text tag as the first word; it is a tag, not output. Only
         // those tags: `go`, `python`, `sh`... are commands people type, and
         // "```go test ./...```" must keep its `go`.
-        const [word = '', ...words] = (oneLine[1] ?? '').split(/\s+/);
+        const [word = '', ...words] = (oneLine[1] ?? '').split(/\s+/u);
         const tagged =
           !slack && words.length > 0 && PLAIN_TAGS.has(word.toLowerCase());
         return tagged
@@ -180,8 +186,8 @@ export function mrkdwnToMarkdown(text: string): string {
 // user-group pings (`<!subteam^ID|name>`). Anyone but the owner is not allowed
 // to make kyto ping the whole channel, so we downgrade these to inert plaintext
 // (`@channel`, or the group's own name) that renders but never notifies.
-const BROADCAST_TOKEN = /<!(channel|here|everyone)(?:\|[^<>]*)?>/g;
-const SUBTEAM_TOKEN = /<!subteam\^[^<>|]+(?:\|([^<>]*))?>/g;
+const BROADCAST_TOKEN = /<!(?<audience>channel|here|everyone)(?:\|[^<>]*)?>/gu;
+const SUBTEAM_TOKEN = /<!subteam\^[^<>|]+(?:\|(?<label>[^<>]*))?>/gu;
 
 /**
  * Did the author actually ask to ping a whole channel or user group?
@@ -221,7 +227,7 @@ export function neutralizeBroadcast(text: string): string {
 // real Slack id shape (U/W/B + 4+ upper-alnum) so ordinary prose that happens to
 // end in a parenthesis can't be swallowed; the display name is discarded because
 // `<@ID>` renders the current one.
-const ANNOTATED_MENTION = /@[^\n]{1,80}?\s*\(([UWB][A-Z0-9]{4,})\)/g;
+const ANNOTATED_MENTION = /@[^\n]{1,80}?\s*\((?<userId>[UWB][A-Z0-9]{4,})\)/gu;
 
 /**
  * Turn the annotated mentions the model was SHOWN back into real Slack mention
@@ -297,7 +303,7 @@ export function healMarkdown(markdown: string): string {
 function openFenceLanguage(text: string): string | null {
   let open: string | null = null;
   for (const line of text.split('\n')) {
-    const match = /^\s*(?:```|~~~)(.*)$/.exec(line);
+    const match = /^\s*(?:```|~~~)(?<rest>.*)$/u.exec(line);
     if (match) {
       open = open === null ? (match[1] ?? '').trim() : null;
     }
@@ -318,7 +324,7 @@ function stripFencedCode(text: string): string {
     }
   }
   // Also drop inline code spans so their contents can't unbalance markers.
-  return kept.join('\n').replace(/`[^`\n]*`/g, '');
+  return kept.join('\n').replace(/`[^`\n]*`/gu, '');
 }
 
 function countOccurrences(text: string, marker: string): number {
@@ -345,19 +351,19 @@ function countOccurrences(text: string, marker: string): number {
 // those (canvas/file/message/profile previews) and an explicit link loses that.
 // `[` and `]` are excluded so the regex cannot run from an explicit link's
 // label straight through into its target — that made the rewrite non-idempotent.
-const URL_IN_TEXT = /https?:\/\/[^\s<>[\]]+/g;
+const URL_IN_TEXT = /https?:\/\/[^\s<>[\]]+/gu;
 // The markdown delimiters Slack absorbs. `]` and `)` are excluded on purpose —
 // they are how an already-explicit link ends.
-const AMBIGUOUS_EDGE = /[*_~`]/;
+const AMBIGUOUS_EDGE = /[*_~`]/u;
 
 // "[forms.hackclub.com/tty.](https://forms.hackclub.com/tty.)": the sentence's
 // full stop went inside the link, and the click 404s (#331).
 const LINK_ENDING_IN_PUNCTUATION =
-  /\[([^\]\n]*)\]\((https?:\/\/[^)\s]*?)([.,;:!]+)\)/g;
+  /\[(?<label>[^\]\n]*)\]\((?<url>https?:\/\/[^)\s]*?)(?<punctuation>[.,;:!]+)\)/gu;
 
 function trimLinkEnds(line: string): string {
   return line
-    .split(/(`[^`\n]*`)/)
+    .split(/(?<code>`[^`\n]*`)/u)
     .map((segment, index) =>
       index % 2 === 1
         ? segment
@@ -393,7 +399,7 @@ function disambiguateLine(line: string): string {
   // resolve every neighbor against the WHOLE line: the reported case was a URL
   // at the end of a segment whose next character is the opening backtick of the
   // following span, which is invisible from inside the segment.
-  const segments = line.split(/(`[^`\n]*`)/);
+  const segments = line.split(/(?<code>`[^`\n]*`)/u);
   const out: string[] = [];
   let cursor = 0;
   for (const [index, segment] of segments.entries()) {

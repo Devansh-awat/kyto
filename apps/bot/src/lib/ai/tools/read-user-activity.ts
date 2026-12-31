@@ -75,7 +75,7 @@ export function byChannel(posts: Post[]) {
     groups.set(post.channelId, [...(groups.get(post.channelId) ?? []), post]);
   }
   const line = ({ cut: limit, post }: { cut: number; post: Post }) => {
-    const text = post.text.replace(/\s+/g, ' ').trim();
+    const text = post.text.replace(/\s+/gu, ' ').trim();
     const shown = text.length > limit ? `${text.slice(0, limit)}…` : text;
     const inThread =
       post.threadTs && post.threadTs !== post.ts
@@ -128,7 +128,9 @@ export function readUserActivityTool({ message }: { message: Message }) {
     execute: rememberRepeatReads(
       async ({ channelId, since, until, userId }) => {
         const author =
-          userId?.trim().replace(/^<@([A-Z0-9]+)(?:\|[^>]*)?>$/, '$1') ||
+          userId
+            ?.trim()
+            .replace(/^<@(?<userId>[A-Z0-9]+)(?:\|[^>]*)?>$/u, '$1') ||
           askerUserId;
         try {
           return await readActivity({ author, channelId, since, until });
@@ -242,7 +244,9 @@ export function readUserActivityTool({ message }: { message: Message }) {
           channel.is_private || channel.is_im || channel.is_mpim
         ),
         text: markStoredSelfMention(text ?? ''),
-        threadTs: /[?&]thread_ts=([\d.]+)/.exec(permalink ?? '')?.[1],
+        threadTs: /[?&]thread_ts=(?<threadTs>[\d.]+)/u.exec(
+          permalink ?? ''
+        )?.[1],
         ts,
       });
     }
@@ -262,7 +266,7 @@ export function readUserActivityTool({ message }: { message: Message }) {
     const { channels, cut } = byChannel(kept);
     const dmNote = await dmSourceNote({
       channelIds: channels.map(
-        ({ channel }) => /\((\w+)\)$/.exec(channel)?.[1]
+        ({ channel }) => /\((?<channelId>\w+)\)$/u.exec(channel)?.[1]
       ),
       currentThreadId: message.threadId,
     });

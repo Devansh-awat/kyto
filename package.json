@@ -85,7 +85,7 @@
     "taze": "^21.4.0",
     "turbo": "^2.11.18",
     "typescript": "^7.1.2",
-    "ultracite": "8.4.2"
+    "ultracite": "8.4.3"
   },
   "packageManager": "bun@1.5.0"
 }

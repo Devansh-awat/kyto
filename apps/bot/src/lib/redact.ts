@@ -13,7 +13,7 @@
 
 // An env var whose NAME says it is a secret. DATABASE_URL carries the password.
 const SECRET_NAME =
-  /KEY|TOKEN|SECRET|PASSWORD|PASS|CREDENTIAL|SIGNING|COOKIE|DATABASE_URL/i;
+  /KEY|TOKEN|SECRET|PASSWORD|PASS|CREDENTIAL|SIGNING|COOKIE|DATABASE_URL/iu;
 
 // Anything shorter is too likely to be an ordinary word or number that happens
 // to also be some flag's value ("true", "3000").

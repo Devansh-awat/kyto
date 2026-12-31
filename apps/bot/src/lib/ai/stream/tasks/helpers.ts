@@ -37,13 +37,13 @@ export function errorOutput(output: unknown): string | undefined {
     return `**Error**: ${output.message}`;
   }
   if (typeof output === 'string') {
-    return `**Error**: ${output.replace(/^Error:\s*/, '')}`;
+    return `**Error**: ${output.replace(/^Error:\s*/u, '')}`;
   }
   const message = text(output, 'message') ?? text(output, 'error');
   if (!message) {
     return '**Error**: tool failed';
   }
-  return `**Error**: ${message.replace(/^Error:\s*/, '')}`;
+  return `**Error**: ${message.replace(/^Error:\s*/u, '')}`;
 }
 
 export function resultErrorOutput(output: unknown): string | undefined {

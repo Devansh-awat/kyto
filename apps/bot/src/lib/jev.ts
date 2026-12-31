@@ -16,7 +16,7 @@ const HARD_STATUSES = new Set([401, 402, 403]);
 // other refusal is only Jev's: on 2026-12-24 its supplier ran out of credits
 // (also a 402) while Hack Club's models answered, and calling that "Hack Club
 // is out" put every turn on Gemini.
-const HACKCLUB_SPENT = /spending limit|daily limit/i;
+const HACKCLUB_SPENT = /spending limit|daily limit/iu;
 const JEV_KEY = 'jev';
 
 /**

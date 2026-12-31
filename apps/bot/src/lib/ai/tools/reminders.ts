@@ -331,8 +331,8 @@ async function askForPostTargets({
   return ` Posting permissions: ${lines.join('; ')}. Until the owner approves, a post there is held, not sent; say so plainly.`;
 }
 
-const SLACK_ID = /^[A-Z0-9]{6,}$/;
-const SLACK_TS = /^\d{9,}\.\d+$/;
+const SLACK_ID = /^[A-Z0-9]{6,}$/u;
+const SLACK_TS = /^\d{9,}\.\d+$/u;
 const MAX_THRESHOLD = 10_000;
 const MAX_WATCHED_CHANNELS = 25;
 
@@ -670,7 +670,7 @@ async function buildTrigger({
   if (input.minReactions && input.fromUser) {
     return { error: 'minReactions counts everyone; drop fromUser.' };
   }
-  const fromUser = input.fromUser?.replace(/^<@|>$/g, '');
+  const fromUser = input.fromUser?.replace(/^<@|>$/gu, '');
   if (fromUser && !SLACK_ID.test(fromUser)) {
     return { error: 'fromUser must be a Slack user or bot id.' };
   }
@@ -711,6 +711,7 @@ async function buildTrigger({
     if (input.regex && input.pattern) {
       try {
         // biome-ignore lint/correctness/noUnusedInstantiation: it throws on a bad pattern.
+        // biome-ignore lint/style/useUnicodeRegex: checked with the flags the reminder runs with (matchesPattern).
         new RegExp(input.pattern, 'i');
       } catch (error) {
         return {

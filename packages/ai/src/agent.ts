@@ -250,7 +250,7 @@ async function describedImageParts({
   );
 }
 
-const MODEL_FIELD = /"model"\s*:\s*"([^"]+)"/;
+const MODEL_FIELD = /"model"\s*:\s*"(?<model>[^"]+)"/u;
 // The resolved slug appears in the first SSE chunk; don't scan forever.
 const MAX_SCAN_BYTES = 16_384;
 // Room for a dense summary of a ~92k-token context; it replaces all of it.
@@ -976,7 +976,7 @@ function closeTruncatedJson(input: string): string | null {
     repaired += '"';
   } else {
     // A fragment cut after a separator ("a":1,) can't be closed as-is.
-    repaired = repaired.replace(/,\s*$/, '');
+    repaired = repaired.replace(/,\s*$/u, '');
   }
   while (stack.length > 0) {
     repaired += stack.pop();
@@ -1171,13 +1171,13 @@ function tunedFetch({
       (response.status === 400 || response.status === 422) &&
       byokEffortFormat(attempt) !== undefined &&
       typeof callInit?.body === 'string' &&
-      /reasoning/.test(callInit.body)
+      /reasoning/u.test(callInit.body)
     ) {
       const detail = await response
         .clone()
         .text()
         .catch(() => '');
-      if (/reasoning/i.test(detail)) {
+      if (/reasoning/iu.test(detail)) {
         effortRefused.add(`${attempt.baseURL}|${attempt.model}`);
         await response.body?.cancel().catch(() => undefined);
         const payload = JSON.parse(callInit.body) as Record<string, unknown>;
@@ -1272,10 +1272,10 @@ const GLM_FLASH_ROUTING = {
 // one; anything else (and Anthropic's compat layer, which ignores the field)
 // gets none. A model that slips through is caught by the retry in tunedFetch.
 const REASONING_MODEL: Record<string, RegExp> = {
-  'byok-groq': /^(?:openai\/gpt-oss|qwen\/qwen3\.[89])/,
-  'byok-openai': /^(?:o\d|gpt-5|gpt-6)/,
-  'byok-xai': /^grok-(?:3-mini|4\.|4-1|4-fast)/,
-  gemini: /^gemini-(?:2\.5|3)/,
+  'byok-groq': /^(?:openai\/gpt-oss|qwen\/qwen3\.[89])/u,
+  'byok-openai': /^(?:o\d|gpt-5|gpt-6)/u,
+  'byok-xai': /^grok-(?:3-mini|4\.|4-1|4-fast)/u,
+  gemini: /^gemini-(?:2\.5|3)/u,
 };
 // Endpoints that pass any model's effort through (the owner's own server).
 const PASSTHROUGH_FLAT = new Set(['byok-custom', 'byok-mebbo']);
@@ -1660,7 +1660,7 @@ function recordSignatureLine(
   }
 }
 
-const REFUSAL_LINE = /"refusal":"/;
+const REFUSAL_LINE = /"refusal":"/u;
 const refusalChunkSchema = z.object({
   choices: z.array(
     z.object({

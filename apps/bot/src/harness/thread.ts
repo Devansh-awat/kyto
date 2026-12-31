@@ -33,19 +33,19 @@ const MARKDOWN_BLOCK_MAX = 11_800;
 // `markdown` block (broadcast announcements are simple text, so losing GFM
 // niceties for them is an acceptable trade for the mention actually working).
 const CONTROL_MENTION =
-  /<!(?:channel|here|everyone)(?:\|[^>]*)?>|<!subteam\^[^>]+>/;
+  /<!(?:channel|here|everyone)(?:\|[^>]*)?>|<!subteam\^[^>]+>/u;
 
 function hasControlMention(text: string | undefined): boolean {
   return text !== undefined && CONTROL_MENTION.test(text);
 }
 
-const CONTROL_MENTIONS = new RegExp(CONTROL_MENTION.source, 'g');
+const CONTROL_MENTIONS = new RegExp(CONTROL_MENTION.source, 'gu');
 
 // `<!here>` → `@here`, `<!subteam^S1|@design>` → `@design`: what the token
 // reads as, for the `text` field, where `chat.update` refuses a real one.
 function plainControlMentions(text: string): string {
   return text.replace(CONTROL_MENTIONS, (token) => {
-    const label = /\|([^>]*)>$/.exec(token)?.[1];
+    const label = /\|(?<label>[^>]*)>$/u.exec(token)?.[1];
     if (label) {
       return label.startsWith('@') ? label : `@${label}`;
     }
@@ -215,7 +215,7 @@ export class ThreadHandle {
       ...(post.iconEmoji ? { icon_emoji: post.iconEmoji } : {}),
       ...(post.iconUrl ? { icon_url: post.iconUrl } : {}),
       ...(post.metadata ? { metadata: post.metadata } : {}),
-      text: (post.fallbackText ?? post.markdown ?? '').replace(/<\/?u>/gi, ''),
+      text: (post.fallbackText ?? post.markdown ?? '').replace(/<\/?u>/giu, ''),
       ...(threadTs ? { thread_ts: threadTs } : {}),
       ...(post.username ? { username: post.username } : {}),
     };
@@ -282,7 +282,7 @@ export class ThreadHandle {
     await this.adapter.webClient.chat.update({
       ...(blocks ? { blocks } : {}),
       channel,
-      text: (post.fallbackText ?? post.markdown ?? '').replace(/<\/?u>/gi, ''),
+      text: (post.fallbackText ?? post.markdown ?? '').replace(/<\/?u>/giu, ''),
       ts,
     } as never);
   }

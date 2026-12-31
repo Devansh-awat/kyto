@@ -1,6 +1,6 @@
 import { bot, slack } from '@/lib/chat';
 
-const mentionPattern = /<@([A-Z0-9_]+)(?:\|([^<>]+))?>/g;
+const mentionPattern = /<@(?<userId>[A-Z0-9_]+)(?:\|(?<label>[^<>]+))?>/gu;
 // The app's Slack handle is `kyto2` (kyto's user account holds `kyto`, and
 // handles are unique), so resolving its own mention by username would name a
 // "kyto2" nobody calls it. Always annotate the bot's own id with its real name.
@@ -20,7 +20,7 @@ export function nameField({
   pronouns?: string;
 }): string {
   const quote = (text: string) =>
-    `"${text.replaceAll(/\s+/g, ' ').replaceAll('"', "'")}"`;
+    `"${text.replaceAll(/\s+/gu, ' ').replaceAll('"', "'")}"`;
   return `[name: ${quote(name)}${pronouns ? `, pronouns: ${quote(pronouns)}` : ''}]`;
 }
 

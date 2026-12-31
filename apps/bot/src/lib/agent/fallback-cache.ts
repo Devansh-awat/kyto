@@ -112,7 +112,7 @@ const coolingOwn = new Map<string, Entry>();
 // Rate limits in a row per person and rung, cleared by a turn it answered.
 const ownStrikes = new Map<string, number>();
 const RATE_LIMITED =
-  /rate.?limit|overloaded|too many requests|temporarily unavailable/i;
+  /rate.?limit|overloaded|too many requests|temporarily unavailable/iu;
 
 /** Is this own-key failure a rate limit worth cooling the rung down for? */
 export function isRateLimited({

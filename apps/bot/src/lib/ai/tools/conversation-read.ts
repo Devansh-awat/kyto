@@ -17,12 +17,12 @@ const SECONDS_PER_UNIT = {
   w: 604_800,
 } as const;
 /** A Slack message ts (`1791695940.351679`); a real cursor is base64. */
-export const MESSAGE_TS = /^\d+\.\d+$/;
-const SPAN = /^(\d+)\s*(d|h|m|w)$/;
-const DATE = /^\d{4}-\d{2}-\d{2}$/;
+export const MESSAGE_TS = /^\d+\.\d+$/u;
+const SPAN = /^(?<amount>\d+)\s*(?<unit>d|h|m|w)$/u;
+const DATE = /^\d{4}-\d{2}-\d{2}$/u;
 const DATE_TIME =
-  /^\d{4}-\d{2}-\d{2}[t ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(z|[+-]\d{2}:\d{2})?$/;
-const HAS_ZONE = /(z|[+-]\d{2}:\d{2})$/;
+  /^\d{4}-\d{2}-\d{2}[t ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:z|[+-]\d{2}:\d{2})?$/u;
+const HAS_ZONE = /(?:z|[+-]\d{2}:\d{2})$/u;
 
 // A busy channel's last two weeks were 1000+ messages and 140+ threads, read
 // with 11 calls and a stated gap (#201). One call pages the window, bounded.

@@ -18,8 +18,8 @@ import logger from '@/lib/logger';
 // nobody to ask for a made-up `asName`/`asIcon`, a plain-text name, or a BOT, so
 // those keep the owner's gate.
 
-const MENTION = /^<@([UWB][A-Z0-9]+)(?:\|[^>]*)?>$/;
-const RAW_ID = /^[UWB][A-Z0-9]+$/;
+const MENTION = /^<@(?<userId>[UWB][A-Z0-9]+)(?:\|[^>]*)?>$/u;
+const RAW_ID = /^[UWB][A-Z0-9]+$/u;
 
 function idOf(asUser: string): string | undefined {
   const trimmed = asUser.trim();
@@ -79,10 +79,10 @@ async function lookupProfile(
 
 function iconFields(icon: string): { iconEmoji?: string; iconUrl?: string } {
   const trimmed = icon.trim();
-  if (/^https?:\/\//.test(trimmed)) {
+  if (/^https?:\/\//u.test(trimmed)) {
     return { iconUrl: trimmed };
   }
-  if (/^:[\w+-]+:$/.test(trimmed)) {
+  if (/^:[\w+-]+:$/u.test(trimmed)) {
     return { iconEmoji: trimmed };
   }
   return {};

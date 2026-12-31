@@ -14,7 +14,7 @@ import type { EnvVar } from './orchard';
 const PREFIX = '/_hosted/';
 const MAX_BYTES = 20 * 1024 * 1024;
 const MAX_LISTED = 40;
-const KEY = /^[0-9a-f]{64}$/;
+const KEY = /^[0-9a-f]{64}$/u;
 // Installed again where the app runs, or never meant to leave the sandbox.
 // `.env` is read into the app's variables instead of being stored in a file.
 const LEFT_OUT = [
@@ -25,8 +25,9 @@ const LEFT_OUT = [
   'node_modules',
   'venv',
 ];
-const VARIABLE = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$/;
-const QUOTED = /^(['"])(.*)\1$/s;
+const VARIABLE =
+  /^\s*(?:export\s+)?(?<name>[A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?<value>.*?)\s*$/u;
+const QUOTED = /^(?<quote>['"])(?<value>.*)\1$/su;
 // Set by kyto itself.
 const RESERVED = new Set(['APP_CODE_URL', 'APP_START', 'APP_VERSION', 'PORT']);
 
@@ -90,7 +91,7 @@ export async function packFolder({
   }
   return {
     bytes,
-    files: files.map((file) => file.replace(/^\.\//, '')),
+    files: files.map((file) => file.replace(/^\.\//u, '')),
     hash: createHash('sha256').update(bytes).digest('hex'),
     variables: envFile ? parseEnvFile(new TextDecoder().decode(envFile)) : [],
   };

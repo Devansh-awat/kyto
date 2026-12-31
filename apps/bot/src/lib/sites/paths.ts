@@ -23,7 +23,7 @@ export const RESERVED_SITE_NAMES = new Set([
 ]);
 
 // Lowercase DNS-label style: 1–63 chars, alphanumeric, internal hyphens only.
-const SITE_NAME_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+const SITE_NAME_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u;
 
 /**
  * A name the router may serve. Shape only, plus the internal directories —

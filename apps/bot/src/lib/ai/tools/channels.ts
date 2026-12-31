@@ -259,7 +259,7 @@ export function joinChannelTool({ authorUserId }: { authorUserId: string }) {
         ),
     }),
     execute: async ({ channelId: raw }) => {
-      const channel = /C[A-Z0-9]{6,}/.exec(raw)?.[0];
+      const channel = /C[A-Z0-9]{6,}/u.exec(raw)?.[0];
       if (!channel) {
         return {
           error: `"${raw}" isn't a channel id (C…). Find the channel's id first.`,
@@ -378,7 +378,7 @@ export function inviteToChannelTool({
         .describe('The people to invite: user ids (U…/W…) or <@U…> mentions.'),
     }),
     execute: async ({ channelId: raw, userIds }) => {
-      const channel = /C[A-Z0-9]{6,}/.exec(raw)?.[0];
+      const channel = /C[A-Z0-9]{6,}/u.exec(raw)?.[0];
       if (!channel) {
         return {
           error: `"${raw}" isn't a channel id (C…). Find the channel's id first.`,
@@ -388,7 +388,7 @@ export function inviteToChannelTool({
       const users = [
         ...new Set(
           userIds
-            .map((user) => /[UW][A-Z0-9]{6,}/.exec(user)?.[0])
+            .map((user) => /[UW][A-Z0-9]{6,}/u.exec(user)?.[0])
             .filter((user): user is string => Boolean(user))
         ),
       ];
@@ -472,7 +472,7 @@ export function inviteToChannelTool({
               })
               .catch((error: unknown) => ({
                 error: errorMessage(error).replace(
-                  /^An API error occurred: /,
+                  /^An API error occurred: /u,
                   ''
                 ),
                 ok: false,

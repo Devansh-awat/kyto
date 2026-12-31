@@ -45,9 +45,9 @@ const MAX_REVIEW_DESCRIPTION = 1500;
 // clears the failure (`forgetMcpFailure`) — retrying it every minute only
 // added its round trip to the owner's turns.
 const AUTH_FAILURE_TTL_MS = 30 * 60 * 1000;
-const AUTH_FAILURE = /\b(401|403)\b/;
+const AUTH_FAILURE = /\b(?:401|403)\b/u;
 // An auth-scheme token followed by a credential (RFC 7235), e.g. `Bearer x`.
-const HAS_AUTH_SCHEME = /^[A-Za-z][\w-]*\s+\S/;
+const HAS_AUTH_SCHEME = /^[A-Za-z][\w-]*\s+\S/u;
 const MAX_FAILURE_MESSAGE = 200;
 // A server's error detail (`errors[]`, `data`) is what names the field it
 // rejected; without it the model retried AgentMail's 400 three times blind
@@ -918,7 +918,7 @@ export async function buildMcpTools({
             continue;
           }
           const toolName = `mcp_${namespace}_${info.name}`.replaceAll(
-            /[^\w-]/g,
+            /[^\w-]/gu,
             '_'
           );
           // A server's tool list is untrusted input, and loaded tools are

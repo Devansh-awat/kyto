@@ -8,7 +8,7 @@ describe('createCardExtractor', () => {
     const source =
       'here you go\n```spec\n{"type":"Divider"}\n```\nand that is it\n';
     let out = '';
-    for (const piece of source.match(/.{1,3}/gs) ?? []) {
+    for (const piece of source.match(/.{1,3}/gsu) ?? []) {
       out += extractor.push(piece);
     }
     out += extractor.flush();

@@ -72,7 +72,7 @@ Reply with one JSON object and nothing else, like ${JSON.stringify(Object.fromEn
         system,
         tools: {},
       });
-      const json = /\{[^{}]*\}/.exec(await result.text)?.[0];
+      const json = /\{[^{}]*\}/u.exec(await result.text)?.[0];
       const answer = answerSchema.parse(JSON.parse(json ?? 'null'));
       const scores: Record<string, number> = {};
       for (const key of keys) {

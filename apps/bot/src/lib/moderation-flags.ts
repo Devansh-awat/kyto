@@ -5,7 +5,7 @@ import { z } from 'zod';
 // harassment, a plain request as `illicit/violent` — so the owner was pulled
 // into threads for nothing. `sexual` and `sexual/minors` are the categories that
 // are a ban whatever brought them in, a tool result included.
-const ALERT_CATEGORIES = /^sexual/;
+const ALERT_CATEGORIES = /^sexual/u;
 
 export const responseSchema = z.object({
   results: z.array(

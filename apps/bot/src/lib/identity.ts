@@ -54,12 +54,12 @@ function iconFields(icon: string | null): {
   if (!trimmed) {
     return {};
   }
-  if (/^https?:\/\//.test(trimmed)) {
+  if (/^https?:\/\//u.test(trimmed)) {
     return { iconUrl: trimmed };
   }
   // A Slack emoji code like `:robot_face:`. Unicode emoji can't be an
   // icon_emoji, so only pass through the `:name:` form.
-  if (/^:[\w+-]+:$/.test(trimmed)) {
+  if (/^:[\w+-]+:$/u.test(trimmed)) {
     return { iconEmoji: trimmed };
   }
   return {};

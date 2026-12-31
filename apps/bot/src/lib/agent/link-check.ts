@@ -16,34 +16,35 @@ const MAX_WAIT_MS = 3000;
 const MAX_HELD_CHARS = 2000;
 const REMOVED = '(dead link removed)';
 
-const URL_CHARS = String.raw`(?:[^\s<>"'\`|\\\[\]{}()]|\([^\s()<>]*\))`;
-const URL_IN_TEXT = new RegExp(`https?://${URL_CHARS}+`, 'gi');
+const URL_CHARS = String.raw`(?:[^\s<>"'\x60|\\\[\]{}()]|\([^\s()<>]*\))`;
+const URL_IN_TEXT = new RegExp(`https?://${URL_CHARS}+`, 'giu');
 const LINK = new RegExp(
   [
     String.raw`\[(?<label>[^\]\n]{1,300})\]\((?<target>https?://(?:[^\s()]|\([^\s()]*\))+)(?:\s+"[^"\n]*")?\)`,
     String.raw`<(?<slackTarget>https?://[^\s>|]+)(?:\|(?<slackLabel>[^>\n]*))?>`,
     `(?<bare>https?://${URL_CHARS}+)`,
   ].join('|'),
-  'gi'
+  'giu'
 );
 // The end of the text so far, when a link may still be arriving in it.
 const UNFINISHED = [
-  /\[[^\]\n]{0,300}$/,
-  /\[[^\]\n]{1,300}\](?:\((?:[^\s()]|\([^\s()]*\))*(?:\([^\s()]*|\s+"[^"\n]*"?)?)?$/,
-  /<(?:h[^>\n]*)?$/i,
-  new RegExp(`https?://${URL_CHARS}*(?:\\([^\\s()<>]*)?$`, 'i'),
-  /\bh(?:t(?:t(?:p(?:s?(?::\/?)?)?)?)?)?$/i,
+  /\[[^\]\n]{0,300}$/u,
+  /\[[^\]\n]{1,300}\](?:\((?:[^\s()]|\([^\s()]*\))*(?:\([^\s()]*|\s+"[^"\n]*"?)?)?$/u,
+  /<(?:h[^>\n]*)?$/iu,
+  new RegExp(`https?://${URL_CHARS}*(?:\\([^\\s()<>]*)?$`, 'iu'),
+  /\bh(?:t(?:t(?:p(?:s?(?::\/?)?)?)?)?)?$/iu,
 ];
-const TRAILING = /[.,;:!?*_~…]+$/;
+const TRAILING = /[.,;:!?*_~…]+$/u;
 
 // An API's base address answers 401 or 404 to a plain visit and is right all
 // the same; Slack's own links open only for a signed-in member.
 const NOT_CHECKABLE =
-  /^https?:\/\/(?:api\.|[^/]*\.slack\.com|slack\.com|(?:[^/]*\.)?example\.(?:com|org|net)\b)|\/(?:api|v\d+)(?:\/|$)/i;
+  /^https?:\/\/(?:api\.|[^/]*\.slack\.com|slack\.com|(?:[^/]*\.)?example\.(?:com|org|net)\b)|\/(?:api|v\d+)(?:\/|$)/iu;
 // "https://yourname.hackclub.app" shows a shape, not a page.
 const PLACEHOLDER =
-  /your|\/(?:my|you|user|username|name|owner|org|repo|foo|x{2,})(?=[/._-]|$)|\b(?:example|placeholder)\b/i;
-const GITHUB_REPO = /^https?:\/\/(?:www\.)?github\.com\/([^/]+\/[^/]+)/i;
+  /your|\/(?:my|you|user|username|name|owner|org|repo|foo|x{2,})(?=[/._-]|$)|\b(?:example|placeholder)\b/iu;
+const GITHUB_REPO =
+  /^https?:\/\/(?:www\.)?github\.com\/(?<repo>[^/]+\/[^/]+)/iu;
 const GITHUB_RETRY_MS = 400;
 
 type Verdict = 'alive' | 'dead' | 'unknown';
@@ -52,10 +53,10 @@ type Verdict = 'alive' | 'dead' | 'unknown';
 function canonical(url: string): string {
   return url
     .replace(TRAILING, '')
-    .replace(/#.*$/, '')
-    .replace(/^https?:\/\/(?:www\.)?/i, '')
-    .replace(/^[^/?]+/, (host) => host.toLowerCase())
-    .replace(/\/(?=\?|$)/, '');
+    .replace(/#.*$/u, '')
+    .replace(/^https?:\/\/(?:www\.)?/iu, '')
+    .replace(/^[^/?]+/u, (host) => host.toLowerCase())
+    .replace(/\/(?=\?|$)/u, '');
 }
 
 const urlsIn = (text: string): string[] =>
@@ -145,12 +146,14 @@ export function createLinkGuard({
     for (const { input, output } of all.slice(read)) {
       const asked = JSON.stringify(input) ?? '';
       const got = JSON.stringify(output) ?? '';
-      const failed = /"success":\s*false/.test(got);
+      const failed = /"success":\s*false/u.test(got);
       for (const url of urlsIn(got)) {
         mentioned.set(canonical(url), url);
         seen.add(canonical(url));
       }
-      const final = /final ?url\W{1,6}(https?:\/\/[^\s"\\]+)/i.exec(got)?.[1];
+      const final = /final ?url\W{1,6}(?<url>https?:\/\/[^\s"\\]+)/iu.exec(
+        got
+      )?.[1];
       for (const url of [...urlsIn(asked), ...(final ? [final] : [])]) {
         seen.add(canonical(url));
         if (!failed) {
@@ -212,9 +215,9 @@ export function createLinkGuard({
   };
 
   const isInCode = (before: string): boolean => {
-    const fences = before.match(/^\s*```/gm)?.length ?? 0;
+    const fences = before.match(/^\s*```/gmu)?.length ?? 0;
     const line = before.slice(before.lastIndexOf('\n') + 1);
-    return fences % 2 === 1 || (line.match(/`/g)?.length ?? 0) % 2 === 1;
+    return fences % 2 === 1 || (line.match(/`/gu)?.length ?? 0) % 2 === 1;
   };
 
   /** What to write for one link, or undefined to leave it. */
@@ -223,7 +226,7 @@ export function createLinkGuard({
   ): Promise<string | undefined> => {
     const { bare, label, slackLabel, slackTarget, target } = match.groups ?? {};
     const url = (target ?? slackTarget ?? bare ?? '').replace(
-      bare ? TRAILING : /$^/,
+      bare ? TRAILING : /$^/u,
       ''
     );
     gather();
@@ -242,9 +245,9 @@ export function createLinkGuard({
       return `${real ?? REMOVED}${tail}`;
     }
     const namesItself =
-      canonical(name.replace(/[`*_]/g, '')) === canonical(url);
+      canonical(name.replace(/[`*_]/gu, '')) === canonical(url);
     if (real) {
-      const shown = namesItself ? real.replace(/^https?:\/\//, '') : name;
+      const shown = namesItself ? real.replace(/^https?:\/\//u, '') : name;
       return `[${shown}](${real})`;
     }
     return namesItself ? REMOVED : name;

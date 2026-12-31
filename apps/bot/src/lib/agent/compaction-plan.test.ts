@@ -29,7 +29,7 @@ describe('renderCompactedBlock', () => {
     expect(block).toContain('far too long to read in full');
     expect(block).toContain('what happened in 2024');
     // Inventing a number for history it never read would be worse than saying so.
-    expect(block).not.toMatch(/\d+ earlier message/);
+    expect(block).not.toMatch(/\d+ earlier message/u);
   });
 
   test('tells the model the replay is not the start of the conversation', () => {

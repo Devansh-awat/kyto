@@ -10,8 +10,8 @@ type NoticeThread = Pick<ThreadHandle, 'id' | 'post' | 'postEphemeral'>;
 
 // The synthetic messages kyto wakes a thread with (tools/subagent.ts,
 // tools/background.ts, agent/wakes.ts), as opposed to one a person sent.
-const AUTOMATIC_ID = /^(?:subagent-report|process-report|thread-wake)-/;
-const WAKE_CHAIN = /^thread-wake-(\d+)-/;
+const AUTOMATIC_ID = /^(?:subagent-report|process-report|thread-wake)-/u;
+const WAKE_CHAIN = /^thread-wake-(?<depth>\d+)-/u;
 const DAY_MS = 24 * 60 * 60 * 1000;
 // Past midnight by a little, so the new day's spend is what the wake reads.
 const RESET_MARGIN_MS = 60_000;

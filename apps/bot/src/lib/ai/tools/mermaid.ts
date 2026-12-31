@@ -36,7 +36,7 @@ export function mermaidTool({
             .toString('base64')
             .replaceAll('+', '-')
             .replaceAll('/', '_')
-            .replace(/[=]+$/, '')}?type=png`,
+            .replace(/[=]+$/u, '')}?type=png`,
           { signal: AbortSignal.timeout(30_000) }
         );
         if (!response.ok) {

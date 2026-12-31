@@ -46,7 +46,11 @@ const GUARDED_SENDER_DOMAINS = [
 
 /** Whether mail from this `From` value ("Name <a@b.c>" or "a@b.c") is scrubbed. */
 export function isGuardedSender(from: string | undefined): boolean {
-  const address = (/<([^<>]*)>\s*$/.exec(from ?? '')?.[1] ?? from ?? '')
+  const address = (
+    /<(?<address>[^<>]*)>\s*$/u.exec(from ?? '')?.[1] ??
+    from ??
+    ''
+  )
     .trim()
     .toLowerCase();
   const at = address.lastIndexOf('@');
@@ -62,19 +66,19 @@ export function isGuardedSender(from: string | undefined): boolean {
 const REDACTED_LINK = '[redacted: possible auth link]';
 const REDACTED_CODE = '[redacted: possible auth code]';
 
-const URL_RE = /https?:\/\/[^\s<>()[\]"'`]+/gi;
+const URL_RE = /https?:\/\/[^\s<>()[\]"'`]+/giu;
 
 // Words that make a URL an authentication link rather than an ordinary one.
 const AUTH_WORDS =
-  /(?:reset|recover|forgot|verif|confirm|activat|validate|magic|passwordless|one[-_]?time|onetime|otp|2fa|mfa|token|auth|signin|sign-in|log-?in|invit|unlock|challenge|credential|set[-_]?password|new[-_]?password|change[-_]?password|session)/i;
+  /(?:reset|recover|forgot|verif|confirm|activat|validate|magic|passwordless|one[-_]?time|onetime|otp|2fa|mfa|token|auth|signin|sign-in|log-?in|invit|unlock|challenge|credential|set[-_]?password|new[-_]?password|change[-_]?password|session)/iu;
 
 // Query parameters that carry a credential when their value is long enough.
 const SECRET_PARAM =
-  /^(?:t|c|k|q|s|token|code|key|secret|auth|otp|nonce|signature|sig|hash|state|ticket|confirmation|verification|access[-_]?token|id[-_]?token|reset[-_]?token)$/i;
+  /^(?:t|c|k|q|s|token|code|key|secret|auth|otp|nonce|signature|sig|hash|state|ticket|confirmation|verification|access[-_]?token|id[-_]?token|reset[-_]?token)$/iu;
 const SECRET_PARAM_MIN = 12;
 
 // A long opaque path segment (…/reset/9f3a…) is a bare token in a path.
-const OPAQUE_SEGMENT = /^[A-Za-z0-9_-]{24,}$/;
+const OPAQUE_SEGMENT = /^[A-Za-z0-9_-]{24,}$/u;
 
 /** Whether this URL plausibly carries a single-use credential. */
 function isSensitiveUrl(raw: string): boolean {
@@ -106,17 +110,17 @@ function isSensitiveUrl(raw: string): boolean {
 // The lookahead requires at least one digit: one-time codes always contain
 // one, and without it every ordinary word after "code" ("discount code
 // SPRING") or "password" ("password: https://…") gets eaten.
-const CODE = /(?=[A-Z0-9-]*\d)[A-Z0-9]{3,10}(?:[-–—][A-Z0-9]{3,10})?/i;
+const CODE = /(?=[A-Z0-9-]*\d)[A-Z0-9]{3,10}(?:[-–—][A-Z0-9]{3,10})?/iu;
 const LABELLED_CODE = new RegExp(
   `\\b(?:code|otp|pin|passcode|password|token)\\b[^\\n]{0,40}?\\b(${CODE.source})\\b`,
-  'gi'
+  'giu'
 );
 
 // The same, label AFTER the code: "600-162 is your Hack Club login code" — a
 // subject line in that shape handed a non-owner's turn a live login code.
 const CODE_THEN_LABEL = new RegExp(
   `\\b(${CODE.source})\\b(?=[^\\n]{0,40}?\\b(?:code|otp|pin|passcode|password|token)\\b)`,
-  'gi'
+  'giu'
 );
 
 // A code on a line of its own, which is how most providers present them.
@@ -124,7 +128,7 @@ const CODE_THEN_LABEL = new RegExp(
 // [ \t], not \s: \s spans newlines, which would swallow the blank lines
 // around a standalone code line.
 const LONE_CODE =
-  /^[ \t]*([0-9]{4,8}|[A-Z0-9]{6,8}|[0-9]{3}[-–—][0-9]{3}|[A-Z0-9]{3,5}[-–—][A-Z0-9]{3,5})[ \t]*$/gm;
+  /^[ \t]*(?<code>[0-9]{4,8}|[A-Z0-9]{6,8}|[0-9]{3}[-–—][0-9]{3}|[A-Z0-9]{3,5}[-–—][A-Z0-9]{3,5})[ \t]*$/gmu;
 
 export interface Redaction {
   redactions: number;
@@ -153,7 +157,7 @@ export function redactSecrets(input: string | undefined): Redaction {
   });
   text = text.replace(URL_RE, (match) => {
     // Trailing sentence punctuation is not part of the URL; keep it.
-    const trailing = /[.,;:!?)]+$/.exec(match)?.[0] ?? '';
+    const trailing = /[.,;:!?)]+$/u.exec(match)?.[0] ?? '';
     const url = trailing ? match.slice(0, -trailing.length) : match;
     if (!isSensitiveUrl(url)) {
       return match;

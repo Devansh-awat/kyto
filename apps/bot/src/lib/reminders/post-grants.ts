@@ -81,7 +81,7 @@ export async function ensurePostGrant({
   if (latest?.status === 'denied' && !askAgain) {
     return { requestId: latest.id, state: 'denied' };
   }
-  const job = reminder.text.replace(/\s+/g, ' ').trim();
+  const job = reminder.text.replace(/\s+/gu, ' ').trim();
   const preview =
     job.length > JOB_PREVIEW_CHARS
       ? `${job.slice(0, JOB_PREVIEW_CHARS)}…`

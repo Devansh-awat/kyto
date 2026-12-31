@@ -141,7 +141,7 @@ async function renderDeleted({
 // the asker. Without it, a bare channel reference got called private without
 // a single read attempt.
 const MAX_CHECKED_CHANNELS = 5;
-const CHANNEL_REFERENCE = /<#([CG][A-Z0-9]+)(?:\|[^>]*)?>/g;
+const CHANNEL_REFERENCE = /<#(?<channelId>[CG][A-Z0-9]+)(?:\|[^>]*)?>/gu;
 
 // Below this a pause is just conversation; above it, the thread replayed as
 // one block reads as one moment, and kyto answered week-old state as live.

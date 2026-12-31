@@ -37,15 +37,16 @@ export interface DirectoryChannel {
 // Slack channel names: lowercase letters, digits, hyphens, underscores and
 // periods. Anchored on a boundary so a URL fragment (`…/docs#install`) and a
 // markdown heading (`# Heading`, which has a space) are both left alone.
-const CHANNEL_TOKEN = /(^|[\s([{"'*_~])#([a-z0-9][a-z0-9._-]{0,78})/g;
-const FENCE = /^\s*```/;
-const INLINE_CODE = /`[^`]*`/g;
+const CHANNEL_TOKEN =
+  /(?<before>^|[\s([{"'*_~])#(?<name>[a-z0-9][a-z0-9._-]{0,78})/gu;
+const FENCE = /^\s*```/u;
+const INLINE_CODE = /`[^`]*`/gu;
 // Placeholder for a masked inline-code span. Uses a private-use character
 // rather than spaces around an index — a space-delimited index would have
 // swallowed any bare number in the line when the mask was undone.
 const MASK_OPEN = '\u{E000}';
 const MASK_CLOSE = '\u{E001}';
-const MASKED = /\u{E000}(\d+)\u{E001}/gu;
+const MASKED = /\u{E000}(?<index>\d+)\u{E001}/gu;
 
 let byId = new Map<string, DirectoryChannel>();
 let index = new Map<string, string>();
@@ -208,7 +209,7 @@ export function searchChannelDirectory({
   matched: number;
   total: number;
 } {
-  const needle = query.trim().toLowerCase().replace(/^#/, '');
+  const needle = query.trim().toLowerCase().replace(/^#/u, '');
   const matches = [...byId.values()]
     .filter(
       (entry) =>

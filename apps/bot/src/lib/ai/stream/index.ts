@@ -622,7 +622,7 @@ export async function* renderStream({
 // Some upstream proxies, when a model returns only a thinking block with no
 // text, substitute a placeholder string (e.g. a Python-repr "(Empty response:
 // {...})") into the text slot. Never surface those to users.
-const PLACEHOLDER_TEXT = /^\s*\(empty (response|completion):/i;
+const PLACEHOLDER_TEXT = /^\s*\(empty (?:response|completion):/iu;
 
 function isPlaceholderText(text: string): boolean {
   return PLACEHOLDER_TEXT.test(text);

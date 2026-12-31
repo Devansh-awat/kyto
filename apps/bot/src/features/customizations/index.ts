@@ -577,7 +577,7 @@ bot.onAction('home_delete_group', async (event) => {
 
 function readGroupName(event: ModalSubmitEvent): string | undefined {
   const name = event.values.group_name?.trim().toLowerCase();
-  return name && /^[\w-]{1,32}$/.test(name) ? name : undefined;
+  return name && /^[\w-]{1,32}$/u.test(name) ? name : undefined;
 }
 
 bot.onModalSubmit(
@@ -840,7 +840,7 @@ bot.onModalSubmit(
     const authorization = normalizeMcpAuthorization(
       event.values.mcp_authorization
     );
-    if (!(name && /^[\w-]+$/.test(name))) {
+    if (!(name && /^[\w-]+$/u.test(name))) {
       return {
         action: 'errors',
         errors: { mcp_name: 'Use letters, digits, - or _ only.' },

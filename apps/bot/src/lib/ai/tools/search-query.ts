@@ -4,14 +4,14 @@
 // `in:C0123ABCD` and `in:#C0123ABCD` match nothing and say so with an empty
 // ok, which read as "not in that channel" (#380); `in:<#C0123ABCD>` and
 // `in:#name` both work (checked 2026-10-17, 2026-12-23).
-const IN_CHANNEL_ID = /\bin:#?([CGD][A-Z0-9]{8,})\b/g;
+const IN_CHANNEL_ID = /\bin:#?(?<channelId>[CGD][A-Z0-9]{8,})\b/gu;
 
 // #294: Slack search has no OR, so "a OR b" searched for all three words
 // together and its honest 0 read as "neither was said".
-const OR_SPLIT = /\s+OR\s+(?=(?:[^"]*"[^"]*")*[^"]*$)/;
+const OR_SPLIT = /\s+OR\s+(?=(?:[^"]*"[^"]*")*[^"]*$)/u;
 const MAX_OR_PARTS = 8;
 const LEADING_FILTERS =
-  /^(?:-?(?:in|from|to|with|before|after|on|during|has|hasmy|is|filename|ext|creator):{1,2}(?:"[^"]*"|<[^>]*>|\S+)\s+)+/i;
+  /^(?:-?(?:in|from|to|with|before|after|on|during|has|hasmy|is|filename|ext|creator):{1,2}(?:"[^"]*"|<[^>]*>|\S+)\s+)+/iu;
 
 export function slackQuery(asked: string): string {
   return asked.replace(IN_CHANNEL_ID, 'in:<#$1>');

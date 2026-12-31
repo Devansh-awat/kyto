@@ -3,7 +3,7 @@
 // format every skill in the wild uses — so there is no YAML dependency to trust
 // with third-party text.
 
-const SKILL_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const SKILL_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/u;
 const MAX_DESCRIPTION = 600;
 
 export interface ParsedSkill {
@@ -26,16 +26,17 @@ function scalar(raw: string): string {
 export function parseSkill(
   markdown: string
 ): { ok: true; skill: ParsedSkill } | { error: string; ok: false } {
-  const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/.exec(
-    markdown.trimStart()
-  );
+  const match =
+    /^---\r?\n(?<head>[\s\S]*?)\r?\n---\r?\n?(?<body>[\s\S]*)$/u.exec(
+      markdown.trimStart()
+    );
   if (!match) {
     return { error: 'no frontmatter (--- name/description ---)', ok: false };
   }
   const [, head = '', body = ''] = match;
   const fields = new Map<string, string>();
-  for (const line of head.split(/\r?\n/)) {
-    const field = /^(name|description):\s*(.*)$/.exec(line);
+  for (const line of head.split(/\r?\n/u)) {
+    const field = /^(?<key>name|description):\s*(?<value>.*)$/u.exec(line);
     if (field?.[1]) {
       fields.set(field[1], scalar(field[2] ?? ''));
     }
@@ -104,7 +105,7 @@ export function githubSkillSource(url: string):
   if (path.at(-1) === 'SKILL.md') {
     path = path.slice(0, -1);
   }
-  const safe = /^[\w.-]+$/;
+  const safe = /^[\w.-]+$/u;
   if (
     !(
       owner &&

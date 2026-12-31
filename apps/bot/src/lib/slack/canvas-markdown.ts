@@ -50,29 +50,32 @@ interface Node {
   text: string;
 }
 
-const TOKEN = /<(\/?)([a-z][a-z0-9]*)((?:[^>"']|"[^"]*"|'[^']*')*)>|([^<]+)/gi;
-const ATTRIBUTE = /([a-z-]+)=(?:"([^"]*)"|'([^']*)')/gi;
+const TOKEN =
+  /<(?<slash>\/?)(?<tag>[a-z][a-z0-9]*)(?<attributes>(?:[^>"']|"[^"]*"|'[^']*')*)>|(?<text>[^<]+)/giu;
+const ATTRIBUTE =
+  /(?<name>[a-z-]+)=(?:"(?<doubleQuoted>[^"]*)"|'(?<singleQuoted>[^']*)')/giu;
 const VOID_TAGS = new Set(['br', 'hr', 'img']);
-const HEADING = /^h([1-6])$/;
+const HEADING = /^h(?<level>[1-6])$/u;
 const LIST_STYLES: Record<string, 'bullet' | 'check' | 'number'> = {
   '5': 'bullet',
   '6': 'number',
   '7': 'check',
 };
-const LIST_LINE = /^(\s*)(- \[[ x]\] |[-*] |\d+\. )(.*)$/;
-const BLOCK_START = /^\s*(#{1,6} |[-*] |\d+\. |>|\||```|---$)/;
-const MENTION = /^[@#][A-Z][A-Z0-9]{5,}$/;
-const TITLE = /^#\s+(.+)\n*/;
-const EDGE_SPACE = /^(\s*)([\s\S]*?)(\s*)$/;
+const LIST_LINE =
+  /^(?<indent>\s*)(?<marker>- \[[ x]\] |[-*] |\d+\. )(?<text>.*)$/u;
+const BLOCK_START = /^\s*(?:#{1,6} |[-*] |\d+\. |>|\||```|---$)/u;
+const MENTION = /^[@#][A-Z][A-Z0-9]{5,}$/u;
+const TITLE = /^#\s+(?<title>.+)\n*/u;
+const EDGE_SPACE = /^(?<before>\s*)(?<text>[\s\S]*?)(?<after>\s*)$/u;
 
 function decode(text: string): string {
   return text
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#0?39;|&apos;/g, "'")
-    .replace(/&amp;/g, '&');
+    .replace(/&nbsp;/gu, ' ')
+    .replace(/&lt;/gu, '<')
+    .replace(/&gt;/gu, '>')
+    .replace(/&quot;/gu, '"')
+    .replace(/&#0?39;|&apos;/gu, "'")
+    .replace(/&amp;/gu, '&');
 }
 
 function parseHtml(html: string): Node {
@@ -153,7 +156,7 @@ function inline(node: Node): string {
 
 const oneLine = (node: Node): string =>
   inline(node)
-    .replace(/\s*\n\s*/g, ' ')
+    .replace(/\s*\n\s*/gu, ' ')
     .trim();
 
 function listBlock(ul: Node, style: string): CanvasBlock {
@@ -269,7 +272,7 @@ export function parseCanvas(html: string): CanvasBlock[] {
         add({
           kind: 'quote',
           markdown: parts
-            .map(({ text }) => text.replace(/^/gm, '> '))
+            .map(({ text }) => text.replace(/^/gmu, '> '))
             .join('\n'),
           parts,
         });
@@ -371,8 +374,8 @@ function tableRows(markdown: string): string[][] | undefined {
     .map((line) =>
       line
         .trim()
-        .replace(/^\||\|$/g, '')
-        .split(/(?<!\\)\|/)
+        .replace(/^\||\|$/gu, '')
+        .split(/(?<!\\)\|/u)
         .map((cell) => cell.trim())
     );
 }
@@ -428,7 +431,7 @@ function changeBlock(
     if (!lines.every((line) => line.startsWith('>'))) {
       return;
     }
-    const texts = lines.map((line) => line.replace(/^>\s?/, ''));
+    const texts = lines.map((line) => line.replace(/^>\s?/u, ''));
     if (block.parts.length === 1) {
       return changedSections(block.parts, [texts.join('\n')]);
     }
@@ -513,7 +516,7 @@ export function planCanvasEdit({
     whole.slice(first.from, at) +
     replace +
     whole.slice(end, Math.max(end, last.to))
-  ).replace(/^\n+|\n+$/g, '');
+  ).replace(/^\n+|\n+$/gu, '');
 
   const pieces = next.includes('```') ? [next] : next.split(SEPARATOR);
   if (pieces.length === touched.length) {

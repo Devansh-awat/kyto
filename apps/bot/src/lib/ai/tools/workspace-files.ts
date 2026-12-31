@@ -241,7 +241,7 @@ export function writeFileTool({
 /** Collapse every run of whitespace so two texts differing only in indentation
  * or wrapping compare equal. */
 function squashWhitespace(value: string): string {
-  return value.replaceAll(/\s+/g, ' ').trim();
+  return value.replaceAll(/\s+/gu, ' ').trim();
 }
 
 /**
@@ -339,7 +339,7 @@ const DEFAULT_SEARCH_RESULTS = 100;
 const MAX_SEARCH_RESULTS = 1000;
 const MAX_CONTEXT_LINES = 10;
 // rg's trailer: its exit code and how many lines it printed in all.
-const SEARCH_TRAILER = /\n?(\d+) (\d+)\n?$/;
+const SEARCH_TRAILER = /\n?(?<exitCode>\d+) (?<lines>\d+)\n?$/u;
 
 /**
  * ripgrep, run with fixed flags and the model's values only as quoted

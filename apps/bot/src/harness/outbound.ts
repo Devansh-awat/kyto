@@ -25,7 +25,7 @@ const THINKING_CLOSE = '</your_previous_thinking>';
 // line, and the rest of the text is kept.
 const THINKING_BLOCK = new RegExp(
   `${THINKING_OPEN}[\\s\\S]*?${THINKING_CLOSE}|${THINKING_OPEN}[^\\n]*(?:\\n(?!\\n)[^\\n]*)*`,
-  'g'
+  'gu'
 );
 
 export function filterOutbound(text: string): string {
@@ -118,7 +118,7 @@ export function createStreamFilter(): {
       const rest = held + (swallowed ?? '');
       held = '';
       swallowed = undefined;
-      return filterOutbound(rest).replace(/^\s+/, '');
+      return filterOutbound(rest).replace(/^\s+/u, '');
     },
     push,
   };

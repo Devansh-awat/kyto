@@ -14,7 +14,7 @@ type JSONSchema7Definition = JSONSchema7 | boolean;
 // cached tool bytes never change.
 
 export function isOpenAiModel(model: string): boolean {
-  return /^openai\/|(?:^|\/)gpt-/.test(model);
+  return /^openai\/|(?:^|\/)gpt-/u.test(model);
 }
 
 function isSchema(definition: unknown): definition is JSONSchema7 {

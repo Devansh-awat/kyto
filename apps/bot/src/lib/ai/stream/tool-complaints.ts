@@ -36,14 +36,14 @@
 const MAX_COMPLAINT_CHARS = 200;
 
 // "tool" / "tools" / "toolset" — the subject of the complaint.
-const TOOL_WORD = /\btool(?:s|set|sets)?\b/i;
+const TOOL_WORD = /\btool(?:s|set|sets)?\b/iu;
 
 // Language of absence. Deliberately broad: on a no-tools call there is no
 // legitimate sentence that pairs one of these with the word "tool". The
 // contractions share one suffix group (`…n't`, curly apostrophe or none) rather
 // than being spelled out one by one.
 const ABSENCE =
-  /\b(?:no|none|not|unavailable|missing|disabled|off|without|lack|lacking|removed|denied|blocked|restricted|cannot|can['’]?t|(?:is|are|was|were|do|does|did|could|should|would|have|has)n['’]?t)\b/i;
+  /\b(?:no|none|not|unavailable|missing|disabled|off|without|lack|lacking|removed|denied|blocked|restricted|cannot|can['’]?t|(?:is|are|was|were|do|does|did|could|should|would|have|has)n['’]?t)\b/iu;
 
 // "getFile isn't available", "loadTools is not available" — the model naming a
 // specific camelCase tool it reached for. These never mention the word "tool",
@@ -59,7 +59,7 @@ const ABSENCE =
 // toolset. The gap is short for the same reason: the absence has to be ABOUT the
 // identifier, not merely in the same sentence as it.
 const IDENTIFIER_UNAVAILABLE =
-  /\b[a-z][a-z0-9]*[A-Z][A-Za-z0-9]*\b[^.!?\n]{0,24}?\b(?:is|are|was|were|seems? to be)?\s*(?:n['’]?t|not)?\s*(?:available|registered|enabled|accessible|working|there|loaded)\b/;
+  /\b[a-z][a-z0-9]*[A-Z][A-Za-z0-9]*\b[^.!?\n]{0,24}?\b(?:is|are|was|were|seems? to be)?\s*(?:n['’]?t|not)?\s*(?:available|registered|enabled|accessible|working|there|loaded)\b/u;
 
 /** Is this one sentence nothing but a complaint about tools being missing? */
 export function isToolComplaint(sentence: string): boolean {
@@ -84,8 +84,8 @@ export interface ComplaintSplit {
 
 // Sentence end, or a line break — a model writing a bullet list of grievances
 // puts one per line with no full stop.
-const AFTER_BOUNDARY = /(?<=[.!?\n])/;
-const LAST_BOUNDARY = /[.!?\n][^.!?\n]*$/;
+const AFTER_BOUNDARY = /(?<=[.!?\n])/u;
+const LAST_BOUNDARY = /[.!?\n][^.!?\n]*$/u;
 
 /**
  * Streaming filter: feed it text deltas, get back what may be shown. It holds

@@ -11,7 +11,7 @@ import { errorMessage } from '@/lib/utils/error';
 
 // The id of the synthetic message a wake turn runs on (lib/agent/wakes.ts),
 // with how many wakes in a row led to it.
-const THREAD_WAKE_ID = /^thread-wake-(\d+)-/;
+const THREAD_WAKE_ID = /^thread-wake-(?<depth>\d+)-/u;
 const MAX_WAKE_MINUTES = 7 * 24 * 60;
 // A thread with more than this many queued is kyto scheduling instead of doing.
 const MAX_PENDING = 5;
@@ -108,7 +108,7 @@ To see this thread's pending wakes use listWakes; to cancel one, cancelWake.`,
         // with the time in each reader's own timezone.
         const unix = Math.floor(wake.wakeAt.getTime() / 1000);
         const iso = `${wake.wakeAt.toISOString().slice(0, 16).replace('T', ' ')} UTC`;
-        const why = reason.trim().replace(/[—–]/g, ',').replace(/\.$/, '');
+        const why = reason.trim().replace(/[—–]/gu, ',').replace(/\.$/u, '');
         await thread
           .post({
             fromUserAccount: asUserAccount,

@@ -64,7 +64,7 @@ describe('readBinaryFile', () => {
       Array.from({ length: 100 }, () => chunk)
     );
     await expect(lazy.readBinaryFile({ path: '/big.bin' })).rejects.toThrow(
-      /too large to read whole/
+      /too large to read whole/u
     );
     expect(stats().pulled).toBeLessThan(70);
     expect(stats().cancelled).toBe(true);

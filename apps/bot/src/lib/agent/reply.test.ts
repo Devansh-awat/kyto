@@ -23,7 +23,7 @@ describe('createReply', () => {
   test('a run of text is ONE post', async () => {
     const { posts, thread } = recorder();
     const reply = createReply({ fromUserAccount: true, threadId: 't' });
-    for (const piece of LILY.match(/[\s\S]{1,7}/g) ?? []) {
+    for (const piece of LILY.match(/[\s\S]{1,7}/gu) ?? []) {
       reply.append(piece);
     }
     await reply.flush({ thread });

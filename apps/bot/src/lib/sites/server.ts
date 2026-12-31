@@ -115,7 +115,7 @@ function notFound(): Response {
 async function resolveSiteFile(pathname: string): Promise<string | null> {
   // Sites are served at the domain root: /<name>/<rest...>. The first path
   // segment is the site name; everything after it is a file or page within it.
-  const remainder = pathname.replace(/^\/+/, '');
+  const remainder = pathname.replace(/^\/+/u, '');
   const slash = remainder.indexOf('/');
   const name = slash === -1 ? remainder : remainder.slice(0, slash);
   if (!isServableSiteName(name)) {

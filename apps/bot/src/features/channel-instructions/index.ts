@@ -16,7 +16,7 @@ import { toLogError } from '@/lib/utils/error';
 // creator or the owner may set, edit or remove them, checked when the modal
 // opens AND when it is submitted — the channel id rides through the client.
 
-const CHANNEL_ID = /^[CG][A-Z0-9]{2,}$/;
+const CHANNEL_ID = /^[CG][A-Z0-9]{2,}$/u;
 const metadataSchema = z.object({ channelId: z.string().regex(CHANNEL_ID) });
 const channelInfoSchema = z.object({
   channel: z.object({ creator: z.string().optional() }).optional(),

@@ -178,7 +178,9 @@ export function readConversationHistoryTool({
     const current = slack.decodeThreadId(currentThreadId);
     const named = Boolean(link || channelId || decodedThread);
     const range = Boolean(since?.trim() || until?.trim());
-    const author = from?.trim().replace(/^<@([A-Z0-9]+)(?:\|[^>]*)?>$/, '$1');
+    const author = from
+      ?.trim()
+      .replace(/^<@(?<userId>[A-Z0-9]+)(?:\|[^>]*)?>$/u, '$1');
     const resolvedChannelId =
       link?.channelId ||
       channelId ||

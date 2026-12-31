@@ -20,7 +20,7 @@ const statuses = new Map<
 >();
 
 function statusText(title: string): string {
-  const phase = title.replace(/\s+/g, ' ').trim();
+  const phase = title.replace(/\s+/gu, ' ').trim();
   const lowered = phase.charAt(0).toLowerCase() + phase.slice(1);
   const room = STATUS_MAX_CHARS - 'is …'.length;
   return `is ${lowered.length > room ? lowered.slice(0, room).trimEnd() : lowered}…`;

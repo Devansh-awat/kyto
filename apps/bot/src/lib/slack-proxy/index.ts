@@ -212,7 +212,7 @@ export async function handleSlackProxy(
     return json({ error: 'method_not_allowed', ok: false }, 405);
   }
   const auth = request.headers.get('authorization') ?? '';
-  const secret = auth.replace(/^Bearer\s+/i, '').trim();
+  const secret = auth.replace(/^Bearer\s+/iu, '').trim();
   const token = liveToken(secret);
   if (!token) {
     return json({ error: 'unauthorized', ok: false }, 401);

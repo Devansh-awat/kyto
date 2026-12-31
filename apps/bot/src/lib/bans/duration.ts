@@ -42,13 +42,13 @@ export function parseBanDuration(input: string): BanDuration | null {
   }
   // Every part must be <number><unit> with nothing else in it, so `1dave` is a
   // reason that happens to start with a digit rather than a duration.
-  if (!/^(\d+\s*[smhdw])+$/.test(text.replace(/\s+/g, ''))) {
+  if (!/^(?:\d+\s*[smhdw])+$/u.test(text.replace(/\s+/gu, ''))) {
     return null;
   }
   let total = 0;
   for (const [, amount, unit] of text
-    .replace(/\s+/g, '')
-    .matchAll(/(\d+)([smhdw])/g)) {
+    .replace(/\s+/gu, '')
+    .matchAll(/(?<amount>\d+)(?<unit>[smhdw])/gu)) {
     total += Number(amount) * (UNIT_MS[unit ?? ''] ?? 0);
   }
   if (total <= 0) {

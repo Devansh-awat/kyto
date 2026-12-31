@@ -59,10 +59,10 @@ const GRAPHQL_PATH = '/api/graphql';
 const UPLOADS_PREFIX = '/api/uploads/';
 // git smart HTTP, which lands at the host root: `<owner>/<repo>.git/info/refs`.
 const GIT_PATH =
-  /^\/([\w.-]+)\/([\w.-]+?)(?:\.git)?\/(info\/refs|git-upload-pack|git-receive-pack)$/;
+  /^\/(?<owner>[\w.-]+)\/(?<repo>[\w.-]+?)(?:\.git)?\/(?<service>info\/refs|git-upload-pack|git-receive-pack)$/u;
 
 const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
-const GIT_SERVICE = /^git-(?:upload|receive)-pack$/;
+const GIT_SERVICE = /^git-(?:upload|receive)-pack$/u;
 
 interface Principal {
   expiry: number;
@@ -126,13 +126,13 @@ function presentedSecret(request: Request): string | undefined {
   if (!header) {
     return;
   }
-  const basic = /^Basic\s+(\S+)$/i.exec(header);
+  const basic = /^Basic\s+(?<credentials>\S+)$/iu.exec(header);
   if (basic?.[1]) {
     const decoded = Buffer.from(basic[1], 'base64').toString('utf8');
     const password = decoded.slice(decoded.indexOf(':') + 1);
     return password || undefined;
   }
-  const bearer = /^(?:Bearer|token)\s+(\S+)$/i.exec(header);
+  const bearer = /^(?:Bearer|token)\s+(?<token>\S+)$/iu.exec(header);
   return bearer?.[1];
 }
 
@@ -176,7 +176,7 @@ function restTarget({
     second &&
     third &&
     fourth === 'forks' &&
-    !(body && /"organization"\s*:/.test(body))
+    !(body && /"organization"\s*:/u.test(body))
   ) {
     const repo = `${GITHUB_LOGIN}/${third}`.toLowerCase();
     return {
@@ -407,7 +407,7 @@ function gitTarget({
   return { creates: [], repos: [`${owner}/${repo}`], understood: true, write };
 }
 
-const INVITATION_PATH = /^user\/repository_invitations\/(\d+)$/;
+const INVITATION_PATH = /^user\/repository_invitations\/(?<id>\d+)$/u;
 const INVITATIONS_PER_PAGE = 100;
 const invitationListSchema = z.array(
   z.looseObject({

@@ -14,8 +14,8 @@ import { errorMessage } from '@/lib/utils/error';
 // `channel_not_found` — which reads like "that channel does not exist" and sent
 // a turn off trying six other tools to get at it. Recognising the id shape
 // answers correctly without an API call.
-const DM_CHANNEL_ID = /^D[A-Z0-9]+$/i;
-const GROUP_CHANNEL_ID = /^(G[A-Z0-9]+|mpdm-)/i;
+const DM_CHANNEL_ID = /^D[A-Z0-9]+$/iu;
+const GROUP_CHANNEL_ID = /^(?:G[A-Z0-9]+|mpdm-)/iu;
 
 const UNREACHABLE_CONVERSATION =
   "That is a DM or private conversation kyto's bot is not in, so this tool can't read it. readConversationHistory can: it reads such a conversation with the asking person's OWN connected Slack account, if they are in it (it links them to connect one otherwise). Failing that, searchSlack (`in:<@USERID>` or `in:<#CHANNEL>`) searches as the asker; only then ask them to paste the text.";
@@ -70,7 +70,7 @@ export async function assertReadableChannel(
       // A conversation kyto isn't in doesn't exist as far as the API is
       // concerned. Say what that actually means rather than passing
       // `channel_not_found` to the model.
-      if (/channel_not_found|not_in_channel/i.test(errorMessage(error))) {
+      if (/channel_not_found|not_in_channel/iu.test(errorMessage(error))) {
         throw new Error(
           `Kyto cannot see that conversation (${raw}). The bot can see every public channel, so this is most likely a PRIVATE channel (or a wrong id). Do not call it public or joinable. If it is a DM or a private channel kyto is not in, it is unreadable: ask for the content instead of retrying.`
         );

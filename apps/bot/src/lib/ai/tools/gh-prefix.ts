@@ -1,5 +1,5 @@
 const GH_SUBCOMMAND =
-  /^\s*(?:alias|api|attestation|auth|browse|cache|codespace|config|extension|gist|gpg-key|issue|label|org|pr|project|release|repo|ruleset|run|search|secret|ssh-key|status|variable|workflow)\s/;
+  /^\s*(?:alias|api|attestation|auth|browse|cache|codespace|config|extension|gist|gpg-key|issue|label|org|pr|project|release|repo|ruleset|run|search|secret|ssh-key|status|variable|workflow)\s/u;
 
 // Models drop the leading `gh` ("repo create …", "api -X POST …") and the
 // shell answered "repo: command not found" — read as a refusal, which sent
@@ -27,8 +27,8 @@ export function withGhPrefixes(command: string): string {
       continue;
     }
     if (commandStart && GH_SUBCOMMAND.test(command.slice(i))) {
-      out += `${command.slice(i).match(/^\s*/)?.[0] ?? ''}gh `;
-      i += command.slice(i).match(/^\s*/)?.[0].length ?? 0;
+      out += `${command.slice(i).match(/^\s*/u)?.[0] ?? ''}gh `;
+      i += command.slice(i).match(/^\s*/u)?.[0].length ?? 0;
       commandStart = false;
       continue;
     }

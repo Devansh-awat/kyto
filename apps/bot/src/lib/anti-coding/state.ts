@@ -27,7 +27,7 @@ function compact(value: unknown, max: number): string {
     typeof value === 'string'
       ? value
       : (JSON.stringify(value) ?? String(value));
-  const flat = text.replace(/\s+/g, ' ').trim();
+  const flat = text.replace(/\s+/gu, ' ').trim();
   return flat.length > max ? `${flat.slice(0, max)}…` : flat;
 }
 

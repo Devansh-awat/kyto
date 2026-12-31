@@ -90,15 +90,15 @@ const RUN_TIMEOUT_MS = 15 * 60 * 1000;
 const REPORT_TIMEOUT_MS = 3 * 60 * 1000;
 const postResultSchema = z.looseObject({ success: z.boolean().optional() });
 const postInputSchema = z.looseObject({ id: z.string() });
-const CONVERSATION_ID = /[CDG][A-Z0-9]{6,}/;
-const USER_ID = /[UW][A-Z0-9]{6,}/;
+const CONVERSATION_ID = /[CDG][A-Z0-9]{6,}/u;
+const USER_ID = /[UW][A-Z0-9]{6,}/u;
 const ACTION_PREVIEW_CHARS = 300;
 const MAX_ACTIONS = 40;
 const ERROR_PREVIEW_CHARS = 200;
 
 const preview = (value: unknown): string => {
   const text = typeof value === 'string' ? value : JSON.stringify(value);
-  return (text ?? '').replace(/\s+/g, ' ').slice(0, ACTION_PREVIEW_CHARS);
+  return (text ?? '').replace(/\s+/gu, ' ').slice(0, ACTION_PREVIEW_CHARS);
 };
 
 /**
@@ -266,7 +266,7 @@ async function runAgent(
       pickPreloadTools({ conversation: reminder.text }),
     ]);
     ({ close } = built);
-    const words = new Set(reminder.text.match(/[\w-]+/g) ?? []);
+    const words = new Set(reminder.text.match(/[\w-]+/gu) ?? []);
     built.preload([
       ...preload.tools,
       ...Object.keys(built.tools).filter((name) => words.has(name)),

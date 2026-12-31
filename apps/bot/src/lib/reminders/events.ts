@@ -87,6 +87,7 @@ export function patternMatches({
     return haystack.toLowerCase().includes(pattern.toLowerCase());
   }
   try {
+    // biome-ignore lint/style/useUnicodeRegex: people wrote these patterns; `u` rejects escapes they may use, and a saved reminder would stop firing.
     return new RegExp(pattern, 'i').test(haystack);
   } catch {
     return false;
@@ -250,8 +251,8 @@ export async function onSlackMessage(rawEvent: unknown): Promise<void> {
   if (threadTs && threadTs !== ts) {
     await onThreadReply({ channel, threadTs });
   }
-  const body = text.replace(/^\s*(?:<@[A-Z0-9]+>\s*)*/, '');
-  if (isIgnoredText(text) || /^!secret\b/i.test(body)) {
+  const body = text.replace(/^\s*(?:<@[A-Z0-9]+>\s*)*/u, '');
+  if (isIgnoredText(text) || /^!secret\b/iu.test(body)) {
     return;
   }
   const author = user ?? botId ?? 'unknown';

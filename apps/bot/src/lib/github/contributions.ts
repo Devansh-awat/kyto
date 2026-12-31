@@ -63,7 +63,7 @@ const TRACK_RECORD_MS = 90 * DAY_MS;
 /** How many unresolved PRs to re-check on GitHub per vetting. */
 const MAX_STATE_CHECKS = 10;
 /** Labels a maintainer uses to say "this is junk" — one stops kyto there. */
-const SPAM_LABEL = /^(?:spam|invalid|ai[- ]?slop|low[- ]?quality)$/i;
+const SPAM_LABEL = /^(?:spam|invalid|ai[- ]?slop|low[- ]?quality)$/iu;
 
 const GITHUB_TIMEOUT_MS = 15_000;
 const REVIEW_TIMEOUT_MS = 90_000;
@@ -431,7 +431,7 @@ function footer({
   kind: ContributionKind;
   userId: string;
 }): string {
-  const id = userId.replace(/[^A-Z0-9]/gi, '');
+  const id = userId.replace(/[^A-Z0-9]/giu, '');
   if (kind === 'comment') {
     return `\n\n<sub>— ${GITHUB_LOGIN}, an AI agent ([kyto](${KYTO_SOURCE})), requested by Slack user \`${id}\`</sub>`;
   }
@@ -566,8 +566,8 @@ export async function vetContribution({
       }
       // REST answers `"number": N`; gh's GraphQL mutation selects the URL.
       const number = Number(
-        /\/(?:pull|issues)\/(\d+)/.exec(answer)?.[1] ??
-          /"number"\s*:\s*(\d+)/.exec(answer)?.[1] ??
+        /\/(?:pull|issues)\/(?<number>\d+)/u.exec(answer)?.[1] ??
+          /"number"\s*:\s*(?<number>\d+)/u.exec(answer)?.[1] ??
           Number.NaN
       );
       await recordGithubContribution({

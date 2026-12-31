@@ -17,7 +17,7 @@ const JEV_TIMEOUT_MS = 3000;
 // wait for the whole turn to finish before their message gets its own.
 const ADDRESSED_THRESHOLD = 0.3;
 const MAX_STATE_CHARS = 6000;
-const MENTION = /<@([A-Z0-9]+)>/g;
+const MENTION = /<@(?<userId>[A-Z0-9]+)>/gu;
 
 const responseSchema = z.object({
   answers: z.object({

@@ -14,7 +14,8 @@ export type CloseTarget =
   | { kind: 'issue' | 'pr'; number: number; repo: string }
   | { kind: 'issue' | 'pr'; nodeId: string };
 
-const REST_CLOSE = /^repos\/([^/]+)\/([^/]+)\/(pulls|issues)\/(\d+)$/;
+const REST_CLOSE =
+  /^repos\/(?<owner>[^/]+)\/(?<repo>[^/]+)\/(?<kind>pulls|issues)\/(?<number>\d+)$/u;
 const restCloseBody = z.strictObject({
   state: z.literal('closed'),
   state_reason: z.string().optional(),
@@ -25,8 +26,8 @@ const CLOSE_MUTATIONS = new Map<string, 'issue' | 'pr'>([
   ['closePullRequest', 'pr'],
 ]);
 // The operation's own header (`mutation Name($input: X!)`) is not a field.
-const OPERATION_HEADER = /^\s*mutation\b\s*\w*\s*(\([^)]*\))?/;
-const FIELD_CALL = /(\w+)\s*\(/g;
+const OPERATION_HEADER = /^\s*mutation\b\s*\w*\s*(?:\([^)]*\))?/u;
+const FIELD_CALL = /(?<field>\w+)\s*\(/gu;
 const closeInput = z.strictObject({
   clientMutationId: z.string().optional(),
   issueId: z.string().optional(),
@@ -86,7 +87,7 @@ export function closeTarget({
   if (calls.length !== 1 || !kind) {
     return;
   }
-  if (!/\(\s*input\s*:\s*\$input\s*\)/.test(query)) {
+  if (!/\(\s*input\s*:\s*\$input\s*\)/u.test(query)) {
     return;
   }
   const { input } = graphql.data.variables;

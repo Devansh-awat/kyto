@@ -25,18 +25,18 @@ const MAX_TEXT_CHARS = 4000;
 // shape is the only handle; a deleted password stays deleted from here.
 // cspell:disable
 const TOKEN_SHAPES = [
-  /\bxox[a-z]-[A-Za-z0-9-]{10,}/g,
-  /\bgh[pousr]_[A-Za-z0-9]{20,}/g,
-  /\bgithub_pat_[A-Za-z0-9_]{20,}/g,
-  /\bsk-[A-Za-z0-9_-]{20,}/g,
-  /\bAKIA[A-Z0-9]{16}\b/g,
-  /\bAIza[A-Za-z0-9_-]{30,}/g,
-  /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g,
+  /\bxox[a-z]-[A-Za-z0-9-]{10,}/gu,
+  /\bgh[pousr]_[A-Za-z0-9]{20,}/gu,
+  /\bgithub_pat_[A-Za-z0-9_]{20,}/gu,
+  /\bsk-[A-Za-z0-9_-]{20,}/gu,
+  /\bAKIA[A-Z0-9]{16}\b/gu,
+  /\bAIza[A-Za-z0-9_-]{30,}/gu,
+  /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/gu,
 ];
 // cspell:enable
 
-const ADDRESSED_ONLY = /^(?:<>|&lt;&gt;)/;
-const LEADING_MENTIONS = /^\s*(?:<@[A-Z0-9][A-Z0-9._-]*(?:\|[^>]+)?>\s*)+/;
+const ADDRESSED_ONLY = /^(?:<>|&lt;&gt;)/u;
+const LEADING_MENTIONS = /^\s*(?:<@[A-Z0-9][A-Z0-9._-]*(?:\|[^>]+)?>\s*)+/u;
 
 const innerSchema = z.looseObject({
   bot_id: z.string().optional(),
@@ -86,7 +86,7 @@ export function keepable({
   text: string;
 }): boolean {
   const body = text.replace(LEADING_MENTIONS, '').trimStart();
-  if (isIgnoredText(text) || /^!secret\b/i.test(body)) {
+  if (isIgnoredText(text) || /^!secret\b/iu.test(body)) {
     return false;
   }
   const raw = text.trimStart();

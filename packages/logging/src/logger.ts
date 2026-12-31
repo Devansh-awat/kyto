@@ -98,7 +98,7 @@ export async function createLogger({
       const runId = new Date()
         .toISOString()
         .replace('T', '_')
-        .replace(/[:.]/g, '-')
+        .replace(/[:.]/gu, '-')
         .slice(0, 19);
       targets.unshift({
         target: 'pino/file',

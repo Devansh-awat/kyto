@@ -26,12 +26,12 @@ interface MessageFlags {
   showReasoning?: boolean;
 }
 
-const FLAG = /^--([a-z][a-z-]*)(?:=(\S*))?(?:\s+|$)/i;
-const NEXT_TOKEN = /^(\S+)(?:\s+|$)/;
-const MENTION = /^<@([UW][A-Z0-9]{6,})(?:\|[^>]+)?>(?:\s+|$)/;
-const FOCUS_OFF = /^(?:off|clear|none|stop)(?:\s+|$)/i;
+const FLAG = /^--(?<name>[a-z][a-z-]*)(?:=(?<value>\S*))?(?:\s+|$)/iu;
+const NEXT_TOKEN = /^(?<token>\S+)(?:\s+|$)/u;
+const MENTION = /^<@(?<userId>[UW][A-Z0-9]{6,})(?:\|[^>]+)?>(?:\s+|$)/u;
+const FOCUS_OFF = /^(?:off|clear|none|stop)(?:\s+|$)/iu;
 // Only on/off: "--show-reasoning no idea why" must keep its question.
-const SHOW_TOGGLE = /^(on|off)(?:\s+|$)/i;
+const SHOW_TOGGLE = /^(?<state>on|off)(?:\s+|$)/iu;
 
 export type ParsedFlags =
   { error: string; ok: false } | { flags: MessageFlags; ok: true };
@@ -42,11 +42,11 @@ export const SHARED_MODEL_NAMES = ['deepseek', 'glm'] as const;
 // opening the message: a value that reads like prose is prose.
 const TRAILING_MODEL = new RegExp(
   `^(?:${SHARED_MODEL_NAMES.join('|')}|default|random|reset|clear|off|[\\w.-]+\\/[\\w.:@-]+)$`,
-  'i'
+  'iu'
 );
 const TRAILING_REASONING =
-  /^(?:none|minimal|low|medium|high|xhigh|default|random|reset|clear|off)$/i;
-const FLAG_START = /(?:^|\s)--[a-z]/gi;
+  /^(?:none|minimal|low|medium|high|xhigh|default|random|reset|clear|off)$/iu;
+const FLAG_START = /(?:^|\s)--[a-z]/giu;
 
 /** Null when the message has no `--flag` at its start or ending a line. */
 export function parseFlags(body: string): ParsedFlags | null {
@@ -63,7 +63,7 @@ function trailingFlags(text: string): ParsedFlags | null {
   const lines = text.split('\n');
   let inFence = false;
   for (const [index, line] of lines.entries()) {
-    if (/^\s*(?:```|~~~)/.test(line)) {
+    if (/^\s*(?:```|~~~)/u.test(line)) {
       inFence = !inFence;
       continue;
     }
@@ -73,7 +73,7 @@ function trailingFlags(text: string): ParsedFlags | null {
     for (const match of line.matchAll(FLAG_START)) {
       const start = match.index + match[0].indexOf('--');
       // Inside inline code: an odd number of backticks before it.
-      if ((line.slice(0, start).match(/`/g)?.length ?? 0) % 2 === 1) {
+      if ((line.slice(0, start).match(/`/gu)?.length ?? 0) % 2 === 1) {
         continue;
       }
       const parsed = readFlags({ strict: true, text: line.slice(start) });
@@ -170,7 +170,7 @@ function readFlags({
   return { flags, ok: true };
 }
 
-const LEADING_MENTIONS = /^\s*(?:<@[A-Z0-9][A-Z0-9._-]*(?:\|[^>]+)?>\s*)*/;
+const LEADING_MENTIONS = /^\s*(?:<@[A-Z0-9][A-Z0-9._-]*(?:\|[^>]+)?>\s*)*/u;
 
 /**
  * The message as a model should read it: leading flags taken off, leading

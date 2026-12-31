@@ -14,25 +14,25 @@ export interface GraphqlTarget {
 // `repository(owner: "o", name: "n")` and the `{owner, name}` / `{repo}` shapes
 // GitHub's own GraphQL callers use. Anything else is refused rather than guessed.
 const GRAPHQL_REPOSITORY =
-  /repository\s*\(\s*owner\s*:\s*"([\w.-]+)"\s*,\s*name\s*:\s*"([\w.-]+)"/g;
+  /repository\s*\(\s*owner\s*:\s*"(?<owner>[\w.-]+)"\s*,\s*name\s*:\s*"(?<name>[\w.-]+)"/gu;
 
 // A GitHub GraphQL global node id, as it appears in a mutation's input
 // (`repositoryId`, `pullRequestId`, `subjectId`, …). Opaque by design, so the
 // only way to learn which repo one belongs to is to ask GitHub — see resolveNodes.
-const NODE_ID = /^[A-Za-z0-9+/_=-]{8,}$/;
+const NODE_ID = /^[A-Za-z0-9+/_=-]{8,}$/u;
 // The same, recognised by SHAPE rather than by the key it sits under: modern
 // cspell:disable-next-line
 // ids (`PR_kwDOAbc…`, `R_kgDO…`) and legacy base64 ones (`MDExOlB1bGxSZXF1ZXN0…`,
 // which decode to `011:PullRequest123`). Needed because an id can sit under any
 // key (`labelIds`, `nodeIds`) or inline in the query text.
-const MODERN_NODE_ID = /^[A-Z][A-Za-z]{0,7}_k[A-Za-z][A-Za-z0-9_-]{6,}$/;
-const LEGACY_NODE_ID = /^\d{2,3}:[A-Za-z]+\d/;
+const MODERN_NODE_ID = /^[A-Z][A-Za-z]{0,7}_k[A-Za-z][A-Za-z0-9_-]{6,}$/u;
+const LEGACY_NODE_ID = /^\d{2,3}:[A-Za-z]+\d/u;
 
 export function looksLikeNodeId(value: string): boolean {
   if (MODERN_NODE_ID.test(value)) {
     return true;
   }
-  if (!/^[A-Za-z0-9+/]{12,}={0,2}$/.test(value)) {
+  if (!/^[A-Za-z0-9+/]{12,}={0,2}$/u.test(value)) {
     return false;
   }
   return LEGACY_NODE_ID.test(Buffer.from(value, 'base64').toString('latin1'));
@@ -63,10 +63,10 @@ function collectNodeIds(value: unknown, into: Set<string>, key = ''): void {
   if (typeof value === 'string') {
     // A git object id (`expectedHeadOid`) and the caller's own correlation id
     // end in "id" too, but are not nodes — resolving them would refuse a merge.
-    const notANode = /oid$/i.test(key) || key === 'clientMutationId';
+    const notANode = /oid$/iu.test(key) || key === 'clientMutationId';
     if (
       !notANode &&
-      ((/ids?$/i.test(key) && NODE_ID.test(value)) || looksLikeNodeId(value))
+      ((/ids?$/iu.test(key) && NODE_ID.test(value)) || looksLikeNodeId(value))
     ) {
       into.add(value);
     }
@@ -92,7 +92,7 @@ function collectNamesWithOwner(
   key = ''
 ): void {
   if (typeof value === 'string') {
-    if (/nameWithOwner$/i.test(key)) {
+    if (/nameWithOwner$/iu.test(key)) {
       into.add(value);
     }
     return;
@@ -104,9 +104,9 @@ function collectNamesWithOwner(
   }
 }
 
-const REPO_PART = /^[\w.-]+$/;
-const QUERY_STRING_LITERAL = /"((?:[^"\\]|\\.)*)"/g;
-const QUERY_NAME_WITH_OWNER = /nameWithOwner\s*:\s*"([^"]*)"/gi;
+const REPO_PART = /^[\w.-]+$/u;
+const QUERY_STRING_LITERAL = /"(?<value>(?:[^"\\]|\\.)*)"/gu;
+const QUERY_NAME_WITH_OWNER = /nameWithOwner\s*:\s*"(?<fullName>[^"]*)"/giu;
 
 const createRepositoryInput = z.object({
   name: z.string(),
@@ -139,7 +139,7 @@ export async function graphqlTarget({
   } catch {
     return refused;
   }
-  const write = /(^|\W)mutation(\W|$)/.test(query);
+  const write = /(?:^|\W)mutation(?:\W|$)/u.test(query);
   if (!write) {
     return { creates: [], repos: [], understood: true, write: false };
   }
@@ -186,7 +186,7 @@ export async function graphqlTarget({
   // name a repository". Only the `$input` variable shape gh uses; an inline
   // input the guard can't read stays refused.
   const creates: string[] = [];
-  if (/\bcreateRepository\s*\(/.test(query)) {
+  if (/\bcreateRepository\s*\(/u.test(query)) {
     const input = createRepositoryInput.safeParse(variables.input);
     if (!(input.success && query.includes('$input'))) {
       return refused;
@@ -205,7 +205,7 @@ export async function graphqlTarget({
     const parts = repo.split('/');
     if (
       parts.length !== 2 ||
-      !parts.every((part) => REPO_PART.test(part) && !/^\.+$/.test(part))
+      !parts.every((part) => REPO_PART.test(part) && !/^\.+$/u.test(part))
     ) {
       return refused;
     }

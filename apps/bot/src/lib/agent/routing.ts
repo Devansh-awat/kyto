@@ -86,7 +86,7 @@ export function buildFallbackQueue(
  * ID`, a 400): when Hack Club dropped mercury on 2026-11-08, every mercury
  * thread skipped haiku and luna and landed on Gemini's free tier.
  */
-const INVALID_MODEL_TEXT = /is not a valid model id/i;
+const INVALID_MODEL_TEXT = /is not a valid model id/iu;
 
 export function condemnsHackclub({
   status,

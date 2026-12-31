@@ -106,26 +106,26 @@ export interface McpToolShape {
 
 // "Requires read:sensitive ability." / "requires the `deploy` scope"
 const STATED_ABILITY =
-  /requires?\s+(?:the\s+)?[`'"]?([a-z][\w:.*-]*)[`'"]?\s+(?:abilit(?:y|ies)|scopes?|permissions?)/i;
-const SENSITIVE_ABILITY = /sensitive/i;
+  /requires?\s+(?:the\s+)?[`'"]?(?<ability>[a-z][\w:.*-]*)[`'"]?\s+(?:abilit(?:y|ies)|scopes?|permissions?)/iu;
+const SENSITIVE_ABILITY = /sensitive/iu;
 const WRITE_ABILITY =
-  /^(?:deploy|write|root|admin|manage|owner|delete|full)(?:[:_-]|$)/i;
-const READ_ABILITY = /^read(?:[:_-]|$)/i;
+  /^(?:deploy|write|root|admin|manage|owner|delete|full)(?:[:_-]|$)/iu;
+const READ_ABILITY = /^read(?:[:_-]|$)/iu;
 
 const WRITE_NAME =
-  /^(?:create|update|delete|remove|destroy|add|set|put|patch|post|write|edit|modify|deploy|redeploy|restart|reboot|start|stop|kill|cancel|control|execute|exec|run|trigger|send|upload|move|rename|clear|reset|revoke|rotate|enable|disable|install|uninstall|apply|purge|sync|import|invite|assign|grant|approve|merge|close|open|publish|unpublish)(?:[_.-]|$)/i;
+  /^(?:create|update|delete|remove|destroy|add|set|put|patch|post|write|edit|modify|deploy|redeploy|restart|reboot|start|stop|kill|cancel|control|execute|exec|run|trigger|send|upload|move|rename|clear|reset|revoke|rotate|enable|disable|install|uninstall|apply|purge|sync|import|invite|assign|grant|approve|merge|close|open|publish|unpublish)(?:[_.-]|$)/iu;
 
 // Reads that can hand back a credential. Logs and environment variables are the
 // two that bite: `get_logs` on Coolify says its output is "best-effort redacted
 // (not a guarantee)", which is not a guarantee at all.
 const SENSITIVE_NAME =
-  /(?:^|[_.-])(?:logs?|secrets?|credentials?|passwords?|envs?|env_vars?|environment|environment_variables?|private_keys?|api_keys?|access_keys?|tokens?|certificates?)(?:$|[_.-])/i;
+  /(?:^|[_.-])(?:logs?|secrets?|credentials?|passwords?|envs?|env_vars?|environment|environment_variables?|private_keys?|api_keys?|access_keys?|tokens?|certificates?)(?:$|[_.-])/iu;
 
 const READ_NAME =
-  /^(?:get|list|read|fetch|search|find|show|describe|query|count|view|check|inspect|lookup|resolve|browse|stat|summarize|export)(?:[_.-]|$)/i;
+  /^(?:get|list|read|fetch|search|find|show|describe|query|count|view|check|inspect|lookup|resolve|browse|stat|summarize|export)(?:[_.-]|$)/iu;
 // Self-describing endpoints that carry no verb at all (`coolify_help`).
 const READ_WORD =
-  /(?:^|[_.-])(?:help|docs?|documentation|info|about|version|ping|schema|status|capabilities)(?:$|[_.-])/i;
+  /(?:^|[_.-])(?:help|docs?|documentation|info|about|version|ping|schema|status|capabilities)(?:$|[_.-])/iu;
 
 function statedAbility(description: string | undefined): string | undefined {
   return description?.match(STATED_ABILITY)?.[1];
@@ -238,7 +238,7 @@ export function parseToolOverrides(text: string | undefined): {
     if (!line || line.startsWith('#')) {
       continue;
     }
-    const match = line.match(/^([\w.-]+)\s*[:=]?\s*(\S+)$/);
+    const match = line.match(/^(?<name>[\w.-]+)\s*[:=]?\s*(?<mode>\S+)$/u);
     const tool = match?.[1];
     const value = match?.[2];
     if (!(tool && value)) {

@@ -8,12 +8,12 @@
 // to "skip the first step" gets a reply containing the word, and that must post
 // normally — so this deliberately does NOT strip a trailing `skip` off real prose.
 const BARE_SKIP =
-  /^\s*(?:`{1,3})?\s*skip(?:\s*\(\s*\))?\s*[.!]?\s*(?:`{1,3})?\s*$/i;
+  /^\s*(?:`{1,3})?\s*skip(?:\s*\(\s*\))?\s*[.!]?\s*(?:`{1,3})?\s*$/iu;
 // "skip, just a thanks." (#59): the token, punctuation, then the reason on the
 // same line. Only for a reply that ran no tool, so a real "skip: the first two
 // files are generated" at the end of some work still posts.
-const SKIP_WITH_REASON = /^\s*skip(?:\s*[,:;]|\s+[-–—])\s[^\n]{1,100}$/i;
-const SKIP_START = /^\s*(?:`{1,3})?\s*s(?:k(?:i(?:p.*)?)?)?$/is;
+const SKIP_WITH_REASON = /^\s*skip(?:\s*[,:;]|\s+[-–—])\s[^\n]{1,100}$/iu;
+const SKIP_START = /^\s*(?:`{1,3})?\s*s(?:k(?:i(?:p.*)?)?)?$/isu;
 // The longest text either pattern accepts, with room for the whitespace.
 const MAX_SKIP_CHARS = 120;
 
@@ -38,6 +38,6 @@ export function couldBeSkipText(text: string): boolean {
   return (
     trimmed.length <= MAX_SKIP_CHARS &&
     !trimmed.includes('\n') &&
-    (/^`{0,3}$/.test(trimmed) || SKIP_START.test(trimmed))
+    (/^`{0,3}$/u.test(trimmed) || SKIP_START.test(trimmed))
   );
 }

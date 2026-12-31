@@ -20,7 +20,7 @@ import { formatBanDuration, parseBanDuration } from './duration';
 // Slack ids, either as a real `<@U…>` mention or pasted bare — same shape the
 // other commands accept.
 const MENTIONED_USER =
-  /<@([UW][A-Z0-9]{6,})(?:\|[^>]+)?>|\b([UW][A-Z0-9]{6,})\b/;
+  /<@(?<mentioned>[UW][A-Z0-9]{6,})(?:\|[^>]+)?>|\b(?<bare>[UW][A-Z0-9]{6,})\b/u;
 
 // The ban list is read on EVERY message, and it is almost always empty. One
 // query per window instead of one per message; a ban applies within this.
@@ -118,7 +118,7 @@ async function applyBan({
   }
   // Everything after the mention: `<duration> <reason…>`.
   const rest = args.slice(args.indexOf(match) + match.length).trim();
-  const [first = '', ...restWords] = rest.split(/\s+/);
+  const [first = '', ...restWords] = rest.split(/\s+/u);
   const duration = parseBanDuration(first);
   if (!duration) {
     return `\`${first || '(nothing)'}\` isn't a length of time. Try \`ban <@${target}> 1d being a nuisance\` — 30m, 2h, 1d, 1w or \`forever\`.`;

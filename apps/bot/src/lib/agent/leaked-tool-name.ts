@@ -13,7 +13,7 @@ let trailingName: RegExp | undefined;
 /** Called with each turn's tool names; only camelCase ones can be stripped. */
 export function noteToolNames(names: Iterable<string>): void {
   for (const name of names) {
-    if (/^[a-z]+[A-Z][A-Za-z]*$/.test(name) && !known.has(name)) {
+    if (/^[a-z]+[A-Z][A-Za-z]*$/u.test(name) && !known.has(name)) {
       known.add(name);
       trailingName = undefined;
     }
@@ -22,7 +22,8 @@ export function noteToolNames(names: Iterable<string>): void {
 
 export function stripLeakedToolName(text: string): string {
   trailingName ??= new RegExp(
-    `(?:(?:^|\\n)[ \\t]*|(?<=[.!?)\\]]))\`?(?:${[...known].join('|')})\`?\\s*$`
+    `(?:(?:^|\\n)[ \\t]*|(?<=[.!?)\\]]))\`?(?:${[...known].join('|')})\`?\\s*$`,
+    'u'
   );
   return text.replace(trailingName, '');
 }

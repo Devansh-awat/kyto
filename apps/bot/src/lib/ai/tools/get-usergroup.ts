@@ -6,7 +6,7 @@ import { errorMessage } from '@/lib/utils/error';
 const MAX_MEMBERS = 200;
 const LIST_TTL_MS = 10 * 60 * 1000;
 const NEAR_MATCHES = 10;
-const GROUP_ID = /\b(S[A-Z0-9]{8,})\b/;
+const GROUP_ID = /\b(?<groupId>S[A-Z0-9]{8,})\b/u;
 
 const groupSchema = z.looseObject({
   description: z.string().optional(),
@@ -32,7 +32,7 @@ async function usergroups(): Promise<Usergroup[]> {
 }
 
 const plain = (text: string | undefined): string =>
-  (text ?? '').toLowerCase().replace(/^@/, '').trim();
+  (text ?? '').toLowerCase().replace(/^@/u, '').trim();
 
 /** A Slack user group (a ping group like @fraud-squad) and who is in it (#422). */
 export function getUsergroupTool() {

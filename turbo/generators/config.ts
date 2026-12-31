@@ -7,7 +7,7 @@ interface PackageJson {
   name: string;
 }
 
-const REPO_PREFIX_REGEX = /^@repo\//;
+const REPO_PREFIX_REGEX = /^@repo\//u;
 
 export default function generator(plop: PlopTypes.NodePlopAPI): void {
   plop.setGenerator('package', {

@@ -39,7 +39,7 @@ const MIN_CHUNK = 280;
 const SOFT_FLUSH = 900;
 const IDLE_MS = 1500;
 const FENCE_REOPEN_PADDING = 3;
-const TABLE_SEPARATOR = /^\|?[\s:|-]*-{2,}[\s:|-]*$/;
+const TABLE_SEPARATOR = /^\|?[\s:|-]*-{2,}[\s:|-]*$/u;
 
 const slackErrorSchema = z.looseObject({
   data: z.looseObject({ error: z.string().optional() }).optional(),
@@ -268,7 +268,7 @@ export function createReply({
       // A message never opens on blank lines (the model's "\n" between tool
       // calls ends up here).
       if (!streamed) {
-        text = text.replace(/^\s*\n/, '');
+        text = text.replace(/^\s*\n/u, '');
         if (reopenFence !== null) {
           text = `\`\`\`${reopenFence}\n${text}`;
           reopenFence = null;
@@ -323,7 +323,7 @@ function cutChunk({ index, text }: { index: number; text: string }): {
   remainder: string;
 } {
   const raw = text.slice(0, index);
-  let remainder = text.slice(index).replace(/^\n+/, '');
+  let remainder = text.slice(index).replace(/^\n+/u, '');
   if (!remainder) {
     return { chunk: raw, remainder: '' };
   }
@@ -336,7 +336,7 @@ function cutChunk({ index, text }: { index: number; text: string }): {
     };
   }
   remainder = `\`\`\`${fence}\n${remainder}`;
-  return { chunk: `${raw.replace(/\s+$/, '')}\n\`\`\``, remainder };
+  return { chunk: `${raw.replace(/\s+$/u, '')}\n\`\`\``, remainder };
 }
 
 function hardCut(text: string): number {
@@ -352,7 +352,7 @@ function hardCut(text: string): number {
 function openFence(text: string): string | null {
   let open: string | null = null;
   for (const line of text.split('\n')) {
-    const match = /^\s*(?:```|~~~)(.*)$/.exec(line);
+    const match = /^\s*(?:```|~~~)(?<rest>.*)$/u.exec(line);
     if (match) {
       open = open === null ? (match[1] ?? '').trim() : null;
     }
@@ -369,7 +369,7 @@ function continuedTableHeader({
   chunk: string;
   remainder: string;
 }): string | null {
-  const lines = chunk.replace(/\n+$/, '').split('\n');
+  const lines = chunk.replace(/\n+$/u, '').split('\n');
   const lastLine = lines.at(-1) ?? '';
   const nextLine = remainder.split('\n')[0] ?? '';
   if (!(looksLikeTableRow(lastLine) && looksLikeTableRow(nextLine))) {

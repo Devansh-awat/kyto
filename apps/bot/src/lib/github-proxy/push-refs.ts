@@ -6,7 +6,7 @@
 /** Peek at most this much before giving up on finding the command list. */
 const MAX_PEEK_BYTES = 64 * 1024;
 
-const COMMAND = /^[0-9a-f]{40,64} [0-9a-f]{40,64} (refs\/\S+)$/;
+const COMMAND = /^[0-9a-f]{40,64} [0-9a-f]{40,64} (?<ref>refs\/\S+)$/u;
 
 /**
  * The refs, `undefined` while the command list isn't complete yet, or null when
@@ -36,7 +36,7 @@ export function parsePushCommands(
     const line = buffer
       .toString('utf8', offset + 4, offset + size)
       .split('\0')[0]
-      ?.replace(/\n$/, '');
+      ?.replace(/\n$/u, '');
     offset += size;
     if (line?.startsWith('shallow ')) {
       continue;
@@ -87,7 +87,10 @@ export function pushRefusalBody({
   if (!(reports && refs.length > 0)) {
     return;
   }
-  const text = reason.replaceAll(/\s+/g, ' ').trim().slice(0, MAX_REASON_CHARS);
+  const text = reason
+    .replaceAll(/\s+/gu, ' ')
+    .trim()
+    .slice(0, MAX_REASON_CHARS);
   const sideBand = capabilities.has('side-band-64k');
   const report = Buffer.concat([
     pktLine(Buffer.from('unpack ok\n')),

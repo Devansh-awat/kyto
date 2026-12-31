@@ -38,7 +38,7 @@ const asUserApprovalSchema = z.enum(['always', 'ask', 'next']);
 const unitSchema = z.enum(
   Object.keys(EVERY_UNITS) as [EveryUnit, ...EveryUnit[]]
 );
-const TIME = /^(\d{2}):(\d{2})$/;
+const TIME = /^(?<hour>\d{2}):(?<minute>\d{2})$/u;
 const userTzSchema = z.object({
   user: z.object({ tz: z.string().optional() }).optional(),
 });

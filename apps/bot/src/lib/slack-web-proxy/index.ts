@@ -34,9 +34,9 @@ import { toLogError } from '@/lib/utils/error';
 const DUMMY_SLACK_TOKEN = 'xoxc-kyto-sandbox-session-placeholder';
 
 const UPSTREAM_TIMEOUT_MS = 60_000;
-const SLACK_HOST = /^(?:[a-z0-9-]+\.)*slack\.com$/;
+const SLACK_HOST = /^(?:[a-z0-9-]+\.)*slack\.com$/u;
 const SESSION_COOKIES = new Set(['d', 'd-s']);
-const TEXT_TYPE = /json|text|javascript|xml|x-www-form-urlencoded/i;
+const TEXT_TYPE = /json|text|javascript|xml|x-www-form-urlencoded/iu;
 // Headers that describe the bytes as they crossed the wire; `fetch` has already
 // decoded the body, so passing these on would make the browser decode it twice.
 const HOP_HEADERS = new Set([
@@ -48,7 +48,7 @@ const HOP_HEADERS = new Set([
 ]);
 
 const SIGN_OUT_METHODS = new Set(['auth.revoke', 'auth.signout']);
-const SIGN_OUT_PAGE = /^\/signout\b/i;
+const SIGN_OUT_PAGE = /^\/signout\b/iu;
 
 const execFileAsync = promisify(execFile);
 
@@ -103,7 +103,7 @@ function sessionCookie(): string | undefined {
 // on 2026-10-14), each one a popup the model read as part of the task, or
 // that covered the button it was about to click.
 const TIP_PREF =
-  /^(seen_|has_seen_)|_seen$|dismissed|clicked_through|^no_\w+_banner$|^welcome_message_hidden$/;
+  /^(?:seen_|has_seen_)|_seen$|dismissed|clicked_through|^no_\w+_banner$|^welcome_message_hidden$/u;
 const TIP_PREFS_TIMEOUT_MS = 5000;
 
 /**

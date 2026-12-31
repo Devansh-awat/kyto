@@ -29,7 +29,7 @@ const CHAT_URL = 'https://ai.hackclub.com/proxy/v1/chat/completions';
 const MAX_INPUT_IMAGES = 4;
 const MAX_INPUT_BYTES = 8 * 1024 * 1024;
 
-const DATA_URI = /^data:([^;,]+);base64,(.+)$/s;
+const DATA_URI = /^data:(?<mediaType>[^;,]+);base64,(?<data>.+)$/su;
 
 // Detect the media type from the decoded bytes' magic number so Slack shows the
 // right file type (this endpoint returns JPEG, but don't hard-code it).

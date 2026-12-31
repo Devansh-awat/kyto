@@ -103,7 +103,7 @@ export function kevintonTools({
     try {
       if (action === 'search') {
         const q = encodeURIComponent(
-          `repo:${REPO} is:issue ${(query ?? '').replace(/[^\w\s.-]/g, ' ')}`
+          `repo:${REPO} is:issue ${(query ?? '').replace(/[^\w\s.-]/gu, ' ')}`
         );
         const result = searchSchema.parse(
           await github(`/search/issues?q=${q}&per_page=10`)
@@ -216,7 +216,7 @@ export function kevintonTools({
             // writes it itself; without this they read "[kevinton] [kevinton]".
             title:
               TITLE_PREFIX +
-              publicText(title).replace(/^(\s*\[kevinton\]\s*)+/i, ''),
+              publicText(title).replace(/^(?:\s*\[kevinton\]\s*)+/iu, ''),
           },
           method: 'POST',
         })

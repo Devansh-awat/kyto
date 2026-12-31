@@ -155,7 +155,7 @@ async function writeStatusLine({
         tools: {},
       });
       const text = (await result.text).trim().split('\n')[0]?.trim() ?? '';
-      if (text.replace(/\W/g, '') === QUIET) {
+      if (text.replace(/\W/gu, '') === QUIET) {
         return;
       }
       if (text) {

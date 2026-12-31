@@ -41,7 +41,7 @@ const CARRIED_RESULT_MAX = 8000;
 // one pathological call or turn: the same 60k per result a restart checkpoint
 // keeps, and a turn total well inside the model's window.
 const EMAIL_RESULT =
-  /^(?:checkInbox|readEmail|replyEmail|sendEmail|mcp_agentmail)/;
+  /^(?:checkInbox|readEmail|replyEmail|sendEmail|mcp_agentmail)/u;
 const OBSERVATION_OUTPUT_MAX = 60_000;
 const OBSERVATION_INPUT_MAX = 20_000;
 export const OBSERVATION_TURN_MAX = 600_000;
@@ -298,7 +298,7 @@ const PRIVATE_TOOLS = new Set([
 // D or G (with a digit, so a shouted word like DEPRECATED isn't one), or
 // Slack's own privacy flags.
 const PRIVATE_CONVERSATION =
-  /"(?:is_private|isPrivate|is_im|is_mpim)"\s*:\s*true|\b[DG](?=[A-Z0-9]*\d)[A-Z0-9]{8,}\b/;
+  /"(?:is_private|isPrivate|is_im|is_mpim)"\s*:\s*true|\b[DG](?=[A-Z0-9]*\d)[A-Z0-9]{8,}\b/u;
 
 /** A tool that always reads with the asker's own access. */
 export function readsPrivately(toolName: string): boolean {

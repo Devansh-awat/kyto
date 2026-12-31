@@ -259,7 +259,7 @@ export interface EffortPicks {
 
 // A canvas link (`…slack.com/docs/T…/F…`) or "canvas … F0…" by id.
 const CANVAS_REFERENCE =
-  /\/docs\/T[A-Z0-9]+\/F[A-Z0-9]+|\bcanvas\b[^\n]{0,40}\bF[A-Z0-9]{8,}/i;
+  /\/docs\/T[A-Z0-9]+\/F[A-Z0-9]+|\bcanvas\b[^\n]{0,40}\bF[A-Z0-9]{8,}/iu;
 // How far back a canvas reference still means "this turn is about it".
 const LINKED_WINDOW_CHARS = 4000;
 

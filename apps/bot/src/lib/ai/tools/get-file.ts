@@ -11,14 +11,14 @@ import { askerSlackToken, slackAuthorizeUrl } from '@/lib/slack-oauth';
 import { errorMessage } from '@/lib/utils/error';
 import { sanitizeFilename } from '@/lib/utils/sanitize';
 
-const SLACK_FILE_ID = /(F[A-Z0-9]{6,})/;
+const SLACK_FILE_ID = /(?<fileId>F[A-Z0-9]{6,})/u;
 // Nothing here had a deadline, so one stalled download hung until the 5-min
 // watchdog — and then hung again on every fallback model (#40).
 const DOWNLOAD_TIMEOUT_MS = 90_000;
 // The whole body is buffered on kyto's host before it goes to the sandbox.
 const MAX_FILE_BYTES = 200 * 1024 * 1024;
 
-const NOT_VISIBLE = /file_not_found|not_visible|access_denied|missing_scope/;
+const NOT_VISIBLE = /file_not_found|not_visible|access_denied|missing_scope/u;
 const LOOKUP_TIMEOUT_MS = 30_000;
 
 type FileInfo = NonNullable<

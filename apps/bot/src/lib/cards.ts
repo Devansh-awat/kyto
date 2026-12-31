@@ -415,7 +415,7 @@ export function createCardExtractor(): {
 
   const push = (text: string): string => {
     let out = '';
-    for (const piece of text.split(/(\n)/)) {
+    for (const piece of text.split(/(?<newline>\n)/u)) {
       if (piece === '') {
         continue;
       }

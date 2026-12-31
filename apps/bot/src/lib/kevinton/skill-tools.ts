@@ -23,7 +23,7 @@ const MAX_CHANGES = 4;
 const MAX_NOTES_CHARS = 16_000;
 const DOUBT = 0.5;
 const JUDGE_TIMEOUT_MS = 45_000;
-const PERSON = /\b[UW][A-Z0-9]{8,}\b|[\w.+-]+@[\w-]+\.\w+/;
+const PERSON = /\b[UW][A-Z0-9]{8,}\b|[\w.+-]+@[\w-]+\.\w+/u;
 
 const QUESTIONS = {
   orders:

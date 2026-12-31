@@ -80,7 +80,7 @@ async function seedAttachment({
 // Images the model can be shown directly. Capped so a giant upload doesn't blow
 // up the request; the file is still on disk for the model to process in code.
 const MAX_VISION_BYTES = 8 * 1024 * 1024;
-const VISION_MIME = /^image\/(png|jpe?g|webp|gif)$/i;
+const VISION_MIME = /^image\/(?:png|jpe?g|webp|gif)$/iu;
 const MAX_SEED_BYTES = 100 * 1024 * 1024;
 
 /**

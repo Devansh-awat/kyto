@@ -9,9 +9,9 @@ const AWAIT_MS = 30 * 60 * 1000;
 const MAX_AWAITED = 1000;
 // The question is at the end, but a source line or an emoji may follow it.
 const TAIL_CHARS = 400;
-const QUESTION = /\?(?=[\s*_~`")\]]|$)/;
-const LINK = /https?:\/\/\S+/g;
-const USER_MENTION = /<@([A-Z0-9]+)(?:\|[^>]*)?>/g;
+const QUESTION = /\?(?=[\s*_~`")\]]|$)/u;
+const LINK = /https?:\/\/\S+/gu;
+const USER_MENTION = /<@(?<userId>[A-Z0-9]+)(?:\|[^>]*)?>/gu;
 
 const awaited = new Map<string, number>();
 const keyOf = ({

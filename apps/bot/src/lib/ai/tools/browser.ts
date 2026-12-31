@@ -52,7 +52,7 @@ const RESET_COMMAND = [
 // opened one for a captcha it was asked to click, before the owner pointed it
 // at slackBrowser (#101). Slack's public pages (help, api docs) stay open.
 const SLACK_WORKSPACE_URL =
-  /\b(?:[\w-]+\.)?slack\.com\/(?:client|archives)\b|\bapp\.slack\.com\b/i;
+  /\b(?:[\w-]+\.)?slack\.com\/(?:client|archives)\b|\bapp\.slack\.com\b/iu;
 
 /**
  * `command` is shell text, so `fill @e9 "x" && click @e8` ran `click` as a
@@ -109,11 +109,11 @@ function keepEvalQuotes(segment: string): string {
     return segment;
   }
   return segment.replace(
-    /"eval\s+(?!-)((?:[^"\\]|\\.)*)"/g,
+    /"eval\s+(?!-)(?<script>(?:[^"\\]|\\.)*)"/gu,
     (match, script: string) =>
-      /(?<!\\)[$`]/.test(script)
+      /(?<!\\)[$`]/u.test(script)
         ? match
-        : `"eval -b ${Buffer.from(script.replace(/\\(["\\$`])/g, '$1')).toString('base64')}"`
+        : `"eval -b ${Buffer.from(script.replace(/\\(?<escaped>["\\$`])/gu, '$1')).toString('base64')}"`
   );
 }
 
@@ -122,19 +122,19 @@ function keepEvalQuotes(segment: string): string {
  * `record stop` threw away the whole video (#236).
  */
 function withRecordingRate(segment: string): string {
-  return /^record\s+(?:re)?start\b/.test(segment) && !segment.includes('--fps')
+  return /^record\s+(?:re)?start\b/u.test(segment) && !segment.includes('--fps')
     ? `${segment} --fps ${RECORDING_FPS}`
     : segment;
 }
 
 const RECORDING_FPS = 8;
-const RECORD_PATH = /\brecord\s+(?:re)?start\s+("[^"]+"|'[^']+'|\S+)/;
+const RECORD_PATH = /\brecord\s+(?:re)?start\s+(?<path>"[^"]+"|'[^']+'|\S+)/u;
 const UNKNOWN_REF_HINT =
   'An element ref is stale: the page changed since the last snapshot. `freshSnapshot` is the page now; use its refs.';
 // `close --all` ended agent-browser's session and left Chromium holding ~400 MB
 // of a 1 GB sandbox, so the script that ran next was killed (#405). The brackets
 // keep the pattern from matching this shell's own command line.
-const CLOSES_BROWSER = /^(?:close|quit|exit)\b.*--all\b/;
+const CLOSES_BROWSER = /^(?:close|quit|exit)\b.*--all\b/u;
 const STOP_CHROMIUM = `pkill -TERM -f -- '--remote-debugging-port=[${String(CDP_PORT).charAt(0)}]${String(CDP_PORT).slice(1)}'; true`;
 // After this many failed rounds in a turn the check has won: one loop ran 111
 // minutes and 350 commands without passing (#213).
@@ -409,7 +409,7 @@ export function browserTools({
         };
       }
       // NEXT and SKIP move through the screens of one round; VERIFY ends it.
-      const failed = /verify|submit|check/i.test(state.submitted ?? '');
+      const failed = /verify|submit|check/iu.test(state.submitted ?? '');
       failedCaptchaRounds += failed ? 1 : 0;
       if (failedCaptchaRounds >= MAX_CAPTCHA_ROUNDS) {
         logger.info(
@@ -419,7 +419,7 @@ export function browserTools({
         return {
           ...stopped,
           error: stopped.error.replace(
-            /^Stopped: \d+/,
+            /^Stopped: \d+/u,
             `Stopped: ${failedCaptchaRounds}`
           ),
         };
@@ -434,7 +434,7 @@ export function browserTools({
         });
       }
       let note = 'The numbered grid is on your next step.';
-      if (/^drag\b/i.test(state.prompt ?? '')) {
+      if (/^drag\b/iu.test(state.prompt ?? '')) {
         note =
           'This one wants a drag, which this tool cannot do: `submit: true` with no tiles presses SKIP for another kind. The picture is on your next step.';
       } else if (state.cells) {
@@ -532,17 +532,17 @@ export function browserTools({
       if (CLOSES_BROWSER.test(command.trim())) {
         await context.session.run({ command: STOP_CHROMIUM });
       }
-      const staleRef = /unknown ref/i.test(result.stdout + result.stderr);
+      const staleRef = /unknown ref/iu.test(result.stdout + result.stderr);
       const snapshot = staleRef
         ? await context.session.run({
             command: `timeout ${ACTION_TIMEOUT_MS / 1000} agent-browser snapshot -i`,
           })
         : undefined;
       recordingPath =
-        RECORD_PATH.exec(command)?.[1]?.replace(/^["']|["']$/g, '') ??
+        RECORD_PATH.exec(command)?.[1]?.replace(/^["']|["']$/gu, '') ??
         recordingPath;
       const lostRecording =
-        result.exitCode !== 0 && /\brecord\s+stop\b/.test(command)
+        result.exitCode !== 0 && /\brecord\s+stop\b/u.test(command)
           ? await partialRecording(context)
           : undefined;
       return {

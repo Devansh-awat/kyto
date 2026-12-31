@@ -55,7 +55,7 @@ const CONTEXT_BAR_ICONS = [
 const MAX_CONTEXT_BAR_ITEMS = 5;
 const MAX_COMMANDS = 10;
 const MAX_TITLE_CHARS = 200;
-const CHANNEL_ID = z.string().regex(/^[CG][A-Z0-9]+$/);
+const CHANNEL_ID = z.string().regex(/^[CG][A-Z0-9]+$/u);
 
 /** What each split tool hands the one implementation below. */
 interface CodeChannelInput {
@@ -674,7 +674,7 @@ export function codeChannelTools({
           });
         case 'enable': {
           const target = input.channel ?? currentChannel;
-          if (!/^[CG]/.test(target)) {
+          if (!/^[CG]/u.test(target)) {
             return {
               error: 'Code channels are channels, not DMs.',
               success: false,
@@ -1004,7 +1004,7 @@ export function codeChannelTools({
               description: z.string().min(1),
               name: z
                 .string()
-                .regex(/^[a-z0-9][a-z0-9_-]{0,30}$/)
+                .regex(/^[a-z0-9][a-z0-9_-]{0,30}$/u)
                 .describe('Without the slash.'),
             })
           )

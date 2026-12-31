@@ -499,10 +499,10 @@ export async function describeEffortStats(
   args: string
 ): Promise<{ markdown: string; text: string }> {
   const days = Math.min(
-    Math.max(Number(args.match(/\d+/)?.[0]) || DEFAULT_EFFORT_DAYS, 1),
+    Math.max(Number(args.match(/\d+/u)?.[0]) || DEFAULT_EFFORT_DAYS, 1),
     MAX_SPEND_DAYS
   );
-  const source = args.match(/[a-z][a-z-]*/)?.[0];
+  const source = args.match(/[a-z][a-z-]*/u)?.[0];
   const cells = await callStats({
     efforts: EFFORTS,
     models: EFFORT_MODELS,

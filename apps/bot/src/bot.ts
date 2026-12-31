@@ -304,7 +304,7 @@ const KYTO_COMMAND = '/kyto';
 // Slack opens a code channel linked to a request with a "Context from #origin"
 // message quoting it — mention included — posted as the request's author.
 const CONTEXT_OPENER =
-  /^<https?:\/\/[^|>]+\/archives\/[A-Z0-9]+\/p\d+[^|>]*\|Context> from <#/;
+  /^<https?:\/\/[^|>]+\/archives\/[A-Z0-9]+\/p\d+[^|>]*\|Context> from <#/u;
 
 /**
  * That opener, in a code channel kyto created: the handoff turn
@@ -672,7 +672,7 @@ bot.onSlashCommand(async ({ channelId, command, text, triggerId, userId }) => {
   if (command && command !== KYTO_COMMAND) {
     return await runCodeChannelCommand({ channelId, command, text, userId });
   }
-  const [word = '', ...rest] = text.trim().split(/\s+/);
+  const [word = '', ...rest] = text.trim().split(/\s+/u);
   const action = word.toLowerCase();
   if (action === '' || action === 'help') {
     return helpText({ userId });

@@ -41,23 +41,24 @@ const HOUSEKEEPING = new Set([
 ]);
 // The flags that make tar or zip run a program.
 const PACKER_RUNS =
-  /^(?:-I|--use-compress-program|--to-command|--checkpoint-action|--rsh-command|--info-script|--new-volume-script|-F|-TT|--unzip-command)/;
+  /^(?:-I|--use-compress-program|--to-command|--checkpoint-action|--rsh-command|--info-script|--new-volume-script|-F|-TT|--unzip-command)/u;
 const DOCUMENT =
-  /\.(?:csv|geojson|ics|json|jsonl|log|md|rst|srt|tex|tsv|txt|vtt)$/i;
+  /\.(?:csv|geojson|ics|json|jsonl|log|md|rst|srt|tex|tsv|txt|vtt)$/iu;
 // JSON and text files that ARE part of a program.
 const PROGRAM_FILE =
-  /(?:^|\/)(?:package(?:-lock)?|tsconfig[\w.-]*|jsconfig|composer|manifest|deno|vercel|turbo|biome|app|angular|nx|lerna|[\w-]*\.config)\.json$|(?:^|\/)(?:requirements[\w.-]*|CMakeLists)\.txt$|(?:^|\/)\.(?:vscode|github|devcontainer)\//i;
+  /(?:^|\/)(?:package(?:-lock)?|tsconfig[\w.-]*|jsconfig|composer|manifest|deno|vercel|turbo|biome|app|angular|nx|lerna|[\w-]*\.config)\.json$|(?:^|\/)(?:requirements[\w.-]*|CMakeLists)\.txt$|(?:^|\/)\.(?:vscode|github|devcontainer)\//iu;
 
 /** A document or data file: prose, a table, subtitles, plain data. */
 function isDocument(path: string): boolean {
   return DOCUMENT.test(path) && !PROGRAM_FILE.test(path);
 }
 
-const REDIRECT_TO_FILE = /^>>?\s*(?:"([\w./~ -]+)"|'([\w./~ -]+)'|([\w./~-]+))/;
+const REDIRECT_TO_FILE =
+  /^>>?\s*(?:"(?<doubleQuoted>[\w./~ -]+)"|'(?<singleQuoted>[\w./~ -]+)'|(?<bare>[\w./~-]+))/u;
 // `cat > notes.md <<'EOF' … EOF`. The quoted tag means bash expands nothing in
 // it, so it is only text.
 const HEREDOC =
-  /cat\s*(?:>>?\s*([\w./~-]+)\s*<<-?\s*(['"])(\w+)\2|<<-?\s*(['"])(\w+)\4\s*>>?\s*([\w./~-]+))[ \t]*\n[\s\S]*?\n(?:\3|\5)(?=\s|;|&|\)|$)/g;
+  /cat\s*(?:>>?\s*(?<fileBefore>[\w./~-]+)\s*<<-?\s*(?<quoteAfter>['"])(?<tagAfter>\w+)\2|<<-?\s*(?<quoteBefore>['"])(?<tagBefore>\w+)\4\s*>>?\s*(?<fileAfter>[\w./~-]+))[ \t]*\n[\s\S]*?\n(?:\3|\5)(?=\s|;|&|\)|$)/gu;
 
 /** Each document written with a heredoc, as a command that does nothing. */
 function withoutDocuments(command: string): string {
@@ -79,12 +80,12 @@ function withoutDocuments(command: string): string {
 // `&&`, `||`, `;`, pipes, `$NAME`, `2>&1` and a redirect to /dev/null are
 // recognised before this is applied. Globs (`*.ts`, `~`) are only file names
 // to a command that reads, so they pass (#26: this is a cost gate).
-const UNSAFE = /[;&|<>`$(){}!#\\\n\r\0]/;
+const UNSAFE = /[;&|<>`$(){}!#\\\n\r\0]/u;
 // `$HOME`, `${f}`: a variable is a value, not a command. `$(…)` still isn't.
-const VARIABLE = /^\$(?:\{\w+\}|[A-Za-z_]\w*)/;
+const VARIABLE = /^\$(?:\{\w+\}|[A-Za-z_]\w*)/u;
 // Output thrown away or merged changes nothing a command does.
 const NULL_REDIRECT =
-  /^(?:[012]?>>?|&>>?|<)\s*\/dev\/null(?=[\s;&|]|$)|^[12]?>&[12](?=[\s;&|]|$)/;
+  /^(?:[012]?>>?|&>>?|<)\s*\/dev\/null(?=[\s;&|]|$)|^[12]?>&[12](?=[\s;&|]|$)/u;
 // Read a double-quoted string the way bash does: `\` escapes the next
 // character (a PR body's markdown is full of \`code\`), and an unescaped `$` or
 // backtick still expands, so it is refused. Returns the text and where it ends.
@@ -228,12 +229,12 @@ const SYSTEMCTL_READ = new Set([
 ]);
 // `find` is a read until one of these runs a program or writes a file.
 const FIND_ACTS =
-  /^-(?:exec|execdir|ok|okdir|delete|fprint|fprint0|fprintf|fls)$/;
+  /^-(?:exec|execdir|ok|okdir|delete|fprint|fprint0|fprintf|fls)$/u;
 // Downloading a file to READ it (an installer before running it, a release
 // asset) is not building code. Only GETs: these flags send a body, change the
 // method or read a config file that could do either.
 const DOWNLOAD_SENDS =
-  /^(?:-d|--data(?:-\w+)?|-F|--form(?:-string)?|-T|--upload-file|-X|--request|-K|--config|--post-data|--post-file|--body-data|--body-file|--method|-e|--execute)(?:=|$)|^-[dFTXKe]./;
+  /^(?:-d|--data(?:-\w+)?|-F|--form(?:-string)?|-T|--upload-file|-X|--request|-K|--config|--post-data|--post-file|--body-data|--body-file|--method|-e|--execute)(?:=|$)|^-[dFTXKe]./u;
 // What a command's output may be piped into: these only filter what they read.
 // `sed` and `awk` too, as long as they write no file and run nothing (#26).
 const PIPE_FILTERS = new Set([
@@ -259,8 +260,8 @@ const PIPE_FILTERS = new Set([
   'yq',
 ]);
 // `sed -i` edits files; awk can `system()` or print into a file or a pipe.
-const SED_WRITES = /^(?:-i|--in-place)/;
-const AWK_ACTS = /system|getline|[|>]/;
+const SED_WRITES = /^(?:-i|--in-place)/u;
+const AWK_ACTS = /system|getline|[|>]/u;
 
 // Read-only git, flags and all (#26: `git remote -v`, `git diff --check` and
 // `git branch --show-current` were refused at 0.94-0.98 mid-turn on 2026-11-01).
@@ -313,7 +314,7 @@ const PACKAGE_READS: Record<string, Set<string>> = {
 };
 // `timeout 45 git clone …`, `time ls`, `sudo -n true`: the wrapper changes
 // nothing about what the command does.
-const TIMEOUT_FLAG = /^(?:-k|-s|--kill-after|--signal)$/;
+const TIMEOUT_FLAG = /^(?:-k|-s|--kill-after|--signal)$/u;
 // `git branch NAME` creates one, so only its listing flags count as reading.
 const GIT_BRANCH_LISTS = new Set([
   '--all',
@@ -331,7 +332,7 @@ const GIT_BRANCH_LISTS = new Set([
 // Only https remotes, and none of the flags that make git run a program:
 // `--upload-pack`/`-u`, a hooks `--template`, `-c`/`--config`.
 const GIT_FETCH = new Set(['clone', 'fetch']);
-const GIT_FETCH_RUNS = /^(?:--upload-pack|-u|--template|-c|--config)(?:=|$)/;
+const GIT_FETCH_RUNS = /^(?:--upload-pack|-u|--template|-c|--config)(?:=|$)/u;
 // Committing and pushing a finished document (a skill file, notes) is not
 // coding either (owner's call 2026-10-15): a docs-only `git init … gh repo
 // create` was refused at 0.90 and handed to the coding agent for 144s (#108). A commit
@@ -341,12 +342,12 @@ const GIT_PUBLISH = new Set(['add', 'commit', 'init', 'push']);
 // `git checkout -b <name>`, nothing else (a plain checkout can discard edits).
 // A PR chain starting `git switch -c …` was refused at 0.97 (2026-10-18).
 const GIT_NEW_BRANCH: Record<string, string> = { checkout: '-b', switch: '-c' };
-const BRANCH_NAME = /^\w[\w./-]*$/;
+const BRANCH_NAME = /^\w[\w./-]*$/u;
 // `--receive-pack`/`--exec` name a program to RUN for a local remote; an init
 // `--template` copies hooks in.
-const GIT_PUBLISH_RUNS = /^--(?:receive-pack|exec|template)(?:=|$)/;
+const GIT_PUBLISH_RUNS = /^--(?:receive-pack|exec|template)(?:=|$)/u;
 // `git diff --output=f` and `git log -o f` write a file.
-const GIT_WRITES = /^(?:--output|-o)/;
+const GIT_WRITES = /^(?:--output|-o)/u;
 
 const GH_READ: Record<string, Set<string>> = {
   auth: new Set(['status']),
@@ -386,9 +387,9 @@ const GH_UNSAFE_FLAGS = new Set([
 
 // `gh api` is a GET unless it is given a method or a body.
 const API_WRITES =
-  /^(?:-X|--method|-f|-F|--field|--raw-field|--input|-H|--header|--hostname)(?:=|$)|^-[XfFH]./;
+  /^(?:-X|--method|-f|-F|--field|--raw-field|--input|-H|--header|--hostname)(?:=|$)|^-[XfFH]./u;
 const API_ENDPOINT =
-  /^\/?(?:repos|users|orgs|search|gists)\/|^\/?(?:user|rate_limit)$/;
+  /^\/?(?:repos|users|orgs|search|gists)\/|^\/?(?:user|rate_limit)$/u;
 
 const commandInput = z.object({ command: z.string() });
 const fileInput = z.object({ path: z.string() });
@@ -472,7 +473,7 @@ function tokenize(command: string): Token[] | null {
   return tokens;
 }
 
-const CD_PATH = /^[\w./-]+$/;
+const CD_PATH = /^[\w./-]+$/u;
 
 // One `&&`-separated command's words, with a trailing `2>&1 | tail -N` peeled
 // off (it can't make the command code work). Null if any other operator is in it.
@@ -488,7 +489,7 @@ function isFilter([name, ...args]: string[]): boolean {
   }
   if (name === 'tail') {
     // `tail -f` never ends; everything else only reads.
-    return !args.some((arg) => /^-\w*f|^--follow/.test(arg));
+    return !args.some((arg) => /^-\w*f|^--follow/u.test(arg));
   }
   return PIPE_FILTERS.has(name);
 }
@@ -608,7 +609,7 @@ function isNotCodingArgv([head, ...args]: string[]): boolean {
       return lists(rest);
     }
     if (sub !== undefined && GIT_FETCH.has(sub)) {
-      const urls = rest.filter((arg) => /^[a-z][\w+.-]*:/i.test(arg));
+      const urls = rest.filter((arg) => /^[a-z][\w+.-]*:/iu.test(arg));
       return (
         !rest.some((arg) => GIT_FETCH_RUNS.test(arg)) &&
         urls.every((url) => url.startsWith('https://'))

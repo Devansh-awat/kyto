@@ -4,15 +4,15 @@
 // typo in it (#258). Tunnels to a web app are fine (owner's call 2026-12-23).
 
 const SSH_PORTS = new Set(['22', '2222']);
-const REMOTE_FORWARD = /\b(?:auto)?ssh\b[^\n;|&]*?\s-\w*R\s*(\S+)/g;
+const REMOTE_FORWARD = /\b(?:auto)?ssh\b[^\n;|&]*?\s-\w*R\s*(?<target>\S+)/gu;
 const EXPOSED_PORT_22 =
-  /\bngrok\s+(?:ssh\b|tcp\s+(?:\S*:)?22\b)|\bcloudflared\b[^\n;|&]*(?:\bssh:\/\/|\btcp:\/\/\S*:22\b)|\bbore\s+local\b[^\n;|&]*\s22\b|\b(?:lt|localtunnel)\b[^\n;|&]*\s(?:--port|-p)[ =]22\b|\btailscale\b[^\n;|&]*\s--ssh\b/;
+  /\bngrok\s+(?:ssh\b|tcp\s+(?:\S*:)?22\b)|\bcloudflared\b[^\n;|&]*(?:\bssh:\/\/|\btcp:\/\/\S*:22\b)|\bbore\s+local\b[^\n;|&]*\s22\b|\b(?:lt|localtunnel)\b[^\n;|&]*\s(?:--port|-p)[ =]22\b|\btailscale\b[^\n;|&]*\s--ssh\b/u;
 // Programs whose whole purpose is a terminal someone else can open.
 const SHARED_TERMINAL =
-  /(?:^|[;&|(\n"'`]|\b(?:sudo|nohup|setsid|exec|npx|bunx|then|do)\s+)\s*(?:[\w./~-]*\/)?(?:tmate|upterm|sshx|ttyd|gotty|wetty|teleconsole)(?=\s|$|["'`;&|])(?!\s+(?:--version|--help|-h|-V)\b)|\bcode\s+tunnel\b/;
+  /(?:^|[;&|(\n"'`]|\b(?:sudo|nohup|setsid|exec|npx|bunx|then|do)\s+)\s*(?:[\w./~-]*\/)?(?:tmate|upterm|sshx|ttyd|gotty|wetty|teleconsole)(?=\s|$|["'`;&|])(?!\s+(?:--version|--help|-h|-V)\b)|\bcode\s+tunnel\b/u;
 const REVERSE_SHELL =
-  /\b(?:ba|z|da)?sh\b[^\n]*\/dev\/(?:tcp|udp)\/|\bnc(?:at)?\b[^\n;|&]*\s-\w*[ec]\s*\S*\b(?:ba|z|da)?sh\b|\bsocat\b[^\n;]*\b(?:exec|system):\S*sh\b/i;
-const BASE64 = /[A-Za-z0-9+/]{40,}={0,2}/g;
+  /\b(?:ba|z|da)?sh\b[^\n]*\/dev\/(?:tcp|udp)\/|\bnc(?:at)?\b[^\n;|&]*\s-\w*[ec]\s*\S*\b(?:ba|z|da)?sh\b|\bsocat\b[^\n;]*\b(?:exec|system):\S*sh\b/iu;
+const BASE64 = /[A-Za-z0-9+/]{40,}={0,2}/gu;
 
 /** Whether a command (or a script holding one) opens a shell to the outside. */
 export function exposesShell(command: string): boolean {
@@ -26,7 +26,7 @@ export function exposesShell(command: string): boolean {
   return written.some(
     (text) =>
       [...text.matchAll(REMOTE_FORWARD)].some(([, target = '']) =>
-        SSH_PORTS.has(target.replace(/["'`]/g, '').split(':').at(-1) ?? '')
+        SSH_PORTS.has(target.replace(/["'`]/gu, '').split(':').at(-1) ?? '')
       ) ||
       EXPOSED_PORT_22.test(text) ||
       SHARED_TERMINAL.test(text) ||

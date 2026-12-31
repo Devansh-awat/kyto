@@ -30,7 +30,7 @@ export interface Contribution {
 
 const REST_PREFIX = '/api/v3/';
 const REST_PATH =
-  /^repos\/([\w.-]+)\/([\w.-]+)\/(pulls|issues|issues\/(\d+)\/comments)$/;
+  /^repos\/(?<owner>[\w.-]+)\/(?<repo>[\w.-]+)\/(?<resource>pulls|issues|issues\/(?<issue>\d+)\/comments)$/u;
 
 const restBody = z.looseObject({
   base: z.string().optional(),
@@ -99,9 +99,9 @@ const graphqlBody = z.object({
 /** The query with string literals and comments blanked out. */
 function stripLiterals(query: string): string {
   return query
-    .replace(/"""[\s\S]*?"""/g, '""')
-    .replace(/"(?:[^"\\\n]|\\.)*"/g, '""')
-    .replace(/#[^\n]*/g, '');
+    .replace(/"""[\s\S]*?"""/gu, '""')
+    .replace(/"(?:[^"\\\n]|\\.)*"/gu, '""')
+    .replace(/#[^\n]*/gu, '');
 }
 
 /**
@@ -112,7 +112,11 @@ function stripLiterals(query: string): string {
  */
 function soleField(query: string): { args: string; name: string } | null {
   const text = stripLiterals(query);
-  if (/\bfragment\b/.test(text) || text.includes('...') || text.includes('@')) {
+  if (
+    /\bfragment\b/u.test(text) ||
+    text.includes('...') ||
+    text.includes('@')
+  ) {
     return null;
   }
   let braces = 0;
@@ -121,7 +125,7 @@ function soleField(query: string): { args: string; name: string } | null {
   const top: string[] = [];
   let args = '';
   let argsOwner = -1;
-  for (const token of text.matchAll(/[_A-Za-z][_0-9A-Za-z]*|\S/g)) {
+  for (const token of text.matchAll(/[_A-Za-z][_0-9A-Za-z]*|\S/gu)) {
     const [value] = token;
     if (value === '{') {
       braces += 1;

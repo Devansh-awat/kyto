@@ -40,7 +40,7 @@ const MAX_NAMES = 100;
 // larger than this is rejected by whoever adds it, so it is checked here rather
 // than posted and quietly ignored.
 const EMOJI_MAX_UPLOAD_BYTES = 128 * 1024;
-const EMOJI_NAME = /^[a-z0-9][a-z0-9_+-]{1,39}$/;
+const EMOJI_NAME = /^[a-z0-9][a-z0-9_+-]{1,39}$/u;
 const ALIAS_PREFIX = 'alias:';
 
 // How long to wait for the emoji bot to answer in the submission's thread. It
@@ -133,7 +133,7 @@ export function lookupEmojiTool() {
         try {
           const emoji = await emojiList();
           const resolved = names.map((given) => {
-            const bare = given.replace(/:/g, '').trim().toLowerCase();
+            const bare = given.replace(/:/gu, '').trim().toLowerCase();
             return { name: bare, url: resolveAlias(emoji, bare).url };
           });
           const missing = resolved.filter(({ url }) => !url);
@@ -154,7 +154,7 @@ export function lookupEmojiTool() {
       if (!name) {
         return { error: 'Give a name, or names.', found: false };
       }
-      const wanted = name.replace(/:/g, '').trim().toLowerCase();
+      const wanted = name.replace(/:/gu, '').trim().toLowerCase();
       try {
         const emoji = await emojiList();
         // #290: with no ranking, `heidi` listed `heidi-drift-1-1-1c4e` before
@@ -436,7 +436,7 @@ export function submitEmojiTool({
   });
 
   async function submitOne({ name, path }: { name: string; path: string }) {
-    const cleaned = name.replace(/:/g, '').trim().toLowerCase();
+    const cleaned = name.replace(/:/gu, '').trim().toLowerCase();
     if (!EMOJI_NAME.test(cleaned)) {
       return {
         error:
@@ -625,7 +625,7 @@ export function removeEmojiTool({
         .describe('The emoji name, lowercase, no colons.'),
     }),
     execute: async ({ name }) => {
-      const cleaned = name.replace(/:/g, '').trim().toLowerCase();
+      const cleaned = name.replace(/:/gu, '').trim().toLowerCase();
       if (!EMOJI_NAME.test(cleaned)) {
         return { error: 'Invalid emoji name.', removed: false };
       }

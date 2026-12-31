@@ -18,7 +18,7 @@ const QUESTION =
 const ASKED_THRESHOLD = 0.5;
 const MAX_MESSAGE_CHARS = 3000;
 const MAX_INPUT_CHARS = 2000;
-const GITHUB_COMMAND = /\bgh\s+\w|\bgit\b[^\n;|&]*\bpush\b|api\.github\.com/;
+const GITHUB_COMMAND = /\bgh\s+\w|\bgit\b[^\n;|&]*\bpush\b|api\.github\.com/u;
 const SHELL_TOOLS = new Set(['bash', 'codeMode', 'runBackgroundProcess']);
 // Beyond the private reads: what acts outside this thread, or on someone's
 // things, with the permission of whoever the turn is for.

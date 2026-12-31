@@ -4,20 +4,21 @@
 // for how kyto actually reaches GitHub (`gh`, `git push`, and curl against the
 // REST API), and errs toward calling something mutating when it can't tell.
 
-const SLUG = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const SLUG = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
 const REPO_URL =
-  /github\.com[/:]([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?(?:[/#?\s"']|$)/g;
+  /github\.com[/:](?<owner>[A-Za-z0-9_.-]+)\/(?<repo>[A-Za-z0-9_.-]+?)(?:\.git)?(?:[/#?\s"']|$)/gu;
 const API_REPO_PATH =
-  /(?:^|[/\s"'=])repos\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)/g;
-const TOKENS = /"([^"]*)"|'([^']*)'|(\S+)/g;
+  /(?:^|[/\s"'=])repos\/(?<owner>[A-Za-z0-9_.-]+)\/(?<repo>[A-Za-z0-9_.-]+)/gu;
+const TOKENS =
+  /"(?<doubleQuoted>[^"]*)"|'(?<singleQuoted>[^']*)'|(?<bare>\S+)/gu;
 // A gh/git invocation anywhere in the text, up to the next shell separator.
-const INVOCATION = /(?:^|[\s;&|"'`($])((?:gh|git)\s+[^;&|\n]*)/g;
-const ENV_ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
+const INVOCATION = /(?:^|[\s;&|"'`($])(?<command>(?:gh|git)\s+[^;&|\n]*)/gu;
+const ENV_ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/u;
 // An HTTP write verb as a curl/httpie argument. The leading `(?<![./])` stops a
 // `.patch`/`.diff`-style file extension or a `/patch` URL path segment from
 // reading as a PATCH request — downloading `…/commit/<sha>.patch` is a read, and
 // used to trip the ownership gate for repos kyto doesn't own.
-const WRITE_METHOD = /(?<![./])\b(?:POST|PUT|PATCH|DELETE)\b/i;
+const WRITE_METHOD = /(?<![./])\b(?:POST|PUT|PATCH|DELETE)\b/iu;
 
 // gh subcommands that only READ. Anything outside this map — including a
 // subcommand we've never heard of — counts as mutating.
@@ -93,7 +94,7 @@ const CONTRIBUTION_VERBS: Record<string, Set<string>> = {
 };
 
 // Flags that turn a contribution verb into an edit or a delete.
-const NON_CONTRIBUTION_FLAGS = /^--(?:edit-last|delete-last)(?:=|$)/;
+const NON_CONTRIBUTION_FLAGS = /^--(?:edit-last|delete-last)(?:=|$)/u;
 
 export interface ParsedGithubCommand {
   /** True when every write in it is a PR, an issue or a comment. */
@@ -154,7 +155,7 @@ function reposInGhTokens(tokens: string[], isApi: boolean): string[] {
       }
       continue;
     }
-    const flagValue = /^(?:--repo|-R)=(.+)$/.exec(token);
+    const flagValue = /^(?:--repo|-R)=(?<value>.+)$/u.exec(token);
     if (flagValue?.[1] && SLUG.test(flagValue[1])) {
       found.push(flagValue[1]);
       continue;
@@ -187,19 +188,19 @@ function isReadOnlyGh(tokens: string[]): boolean {
   if (group === 'api') {
     const text = tokens.join(' ');
     const hasWriteMethod =
-      /(?:-X|--method)[\s=]*(?:POST|PUT|PATCH|DELETE)/i.test(text);
+      /(?:-X|--method)[\s=]*(?:POST|PUT|PATCH|DELETE)/iu.test(text);
     // Fields make gh default to POST — unless the method is set to GET, which
     // turns them into query parameters: `gh api -X GET search/code -f q=…` is
     // a search, and calling it a write posted an approval for a "repo" named
     // search/code. The proxy sees the real method either way.
-    const explicitGet = /(?:-X|--method)[\s=]*GET\b/i.test(text);
+    const explicitGet = /(?:-X|--method)[\s=]*GET\b/iu.test(text);
     const hasFields =
       !explicitGet &&
       tokens.some((token) =>
         ['-f', '-F', '--field', '--raw-field', '--input'].includes(token)
       );
     const isGraphqlMutation =
-      args.includes('graphql') && /\bmutation\b/i.test(text);
+      args.includes('graphql') && /\bmutation\b/iu.test(text);
     return !(hasWriteMethod || hasFields || isGraphqlMutation);
   }
   const verbs = READ_ONLY_VERBS[group];
@@ -234,7 +235,7 @@ export function parseGithubCommand(command: string): ParsedGithubCommand {
   let pushOnly = true;
 
   for (const match of command.matchAll(INVOCATION)) {
-    const invocation = (match[1] ?? '').replace(/["'`)\\]+$/, '');
+    const invocation = (match[1] ?? '').replace(/["'`)\\]+$/u, '');
     const tokens = tokenize(invocation).filter(
       (token) => !ENV_ASSIGNMENT.test(token)
     );
@@ -274,13 +275,13 @@ export function parseGithubCommand(command: string): ParsedGithubCommand {
   }
 
   // curl/wget straight at the REST API is the other way to write to GitHub.
-  for (const segment of command.split(/[;\n]|&&|\|\||\|/)) {
+  for (const segment of command.split(/[;\n]|&&|\|\||\|/u)) {
     const named = reposInText(segment);
     if (
       named.length > 0 &&
-      /\b(?:curl|wget|http)\b/.test(segment) &&
-      /api\.github\.com|github\.com/.test(segment) &&
-      (WRITE_METHOD.test(segment) || /\s(?:-d|--data|--json)\b/.test(segment))
+      /\b(?:curl|wget|http)\b/u.test(segment) &&
+      /api\.github\.com|github\.com/u.test(segment) &&
+      (WRITE_METHOD.test(segment) || /\s(?:-d|--data|--json)\b/u.test(segment))
     ) {
       mutating = true;
       contribution = false;

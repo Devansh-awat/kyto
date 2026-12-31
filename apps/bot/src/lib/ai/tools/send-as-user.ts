@@ -43,7 +43,7 @@ const uploadUrlSchema = z.looseObject({
 // Slack refuses image blocks pointing at its own private file URLs, and a
 // model with no upload in hand invented one (`T00000000-F00000000`, #187).
 const SLACK_FILE_URL =
-  /https?:\/\/(?:files\.slack\.com|[a-z0-9-]+\.slack-files\.com)\//i;
+  /https?:\/\/(?:files\.slack\.com|[a-z0-9-]+\.slack-files\.com)\//iu;
 
 const openDmSchema = z.looseObject({
   channel: z.looseObject({ id: z.string() }).optional(),
@@ -576,7 +576,7 @@ async function stageForSend({
     return { error: gate.error };
   }
   const grant = await getSlackGrant(requestedBy).catch(() => null);
-  if (grant && !grant.scopes.split(/[\s,]+/).includes('files:write')) {
+  if (grant && !grant.scopes.split(/[\s,]+/u).includes('files:write')) {
     return { error: reconnectForFiles(requestedBy) };
   }
   const file = await stageFile({ path: filePath });

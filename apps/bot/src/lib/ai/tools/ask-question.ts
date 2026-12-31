@@ -19,11 +19,11 @@ import { errorMessage } from '@/lib/utils/error';
 // the thread and still records answers; the turn just stops waiting.
 const ASK_WAIT_MS = 10 * 60 * 1000;
 
-const USER_ID = /^[UW][A-Z0-9]+$/i;
+const USER_ID = /^[UW][A-Z0-9]+$/iu;
 
 function normalizeUserId(raw: string): string | undefined {
   // Accept a bare id, `<@U123>`, or `<@U123|name>` — models write all three.
-  const match = /^<@([^|>]+)(?:\|[^>]*)?>$/.exec(raw.trim());
+  const match = /^<@(?<userId>[^|>]+)(?:\|[^>]*)?>$/u.exec(raw.trim());
   const id = (match?.[1] ?? raw).trim();
   return USER_ID.test(id) ? id.toUpperCase() : undefined;
 }

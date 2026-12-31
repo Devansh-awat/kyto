@@ -18,7 +18,7 @@ export const FEEDBACK_DOWN_ACTION = 'reply_feedback_down';
 export function parseFeedbackValue(
   value: string | undefined
 ): { model?: string; rating: 'down' | 'up' } | null {
-  const match = /^(up|down):(.*)$/s.exec(value ?? '');
+  const match = /^(?<rating>up|down):(?<model>.*)$/su.exec(value ?? '');
   if (!match) {
     return null;
   }

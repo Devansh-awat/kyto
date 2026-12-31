@@ -126,7 +126,7 @@ async function resourceMetadata(serverUrl: string) {
     method: 'POST',
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   }).catch(() => undefined);
-  const named = /resource_metadata="([^"]+)"/.exec(
+  const named = /resource_metadata="(?<url>[^"]+)"/u.exec(
     probe?.headers.get('www-authenticate') ?? ''
   )?.[1];
   if (named) {
@@ -152,7 +152,7 @@ async function resourceMetadata(serverUrl: string) {
 
 async function serverMetadata(issuer: string) {
   const url = new URL(issuer);
-  const path = url.pathname === '/' ? '' : url.pathname.replace(/\/$/, '');
+  const path = url.pathname === '/' ? '' : url.pathname.replace(/\/$/u, '');
   const candidates = [
     `${url.origin}/.well-known/oauth-authorization-server${path}`,
     `${url.origin}/.well-known/openid-configuration${path}`,
@@ -494,7 +494,7 @@ async function freshAccessToken(
     // grant, a 4xx, a TLS certificate that doesn't match the host, which is
     // what prod hit) and is held back.
     if (
-      !/answered 5\d\d$|timed? ?out|TimeoutError/i.test(errorMessage(error))
+      !/answered 5\d\d$|timed? ?out|TimeoutError/iu.test(errorMessage(error))
     ) {
       for (const [key, at] of failedRefreshes) {
         if (Date.now() - at >= REFRESH_BACKOFF_MS) {

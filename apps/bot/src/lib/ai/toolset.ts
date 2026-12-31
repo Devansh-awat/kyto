@@ -377,7 +377,7 @@ const BYTES_PER_MB = 1024 * 1024;
 const SPLIT_PART_BYTES = 950 * BYTES_PER_MB;
 const MAX_FILES_PER_POST = 10;
 // Slack's upload endpoint answers "OK - <bytes received>".
-const UPLOAD_RECEIVED = /^OK - (\d+)$/;
+const UPLOAD_RECEIVED = /^OK - (?<bytes>\d+)$/u;
 
 const EFFECT_TOOLS = new Set([
   // Not outward, but a restart mid-wait must not start the wait over (#77);

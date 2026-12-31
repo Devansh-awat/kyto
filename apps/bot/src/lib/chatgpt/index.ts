@@ -516,9 +516,9 @@ const TOO_MANY_REQUESTS = 429;
 // reached","plan_type":"free","resets_at":1787463079,"resets_in_seconds":2498975}}
 // — epoch SECONDS. `resets_in_seconds` is the same information relative to now,
 // used as a fallback since only one of the two is guaranteed to be present.
-const RESETS_AT = /"resets_at"\s*:\s*(\d+)/;
-const RESETS_IN_SECONDS = /"resets_in_seconds"\s*:\s*(\d+)/;
-const USAGE_LIMIT = /usage_limit_reached|usage limit has been reached/i;
+const RESETS_AT = /"resets_at"\s*:\s*(?<resetsAt>\d+)/u;
+const RESETS_IN_SECONDS = /"resets_in_seconds"\s*:\s*(?<seconds>\d+)/u;
+const USAGE_LIMIT = /usage_limit_reached|usage limit has been reached/iu;
 
 // Don't trust an absurd window: a bad parse that parked the account for years
 // would look exactly like the account silently never being used again. A month

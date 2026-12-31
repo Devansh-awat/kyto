@@ -4,10 +4,10 @@ import { z } from 'zod';
 
 const DEFAULT_RESULTS = 8;
 const MAX_RESULTS = 20;
-const URL_IN_QUERY = /https?:\/\/\S+/i;
+const URL_IN_QUERY = /https?:\/\/\S+/iu;
 // `site:docs.python.org asyncio` searches a site; `site:example.com/some/page`
 // is after one page.
-const SITE_WITH_PATH = /\bsite:([^\s/]+)\/\S+/i;
+const SITE_WITH_PATH = /\bsite:(?<host>[^\s/]+)\/\S+/iu;
 
 export function searchWebTool({ apiKey }: { apiKey: string }) {
   const exa = new Exa(apiKey);
@@ -39,7 +39,7 @@ export function searchWebTool({ apiKey }: { apiKey: string }) {
         return {
           // #200: told only "no path", the model retried site:giphy.com/…
           // six times; the query it may send is spelled out.
-          error: `Not searched: this query is after one specific page. Read it directly with fetchUrl (${url ?? site?.[0].replace(/^site:/i, 'https://')}).${site ? ` To search that whole site instead, send exactly: ${query.replace(SITE_WITH_PATH, 'site:$1')}` : ''}`,
+          error: `Not searched: this query is after one specific page. Read it directly with fetchUrl (${url ?? site?.[0].replace(/^site:/iu, 'https://')}).${site ? ` To search that whole site instead, send exactly: ${query.replace(SITE_WITH_PATH, 'site:$1')}` : ''}`,
           resultCount: 0,
         };
       }

@@ -119,7 +119,7 @@ async function handleMemoryAction({
     // Promoting into one room rather than to everybody. Parsed here rather than
     // trusted: the form is the owner's own, but `scopeKind` is a closed set and
     // an unrecognized value must demote, never widen.
-    const match = /^(channel|group):(\S{1,64})$/.exec(scope ?? '');
+    const match = /^(?<kind>channel|group):(?<id>\S{1,64})$/u.exec(scope ?? '');
     const kind = match?.[1] === 'group' ? 'group' : 'channel';
     await setMemoryScope({
       id,
@@ -208,9 +208,10 @@ async function handlePost(
     return redirect(DASHBOARD_PREFIX, { 'Set-Cookie': clearCookie() });
   }
 
-  const memoryAction = /^\/memory\/(\d+)\/(promote|demote|delete|scope)$/.exec(
-    path
-  );
+  const memoryAction =
+    /^\/memory\/(?<id>\d+)\/(?<action>promote|demote|delete|scope)$/u.exec(
+      path
+    );
   if (memoryAction) {
     return await handleMemoryAction({
       action: memoryAction[2] ?? '',
@@ -220,7 +221,9 @@ async function handlePost(
   }
 
   const requestAction =
-    /^\/github\/request\/(\d+)\/(approve|approve-all|reject)$/.exec(path);
+    /^\/github\/request\/(?<id>\d+)\/(?<action>approve|approve-all|reject)$/u.exec(
+      path
+    );
   if (requestAction) {
     return await handleRequestAction({
       action: requestAction[2] ?? '',
@@ -241,7 +244,7 @@ async function handlePost(
     return redirect(DASHBOARD_PREFIX);
   }
 
-  const revoke = /^\/github\/trust\/([^/]+)\/revoke$/.exec(path);
+  const revoke = /^\/github\/trust\/(?<userId>[^/]+)\/revoke$/u.exec(path);
   if (revoke?.[1]) {
     await revokeGithubTrust(decodeURIComponent(revoke[1]));
     logger.info(
@@ -295,14 +298,14 @@ export async function handleDashboard(
     if (path === '/') {
       return await overview(session.csrf);
     }
-    const debugView = /^\/debug\/([0-9a-f]{32})$/.exec(path);
+    const debugView = /^\/debug\/(?<id>[0-9a-f]{32})$/u.exec(path);
     if (debugView?.[1]) {
       const snapshot = await getDebugSnapshot(debugView[1]);
       return snapshot
         ? html(debugSnapshotPage(snapshot))
         : new Response('Not found', { headers: HTML_HEADERS, status: 404 });
     }
-    const memoryView = /^\/memory\/(\d+)$/.exec(path);
+    const memoryView = /^\/memory\/(?<id>\d+)$/u.exec(path);
     if (memoryView) {
       const memory = await getMemoryById(Number(memoryView[1]));
       if (!memory) {

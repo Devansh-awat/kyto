@@ -91,9 +91,10 @@ async function remoteRepos({
     });
     const found = new Set<string>();
     for (const line of result.stdout.split('\n')) {
-      const match = /github\.com[/:]([\w.-]+)\/([\w.-]+?)(?:\.git)?$/.exec(
-        line.trim()
-      );
+      const match =
+        /github\.com[/:](?<owner>[\w.-]+)\/(?<repo>[\w.-]+?)(?:\.git)?$/u.exec(
+          line.trim()
+        );
       if (match) {
         found.add(`${match[1]}/${match[2]}`.toLowerCase());
       }

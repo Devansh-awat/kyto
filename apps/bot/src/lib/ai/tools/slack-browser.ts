@@ -45,13 +45,13 @@ const PANE_WAIT_MS = 20_000;
 const MODAL = '.ReactModal__Content';
 const MODAL_TEXT_CHARS = 4000;
 const SCOPED = new Set(['-s', '--selector']);
-const STALE_REF = /Unknown ref/i;
+const STALE_REF = /Unknown ref/iu;
 
 const WEDGED =
-  /CDP command timed out|not responding|os error 11|daemon may be busy/i;
+  /CDP command timed out|not responding|os error 11|daemon may be busy/iu;
 // An open dropdown or modal overlay over the target. Retried blind, the model
 // pressed Escape — which in a Slack modal asks to discard the whole form.
-const COVERED = /covered by (<[^>]+>)/i;
+const COVERED = /covered by (?<element><[^>]+>)/iu;
 // Closes the top Slack modal by its own Close/Cancel button and prints its
 // title (or "null" if there was none to close). Never Escape: in a form Slack
 // asks whether to discard it, which is one more dialog on top.
@@ -182,7 +182,7 @@ export function slackBrowserTool({
         abortSignal,
         args: ['eval', CLOSE_TOP_MODAL],
       });
-      const title = closed.stdout.trim().replace(/^"|"$/g, '');
+      const title = closed.stdout.trim().replace(/^"|"$/gu, '');
       if (closed.exitCode !== 0 || !title || title === 'null') {
         return;
       }

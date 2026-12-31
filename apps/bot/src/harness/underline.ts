@@ -34,10 +34,10 @@ interface RichTextBlock {
 export type UnderlinePart =
   { markdown: string } | { block: RichTextBlock; fallback: string };
 
-const UNDERLINE = /<u>[\s\S]*?<\/u>/i;
-const FENCE = /^\s*(?:```|~~~)/;
-const BULLET = /^\s*[-*•]\s+/;
-const ORDERED = /^\s*\d+[.)]\s+/;
+const UNDERLINE = /<u>[\s\S]*?<\/u>/iu;
+const FENCE = /^\s*(?:```|~~~)/u;
+const BULLET = /^\s*[-*•]\s+/u;
+const ORDERED = /^\s*\d+[.)]\s+/u;
 
 // One inline token at a time, earliest match first. Order matters only for
 // matches starting at the same index (`**` before `*`).
@@ -46,45 +46,45 @@ const TOKENS: {
   apply: (match: RegExpExecArray, style: Style) => RichElement[];
 }[] = [
   {
-    pattern: /`([^`]+)`/,
+    pattern: /`(?<text>[^`]+)`/u,
     apply: (m, style) => [
       { style: { ...style, code: true }, text: m[1] ?? '', type: 'text' },
     ],
   },
   {
-    pattern: /<u>([\s\S]*?)<\/u>/i,
+    pattern: /<u>(?<text>[\s\S]*?)<\/u>/iu,
     apply: (m, style) => parseInline(m[1] ?? '', { ...style, underline: true }),
   },
   {
-    pattern: /\*\*([^*]+?)\*\*/,
+    pattern: /\*\*(?<text>[^*]+?)\*\*/u,
     apply: (m, style) => parseInline(m[1] ?? '', { ...style, bold: true }),
   },
   {
-    pattern: /~~([^~]+?)~~/,
+    pattern: /~~(?<text>[^~]+?)~~/u,
     apply: (m, style) => parseInline(m[1] ?? '', { ...style, strike: true }),
   },
   {
-    pattern: /(?<![\w*])[*_]([^*_\s][^*_]*?)[*_](?![\w*])/,
+    pattern: /(?<![\w*])[*_](?<text>[^*_\s][^*_]*?)[*_](?![\w*])/u,
     apply: (m, style) => parseInline(m[1] ?? '', { ...style, italic: true }),
   },
   {
-    pattern: /\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/,
+    pattern: /\[(?<label>[^\]]+)\]\((?<url>https?:\/\/[^)\s]+)\)/u,
     apply: (m, style) => [link({ style, text: m[1], url: m[2] ?? '' })],
   },
   {
-    pattern: /<(https?:\/\/[^|>]+)(?:\|([^>]+))?>/,
+    pattern: /<(?<url>https?:\/\/[^|>]+)(?:\|(?<label>[^>]+))?>/u,
     apply: (m, style) => [link({ style, text: m[2], url: m[1] ?? '' })],
   },
   {
-    pattern: /<@([UW][A-Z0-9]+)(?:\|[^>]*)?>/,
+    pattern: /<@(?<userId>[UW][A-Z0-9]+)(?:\|[^>]*)?>/u,
     apply: (m) => [{ type: 'user', user_id: m[1] ?? '' }],
   },
   {
-    pattern: /<#(C[A-Z0-9]+)(?:\|[^>]*)?>/,
+    pattern: /<#(?<channelId>C[A-Z0-9]+)(?:\|[^>]*)?>/u,
     apply: (m) => [{ channel_id: m[1] ?? '', type: 'channel' }],
   },
   {
-    pattern: /https?:\/\/[^\s<>]+/,
+    pattern: /https?:\/\/[^\s<>]+/u,
     apply: (m, style) => [link({ style, url: m[0] })],
   },
 ];
@@ -140,7 +140,7 @@ function parseInline(text: string, style: Style = {}): RichElement[] {
 
 /** The line as plain text, for notifications and clients without blocks. */
 function fallbackText(line: string): string {
-  return line.replace(/<\/?u>/gi, '');
+  return line.replace(/<\/?u>/giu, '');
 }
 
 function lineBlock(line: string): RichTextBlock {
@@ -195,7 +195,7 @@ export function splitUnderlines(text: string): UnderlinePart[] {
       markdown.push(line);
       continue;
     }
-    const outsideCode = line.replace(/`[^`]*`/g, '');
+    const outsideCode = line.replace(/`[^`]*`/gu, '');
     if (inFence || !hasUnderline(outsideCode)) {
       markdown.push(line);
       continue;

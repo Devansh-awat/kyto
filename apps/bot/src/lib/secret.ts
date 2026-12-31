@@ -31,7 +31,7 @@ import { rawText, withoutLeadingMentions } from '@/lib/utils/message';
  * already typed the private thing by then.
  */
 
-const SECRET_COMMAND = /^!secret\b\s*(.*)$/is;
+const SECRET_COMMAND = /^!secret\b\s*(?<rest>.*)$/isu;
 
 /** The question, if this message is a `!secret` request. */
 export function secretQuestion(message: Message): string | null {

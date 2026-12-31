@@ -48,7 +48,7 @@ const MARKERS = [
 // `<bash>`/`</bash>`, which no reply writes outside a code fence.
 const GARBLED_TAG = /<\P{ASCII}\/[A-Za-z_]+>|<\/?bash>/u;
 // A tail that could still grow into GARBLED_TAG on the next delta.
-const GARBLED_TAIL = /<[^\s<>]{0,12}$/;
+const GARBLED_TAIL = /<[^\s<>]{0,12}$/u;
 
 // How much of the buffer's tail could still grow into a marker.
 function heldLength(buffer: string): number {

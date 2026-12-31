@@ -204,8 +204,8 @@ import type { AttemptFailure } from '@/types/attempts';
 // the in-memory copy (a miss reads Slack), but never holding the event long.
 const ADDRESSED_CONTEXT_MESSAGES = 12;
 const ADDRESSED_CONTEXT_WAIT_MS = 1500;
-const SPEND_LIMIT_PATTERN = /spending limit|insufficient credits|daily limit/i;
-const QUOTA_EXHAUSTED = /exceeded your current quota|quota exceeded/i;
+const SPEND_LIMIT_PATTERN = /spending limit|insufficient credits|daily limit/iu;
+const QUOTA_EXHAUSTED = /exceeded your current quota|quota exceeded/iu;
 
 // Tools whose result is a file posted in the thread: an attempt that ends on
 // one with no text after it is asked for the words that go with it (#142).
@@ -308,7 +308,7 @@ function splitForEphemeral(text: string): string[] {
     const paragraph = window.lastIndexOf('\n\n');
     const cut = paragraph > EPHEMERAL_MAX / 3 ? paragraph : EPHEMERAL_MAX;
     chunks.push(rest.slice(0, cut).trim());
-    rest = rest.slice(cut).replace(/^\n+/, '');
+    rest = rest.slice(cut).replace(/^\n+/u, '');
   }
   if (rest.trim()) {
     chunks.push(rest.trim());

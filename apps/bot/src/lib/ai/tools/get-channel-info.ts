@@ -6,7 +6,7 @@ import { toChatSlackChannelId, toRawSlackChannelId } from '@/lib/slack/ids';
 import { errorMessage } from '@/lib/utils/error';
 import { assertReadableChannel } from './utils';
 
-const CHANNEL_ID = /^[CG][A-Z0-9]{6,}$/;
+const CHANNEL_ID = /^[CG][A-Z0-9]{6,}$/u;
 // "Exclude the bots" cost a 40-call users.info loop in the sandbox, 37s (#97).
 // Lookups go through the harness's cached, deduplicated getUser, a few at a
 // time (users.info is rate limited); past MAX_DETAILED only ids come back.
@@ -211,7 +211,7 @@ export function getChannelsInfoTool({
 }
 
 async function channelsNamed(query: string) {
-  const name = query.trim().replace(/^#/, '');
+  const name = query.trim().replace(/^#/u, '');
   // Flaron's search leaves private channels out; its by-name lookup does
   // not, so an exact name is tried too.
   const [matches, exact] = await Promise.all([

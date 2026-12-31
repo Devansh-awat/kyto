@@ -32,11 +32,11 @@ const SHELL_MAX_TEXT_CHARS = 2000;
 // a SHORT page saying so counts — a long one is a real page quoting the words.
 const SOFT_404_MAX_CHARS = 3000;
 const SOFT_404 =
-  /\b(?:this (?:topic|page) does not exist yet|page not found|404 not found|the page you requested (?:could not be found|does not exist)|there is currently no text in this page)\b/i;
+  /\b(?:this (?:topic|page) does not exist yet|page not found|404 not found|the page you requested (?:could not be found|does not exist)|there is currently no text in this page)\b/iu;
 // A captcha or "checking your browser" page, sometimes served with a 200: it
 // was read as the page, or sent kyto through one mirror after another (#224).
 const HUMAN_CHECK =
-  /performing security verification|verify(?:ing)? (?:that )?you are (?:a )?human|checking (?:if the site connection is secure|your browser before)|just a moment\.\.\.|enable javascript and cookies to continue|complete the (?:captcha|security check)|maybe requiring captcha|unusual traffic from your (?:computer )?network|attention required! \| cloudflare/i;
+  /performing security verification|verify(?:ing)? (?:that )?you are (?:a )?human|checking (?:if the site connection is secure|your browser before)|just a moment\.\.\.|enable javascript and cookies to continue|complete the (?:captcha|security check)|maybe requiring captcha|unusual traffic from your (?:computer )?network|attention required! \| cloudflare/iu;
 const GITHUB_HOSTS = new Set(['github.com', 'raw.githubusercontent.com']);
 const GITHUB_RETRY_MS = 1000;
 const CACHE_FILL_SLACK_MS = 5000;
@@ -194,9 +194,9 @@ interface PageDates {
 const metaContent = (html: string, names: string): string | undefined => {
   const tag = new RegExp(
     `<meta\\b[^>]*(?:property|name|itemprop)=["'](?:${names})["'][^>]*>`,
-    'i'
+    'iu'
   ).exec(html)?.[0];
-  return /content=["']([^"']+)["']/i.exec(tag ?? '')?.[1];
+  return /content=["'](?<content>[^"']+)["']/iu.exec(tag ?? '')?.[1];
 };
 
 /**
@@ -213,10 +213,10 @@ export function pageDates({
 }): PageDates | undefined {
   const published =
     metaContent(html, 'article:published_time|datePublished') ??
-    /"datePublished"\s*:\s*"([^"]+)"/.exec(html)?.[1];
+    /"datePublished"\s*:\s*"(?<date>[^"]+)"/u.exec(html)?.[1];
   const modified =
     metaContent(html, 'article:modified_time|og:updated_time|dateModified') ??
-    /"dateModified"\s*:\s*"([^"]+)"/.exec(html)?.[1];
+    /"dateModified"\s*:\s*"(?<date>[^"]+)"/u.exec(html)?.[1];
   const header = headers.get('last-modified');
   const servedAt = Date.parse(headers.get('date') ?? '');
   const age = Number(headers.get('age') ?? 0) * 1000;
@@ -293,7 +293,10 @@ async function readPage({
   // the model `%PDF-1.7` plus mojibake and, when a tool result holding that
   // binary reached the restart checkpoint, broke the Postgres write (#143/#144).
   // Pull the real text out instead.
-  if (response.ok && /application\/pdf|application\/x-pdf/i.test(contentType)) {
+  if (
+    response.ok &&
+    /application\/pdf|application\/x-pdf/iu.test(contentType)
+  ) {
     const buffer = await readCappedBytes(response);
     try {
       const pdf = await getDocumentProxy(new Uint8Array(buffer));
@@ -324,21 +327,21 @@ async function readPage({
     text = contentType.includes('text/html')
       ? raw
           .replace(
-            /<(script|style|noscript|svg|nav|header|footer|aside)\b[\s\S]*?<\/\1>/gi,
+            /<(?<tag>script|style|noscript|svg|nav|header|footer|aside)\b[\s\S]*?<\/\1>/giu,
             ''
           )
           .replace(
-            /<br\s*\/?>|<\/(?:p|div|h[1-6]|li|tr|section|article|blockquote|pre)>/gi,
+            /<br\s*\/?>|<\/(?:p|div|h[1-6]|li|tr|section|article|blockquote|pre)>/giu,
             '\n'
           )
-          .replace(/<[^>]+>/g, ' ')
+          .replace(/<[^>]+>/gu, ' ')
           .replace(
-            /&(?:#39|amp|gt|lt|nbsp|quot);/g,
+            /&(?:#39|amp|gt|lt|nbsp|quot);/gu,
             (entity) => HTML_ENTITIES[entity] ?? entity
           )
-          .replace(/[ \t\r\f\v]+/g, ' ')
-          .replace(/ ?\n ?/g, '\n')
-          .replace(/\n{3,}/g, '\n\n')
+          .replace(/[ \t\r\f\v]+/gu, ' ')
+          .replace(/ ?\n ?/gu, '\n')
+          .replace(/\n{3,}/gu, '\n\n')
           .trim()
       : raw;
   } else {
@@ -439,7 +442,7 @@ export async function fetchPageText({ url }: { url: string }): Promise<string> {
   // The reader's own header has dates in it: they would count as a change.
   return via === 'direct'
     ? content
-    : content.replace(/^[\s\S]*?\nMarkdown Content:\n/, '');
+    : content.replace(/^[\s\S]*?\nMarkdown Content:\n/u, '');
 }
 
 // Pages a thread has read, so a later turn needn't fetch them again and can
@@ -453,7 +456,7 @@ const savedPages = new Map<
 >();
 
 const pageKey = ({ threadId, url }: { threadId: string; url: string }) =>
-  `${threadId} ${url.replace(/#.*$/, '').replace(/\/$/, '')}`;
+  `${threadId} ${url.replace(/#.*$/u, '').replace(/\/$/u, '')}`;
 
 function savePageForThread(entry: {
   page: Page;
@@ -599,8 +602,8 @@ async function savePage({
 }): Promise<string> {
   const { hostname, pathname } = new URL(url);
   const name = `${hostname}${pathname}`
-    .replaceAll(/[^\w.-]+/g, '_')
-    .replace(/_+$/, '')
+    .replaceAll(/[^\w.-]+/gu, '_')
+    .replace(/_+$/u, '')
     .slice(0, 120);
   const path = nodePath.join(
     context.sessionWorkDir,

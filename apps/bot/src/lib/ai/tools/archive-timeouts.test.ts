@@ -21,5 +21,5 @@ test('only a curl or wget to an archive gets the short limits (#179)', async () 
   expect(output).toContain('speed-time = 15');
   expect(output).toContain('tries = 1');
   // curl read the file without complaining about it.
-  expect(output).not.toMatch(/warning|unknown/i);
+  expect(output).not.toMatch(/warning|unknown/iu);
 });

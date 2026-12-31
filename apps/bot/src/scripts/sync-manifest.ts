@@ -64,7 +64,7 @@ async function persistTokens(tokens: {
   }
   const replace = (text: string, key: string, value: string): string => {
     const line = `${key}=${value}`;
-    const pattern = new RegExp(`^${key}=.*$`, 'm');
+    const pattern = new RegExp(`^${key}=.*$`, 'mu');
     return pattern.test(text)
       ? text.replace(pattern, line)
       : `${text}${line}\n`;

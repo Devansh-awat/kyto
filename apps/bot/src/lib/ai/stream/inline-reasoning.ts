@@ -21,8 +21,8 @@
 // reasoning. A tag next to a backtick or quote, or inside a code fence, is a
 // mention (`` `</think>` ``, `"</think>"`), never structure.
 
-const TAG = /<(\/?)(think|thinking|reasoning)\s*>/gi;
-const HAS_TAG = /<\/?(think|thinking|reasoning)\s*>/i;
+const TAG = /<(?<slash>\/?)(?<name>think|thinking|reasoning)\s*>/giu;
+const HAS_TAG = /<\/?(?<name>think|thinking|reasoning)\s*>/iu;
 // `</reasoning>` is the longest tag we look for; nothing shorter than a complete
 // tag ever needs to be held back further than this.
 const MAX_TAG_LENGTH = 12;

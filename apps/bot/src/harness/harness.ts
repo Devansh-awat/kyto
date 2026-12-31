@@ -306,15 +306,15 @@ function extractTables(event: RawSlackMessage): string | undefined {
     const rows = record.rows
       .map((row) => {
         const cells = Array.isArray(row) ? row : [];
-        return `| ${cells.map((cell) => richTextPlain(cell).replace(/\s+/g, ' ').trim() || ' ').join(' | ')} |`;
+        return `| ${cells.map((cell) => richTextPlain(cell).replace(/\s+/gu, ' ').trim() || ' ').join(' | ')} |`;
       })
-      .filter((line) => line.replace(/[|\s]/g, '').length > 0);
+      .filter((line) => line.replace(/[|\s]/gu, '').length > 0);
     if (rows.length === 0) {
       continue;
     }
     // Insert a markdown header separator after the first row so it renders as a
     // real table (Slack tables treat the first row as the header).
-    const columnCount = (rows[0]?.match(/\|/g)?.length ?? 2) - 1;
+    const columnCount = (rows[0]?.match(/\|/gu)?.length ?? 2) - 1;
     const separator = `| ${Array.from({ length: columnCount }, () => '---').join(' | ')} |`;
     tables.push([rows[0], separator, ...rows.slice(1)].join('\n'));
   }
@@ -329,13 +329,13 @@ function extractTables(event: RawSlackMessage): string | undefined {
 /** Slack wants `thumbsup`, not `:thumbsup:` — models write it with the colons
  * and every such reaction failed with `invalid_name`. */
 export function reactionName(name: string): string {
-  return name.trim().replace(/^:+|:+$/g, '');
+  return name.trim().replace(/^:+|:+$/gu, '');
 }
 
 // ChatStreamer's text buffer size: fewer appendStream calls for the same text.
 const STREAM_BUFFER_CHARS = 256;
-const LEADING_BLANK_LINES = /^(?:[ \t]*\n)+/;
-const TRAILING_WHITESPACE = /\s+$/;
+const LEADING_BLANK_LINES = /^(?:[ \t]*\n)+/u;
+const TRAILING_WHITESPACE = /\s+$/u;
 // The plain-text twin of a refused stream's fallback post, for notifications.
 const NOTIFICATION_TEXT_CHARS = 3000;
 const startedStreamSchema = z.looseObject({ ts: z.string() });

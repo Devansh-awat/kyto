@@ -49,7 +49,7 @@ const RATE_LIMIT_RETRY_DELAY_MS = [1000, 1000, 1000];
 // OpenRouter's body for that 429: `"limit_source":"upstream_provider_shared_pool"`
 // and "… is temporarily rate-limited upstream. Please retry shortly".
 const UPSTREAM_POOL_LIMIT =
-  /upstream_provider_shared_pool|temporarily rate-limited upstream/;
+  /upstream_provider_shared_pool|temporarily rate-limited upstream/u;
 
 export type FetchInput = string | URL | Request;
 

@@ -40,7 +40,7 @@ function resolvePath(context: SandboxContext, path: string): string {
   );
 }
 
-const VIDEO = /\.(?:mp4|mov|webm|mkv|avi|m4v)$/i;
+const VIDEO = /\.(?:mp4|mov|webm|mkv|avi|m4v)$/iu;
 const SHEET_COLUMNS = 5;
 const SHEET_FRAMES = 20;
 const SHEET_FRAME_WIDTH = 480;

@@ -38,7 +38,10 @@ function replyText(message: Message): string {
   // the person saying so.
   return (
     text.length > MAX_REPLY_CHARS ? `${text.slice(0, MAX_REPLY_CHARS)}…` : text
-  ).replace(/^(\W*)(PERSON|ASSISTANT)\b/gim, '$1(quoted) $2');
+  ).replace(
+    /^(?<before>\W*)(?<speaker>PERSON|ASSISTANT)\b/gimu,
+    '$1(quoted) $2'
+  );
 }
 
 /**

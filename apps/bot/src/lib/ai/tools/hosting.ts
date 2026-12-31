@@ -25,11 +25,11 @@ const LOG_LINES = 100;
 const MAX_LOG_LINES = 1000;
 const MAX_EDITORS = 10;
 // One DNS label, and nothing kyto's own host may want.
-const NAME = /^[a-z][a-z0-9-]{1,38}[a-z0-9]$/;
+const NAME = /^[a-z][a-z0-9-]{1,38}[a-z0-9]$/u;
 const RESERVED_NAMES = new Set(['www', 'api', 'mail', 'admin', 'kyto']);
 const runtimeSchema = z.enum(['bun', 'node', 'python']);
 const nameSchema = z.string().min(1).describe("The app's name.");
-const userIdSchema = z.string().regex(/^[UW][A-Z0-9]+$/, 'a Slack user id');
+const userIdSchema = z.string().regex(/^[UW][A-Z0-9]+$/u, 'a Slack user id');
 
 interface HostingActor {
   getSandboxContext: () => SandboxContext;

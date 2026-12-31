@@ -82,8 +82,8 @@ const FLAGS = new Set([
   '--url',
 ]);
 
-const FLAG = /^--?[a-z]/i;
-const WORKSPACE_ID = /^[TE][A-Z0-9]+$/;
+const FLAG = /^--?[a-z]/iu;
+const WORKSPACE_ID = /^[TE][A-Z0-9]+$/u;
 
 /** Shell-like split: quotes group words, a backslash escapes, nothing expands. */
 export function splitCommand(command: string): string[] {
@@ -109,7 +109,7 @@ export function splitCommand(command: string): string[] {
       index += 1;
       current += command.charAt(index);
       started = true;
-    } else if (/\s/.test(char)) {
+    } else if (/\s/u.test(char)) {
       if (started) {
         args.push(current);
         current = '';
@@ -160,8 +160,8 @@ const SHELL_OPERATORS = new Set(['|', '||', '&&', ';', '>', '>>', '<']);
 function pageKey(raw: string): string | undefined {
   try {
     const url = new URL(raw);
-    const path = url.pathname.replace(/\/+$/, '');
-    const client = /^\/client\/[^/]+(\/.*)?$/.exec(path);
+    const path = url.pathname.replace(/\/+$/u, '');
+    const client = /^\/client\/[^/]+(?<path>\/.*)?$/u.exec(path);
     return url.hostname === 'app.slack.com' && client
       ? `client${client[1] ?? ''}${url.search}`
       : `${url.host}${path}${url.search}`;
@@ -186,10 +186,12 @@ export function isSamePage({
   return key !== undefined && key === pageKey(current);
 }
 
-const CONVERSATION_ID = /^[CDG][A-Z0-9]{8,}$/;
-const MESSAGE_TS = /^\d{10}\.\d{6}$/;
-const THREAD_ID = /^slack:([CDG][A-Z0-9]{8,})(?::(\d{10}\.\d{6}))?$/;
-const PERMALINK_PATH = /^\/archives\/([CDG][A-Z0-9]{8,})\/p(\d{10})(\d{6})\/?$/;
+const CONVERSATION_ID = /^[CDG][A-Z0-9]{8,}$/u;
+const MESSAGE_TS = /^\d{10}\.\d{6}$/u;
+const THREAD_ID =
+  /^slack:(?<channel>[CDG][A-Z0-9]{8,})(?::(?<threadTs>\d{10}\.\d{6}))?$/u;
+const PERMALINK_PATH =
+  /^\/archives\/(?<channel>[CDG][A-Z0-9]{8,})\/p(?<seconds>\d{10})(?<micros>\d{6})\/?$/u;
 
 /** The web client's own URL for a conversation, or a thread in it. */
 export function clientUrl({
@@ -280,7 +282,7 @@ function refusal(args: string[]): string | undefined {
       return first === undefined ||
         first === 'list' ||
         first === 'close' ||
-        /^\d+$/.test(first)
+        /^\d+$/u.test(first)
         ? undefined
         : 'tab supports: new [url], list, close [n], <n>.';
     case 'get':
@@ -305,7 +307,7 @@ export type ParsedCommand =
 
 // agent-browser's `wait` takes milliseconds or a selector: `wait 3s` waited 25 s
 // for an element called "3s", and `wait 5` waited 5 ms.
-const WAIT_SECONDS = /^(\d{1,3})s?$/;
+const WAIT_SECONDS = /^(?<seconds>\d{1,3})s?$/u;
 const MAX_SECONDS_GUESS = 60;
 
 function waitInMs(args: string[]): string[] {
@@ -324,7 +326,7 @@ function waitInMs(args: string[]): string[] {
 // `eval document.querySelectorAll("button")` ran `querySelectorAll(button)` and
 // threw "button is not defined". It goes through as typed, unless the whole
 // script is one quoted string, which is unwrapped the way a shell would.
-const SCRIPT_COMMAND = /^(eval|wait\s+--fn)\s+([\s\S]+)$/;
+const SCRIPT_COMMAND = /^(?<command>eval|wait\s+--fn)\s+(?<script>[\s\S]+)$/u;
 
 function scriptArgs(prefix: string, script: string): string[] {
   const words = splitCommand(prefix);

@@ -2,15 +2,15 @@
 // the raw Slack channel id (C123…) the Web API expects, and back.
 
 // Slack channel ids start with C (public), G (private/group) or D (DM).
-const RAW_SLACK_CHANNEL_ID = /^[CGD][A-Z0-9]+$/;
+const RAW_SLACK_CHANNEL_ID = /^[CGD][A-Z0-9]+$/u;
 // Slack renders a channel mention as `<#C123ABC|name>`; users/models often paste
 // that, or a bare `#C123ABC`, when they mean a channel.
-const SLACK_CHANNEL_MENTION = /^<#([CGD][A-Z0-9]+)(?:\|[^>]*)?>$/;
+const SLACK_CHANNEL_MENTION = /^<#(?<channelId>[CGD][A-Z0-9]+)(?:\|[^>]*)?>$/u;
 
 // Slack renders a user mention as `<@U123ABC>`; models and users paste that, a
 // bare `@U123ABC`, or the raw id when naming someone.
-const SLACK_USER_MENTION = /^<@([UW][A-Z0-9]+)(?:\|[^>]*)?>$/;
-const RAW_SLACK_USER_ID = /^[UW][A-Z0-9]+$/;
+const SLACK_USER_MENTION = /^<@(?<userId>[UW][A-Z0-9]+)(?:\|[^>]*)?>$/u;
+const RAW_SLACK_USER_ID = /^[UW][A-Z0-9]+$/u;
 
 /**
  * Normalize the shapes a user reference arrives in into a raw Slack user id.
@@ -93,8 +93,8 @@ export function toChatSlackChannelId(channelId: string): string {
 // `https://<workspace>.slack.com/archives/C123/p1777084846201899[?thread_ts=…]`,
 // and Enterprise Grid's `<workspace>.enterprise.slack.com` (#115).
 const SLACK_PERMALINK =
-  /^https:\/\/(?:[a-z0-9-]+\.)+slack\.com\/archives\/([CGD][A-Z0-9]+)\/p(\d{10})(\d{6})(?:[/?#]|$)/;
-const SLACK_TS = /^\d{10}\.\d{6}$/;
+  /^https:\/\/(?:[a-z0-9-]+\.)+slack\.com\/archives\/(?<channel>[CGD][A-Z0-9]+)\/p(?<seconds>\d{10})(?<micros>\d{6})(?:[/?#]|$)/u;
+const SLACK_TS = /^\d{10}\.\d{6}$/u;
 
 /**
  * The channel, message ts and thread of a Slack message permalink, or null.
