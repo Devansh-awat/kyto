@@ -43,7 +43,7 @@ const HASH_FACTOR = 131;
 
 function hashString(value: string): number {
   let hash = value.length % HASH_MODULUS;
-  for (let index = 0; index < value.length; index++) {
+  for (let index = 0; index < value.length; index += 1) {
     hash = (hash * HASH_FACTOR + value.charCodeAt(index)) % HASH_MODULUS;
   }
   return hash;
@@ -116,7 +116,7 @@ export function comparePrefix(
       break;
     }
     stableChars += after.chars;
-    index++;
+    index += 1;
   }
   let totalChars = 0;
   for (const unit of next) {

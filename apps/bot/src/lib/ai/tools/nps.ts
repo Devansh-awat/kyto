@@ -146,12 +146,12 @@ export function npsResultsTool(actor: NpsActor) {
           const surveys = await listNpsSurveysInChannel(location.channelId);
           return {
             success: true,
-            surveys: surveys.map((survey) => ({
-              closesAt: survey.closesAt.toISOString(),
-              createdBy: survey.createdBy,
-              id: survey.id,
-              open: !isNpsClosed(survey),
-              question: survey.question,
+            surveys: surveys.map((row) => ({
+              closesAt: row.closesAt.toISOString(),
+              createdBy: row.createdBy,
+              id: row.id,
+              open: !isNpsClosed(row),
+              question: row.question,
             })),
           };
         }

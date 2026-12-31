@@ -50,7 +50,6 @@ export function kytoIdentityOf({
   if (userId && userId === slack.userAccountId) {
     return 'account';
   }
-  return;
 }
 
 // The account deletes only its OWN messages here — the session is never a

@@ -1,10 +1,7 @@
 import { asc, eq, inArray } from 'drizzle-orm';
 import { db } from '../client';
-import {
-  type ChannelGroup,
-  channelGroupChannels,
-  channelGroups,
-} from '../schema/channel-groups';
+import type { ChannelGroup } from '../schema/channel-groups';
+import { channelGroupChannels, channelGroups } from '../schema/channel-groups';
 
 export type { ChannelGroup } from '../schema/channel-groups';
 

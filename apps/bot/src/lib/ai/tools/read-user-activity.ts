@@ -74,17 +74,17 @@ export function byChannel(posts: Post[]) {
   for (const post of [...posts].sort((a, b) => Number(a.ts) - Number(b.ts))) {
     groups.set(post.channelId, [...(groups.get(post.channelId) ?? []), post]);
   }
-  const line = ({ cut, post }: { cut: number; post: Post }) => {
+  const line = ({ cut: limit, post }: { cut: number; post: Post }) => {
     const text = post.text.replace(/\s+/g, ' ').trim();
-    const shown = text.length > cut ? `${text.slice(0, cut)}…` : text;
+    const shown = text.length > limit ? `${text.slice(0, limit)}…` : text;
     const inThread =
       post.threadTs && post.threadTs !== post.ts
         ? ` [in thread ${post.threadTs}]`
         : '';
     return `${isoOf(post.ts).slice(0, 16)}Z ${post.ts}${inThread}: ${shown}`;
   };
-  const size = (cut: number) =>
-    posts.reduce((sum, post) => sum + line({ cut, post }).length, 0);
+  const size = (limit: number) =>
+    posts.reduce((sum, post) => sum + line({ cut: limit, post }).length, 0);
   const smallest = Math.min(...TEXT_CUTS);
   const cut = TEXT_CUTS.find((at) => size(at) <= MAX_TOTAL_CHARS) ?? smallest;
   return {

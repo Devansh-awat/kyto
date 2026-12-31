@@ -58,7 +58,7 @@ bot.onAction(MCP_ACCEPT_ACTION, async (event) => {
     return;
   }
   const { gate, settle } = outcome.claimed;
-  const userId = event.user.userId;
+  const { userId } = event.user;
   let saved = false;
   if (outcome.threadable) {
     saved = await addMcpThreadGrant({

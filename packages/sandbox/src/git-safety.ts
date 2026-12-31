@@ -18,11 +18,11 @@
 
 /** Minimal view of a sandbox session (LazySandbox satisfies it). */
 export interface GitSafetyRunner {
-  run(input: {
+  run: (input: {
     abortSignal?: AbortSignal;
     command: string;
     workingDirectory?: string;
-  }): PromiseLike<{ exitCode: number; stderr: string; stdout: string }>;
+  }) => PromiseLike<{ exitCode: number; stderr: string; stdout: string }>;
 }
 
 /**

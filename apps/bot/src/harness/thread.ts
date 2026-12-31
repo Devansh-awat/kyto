@@ -136,7 +136,7 @@ function cacheSubscription(threadId: string, state: ThreadState | null): void {
 let subscriptionWrites = 0;
 
 function invalidateSubscription(threadId: string): void {
-  subscriptionWrites++;
+  subscriptionWrites += 1;
   subscriptionCache.delete(threadId);
 }
 

@@ -274,7 +274,7 @@ describe('background registry lifetime', () => {
       });
     };
     const start = functions();
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < 10; i += 1) {
       turn(`slack:C2:2.00000${i}`);
     }
     // Before the fix each thread pinned its turn's 5000 closures: +50k here.

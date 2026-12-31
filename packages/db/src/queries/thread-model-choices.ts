@@ -1,9 +1,7 @@
 import { lt } from 'drizzle-orm';
 import { db } from '../client';
-import {
-  type ThreadModelChoiceRow,
-  threadModelChoices,
-} from '../schema/thread-model-choices';
+import type { ThreadModelChoiceRow } from '../schema/thread-model-choices';
+import { threadModelChoices } from '../schema/thread-model-choices';
 
 /** Every live choice; rows untouched for `maxAgeMs` are dropped first. */
 export async function loadThreadModelChoices(

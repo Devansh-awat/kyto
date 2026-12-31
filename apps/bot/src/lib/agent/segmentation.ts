@@ -61,10 +61,10 @@ function isThinkingCard(value: { id?: string; title?: string }): boolean {
 }
 
 export function createSegmenter(): {
-  newMessage(): void;
-  next(
+  newMessage: () => void;
+  next: (
     value: string | { id?: string; title?: string; type?: string }
-  ): SegmentAction;
+  ) => SegmentAction;
 } {
   // A card other than thinking: text after one of those opens a new message.
   let sawCard = false;

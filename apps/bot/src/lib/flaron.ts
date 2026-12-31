@@ -218,7 +218,7 @@ export async function lookupFlaronUser(
   if (!data) {
     return;
   }
-  const user = data.user;
+  const { user } = data;
   return {
     deleted: user?.deleted,
     fraud: data.fraud ?? undefined,

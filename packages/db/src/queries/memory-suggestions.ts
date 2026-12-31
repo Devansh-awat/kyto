@@ -1,12 +1,7 @@
 import { and, asc, desc, eq, isNull } from 'drizzle-orm';
 import { db } from '../client';
-import {
-  type Memory,
-  type MemorySuggestion,
-  memories,
-  memoryFiles,
-  memorySuggestions,
-} from '../schema';
+import type { Memory, MemorySuggestion } from '../schema';
+import { memories, memoryFiles, memorySuggestions } from '../schema';
 
 export interface SuggestedMemory {
   memory: Memory;

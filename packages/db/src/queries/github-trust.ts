@@ -1,11 +1,7 @@
 import { and, desc, eq } from 'drizzle-orm';
 import { db } from '../client';
-import {
-  type GithubRequest,
-  type GithubTrust,
-  githubRequests,
-  githubTrust,
-} from '../schema';
+import type { GithubRequest, GithubTrust } from '../schema';
+import { githubRequests, githubTrust } from '../schema';
 
 export type { GithubRequest, GithubTrust } from '../schema';
 

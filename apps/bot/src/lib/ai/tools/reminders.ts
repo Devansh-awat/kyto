@@ -1,4 +1,9 @@
 import { randomBytes } from 'node:crypto';
+import type {
+  Reminder,
+  ReminderSchedule,
+  ReminderTrigger,
+} from '@repo/db/queries';
 import {
   cancelReminder as cancelReminderRow,
   createReminder,
@@ -7,9 +12,6 @@ import {
   listReminderPostGrants,
   listUserReminders,
   pauseReminder as pauseReminderRow,
-  type Reminder,
-  type ReminderSchedule,
-  type ReminderTrigger,
   resumeReminder as resumeReminderRow,
   revokeReminderPostGrant,
   updateReminder as updateReminderRow,
@@ -708,6 +710,7 @@ async function buildTrigger({
   if (input.on === 'slack_message') {
     if (input.regex && input.pattern) {
       try {
+        // biome-ignore lint/correctness/noUnusedInstantiation: it throws on a bad pattern.
         new RegExp(input.pattern, 'i');
       } catch (error) {
         return {
@@ -1149,7 +1152,7 @@ You may only edit a reminder the person you are talking to created, or one they 
         if (!built.ok) {
           return { error: built.error, success: false };
         }
-        schedule = built.schedule;
+        ({ schedule } = built);
       } else if (
         existing.recurrence === 'interval' &&
         (intervalSeconds !== undefined ||
@@ -1169,7 +1172,7 @@ You may only edit a reminder the person you are talking to created, or one they 
         if (!built.ok) {
           return { error: built.error, success: false };
         }
-        schedule = built.schedule;
+        ({ schedule } = built);
       } else if (
         existing.recurrence === 'cron' &&
         (nextKind !== existing.kind || Boolean(postWhen))
@@ -1186,7 +1189,7 @@ You may only edit a reminder the person you are talking to created, or one they 
         if (!built.ok) {
           return { error: built.error, success: false };
         }
-        schedule = built.schedule;
+        ({ schedule } = built);
       }
 
       const parsedEditors = parseEditors(editors);

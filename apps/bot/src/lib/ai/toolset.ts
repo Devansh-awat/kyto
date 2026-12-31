@@ -1,17 +1,13 @@
 import nodePath from 'node:path/posix';
-import {
-  type ImageInput,
-  type SandboxContext,
-  SKIP_TOOL_NAME,
-  subagentAttempt,
-  UPGRADE_TOOL_NAME,
-} from '@repo/ai';
+import type { ImageInput, SandboxContext } from '@repo/ai';
+import { SKIP_TOOL_NAME, subagentAttempt, UPGRADE_TOOL_NAME } from '@repo/ai';
 import {
   listGroupIdsForChannel,
   listMcpServers,
   listSharedMcpServers,
 } from '@repo/db/queries';
-import { type Tool, type ToolSet, tool } from 'ai';
+import type { Tool, ToolSet } from 'ai';
+import { tool } from 'ai';
 import { z } from 'zod';
 import { env } from '@/env';
 import type { KytoBot } from '@/harness/bot';
@@ -20,7 +16,8 @@ import type { Message } from '@/harness/types';
 import { repeatedEffect, startEffect } from '@/lib/agent/inflight';
 import { noteToolNames } from '@/lib/agent/leaked-tool-name';
 import { threadModelChoice } from '@/lib/agent/model-choice';
-import { buildMcpTools, type McpPermissionRequest } from '@/lib/ai/mcp';
+import type { McpPermissionRequest } from '@/lib/ai/mcp';
+import { buildMcpTools } from '@/lib/ai/mcp';
 import { withBuiltinMcpServers } from '@/lib/ai/mcp-builtin';
 import { withMcpOauth } from '@/lib/ai/mcp-oauth';
 import { resolveTurnMcpServers } from '@/lib/ai/mcp-scope';
@@ -50,8 +47,8 @@ import { askQuestionTool } from './tools/ask-question';
 import { auditGithubReposTool } from './tools/audit-github-repos';
 import { backgroundProcessTools } from './tools/background';
 import { browserTools } from './tools/browser';
+import type { CanvasTurn } from './tools/canvas';
 import {
-  type CanvasTurn,
   canvasDeleteTool,
   canvasEditTool,
   canvasListTool,
@@ -163,7 +160,8 @@ import { submitFeedbackTool } from './tools/submit-feedback';
 import { summarizeThreadTool } from './tools/summarize-thread';
 import { textToSpeechTool } from './tools/text-to-speech';
 import { todoTool } from './tools/todo';
-import { type Escalation, upgradeModelTool } from './tools/upgrade-model';
+import type { Escalation } from './tools/upgrade-model';
+import { upgradeModelTool } from './tools/upgrade-model';
 import { uploadFileTool } from './tools/upload-file';
 import { fetchUrlsTool, fetchUrlTool, getPermalinkTool } from './tools/url';
 import { viewImageTool } from './tools/view-image';
@@ -1541,9 +1539,9 @@ export async function buildTools({
           finishEffect?.('failed');
           // Rethrown as-is unless a secret was found: an abort must stay an
           // abort for the loop to recognise it.
-          const message = errorMessage(error);
-          const clean = redactSecrets(message, `tool ${name} error`);
-          throw clean === message ? error : new Error(clean);
+          const thrown = errorMessage(error);
+          const clean = redactSecrets(thrown, `tool ${name} error`);
+          throw clean === thrown ? error : new Error(clean);
         } finally {
           running -= 1;
           toolDone?.();

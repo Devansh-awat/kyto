@@ -91,13 +91,13 @@ export function splitCommand(command: string): string[] {
   let current = '';
   let started = false;
   let quote: '"' | "'" | undefined;
-  for (let index = 0; index < command.length; index++) {
+  for (let index = 0; index < command.length; index += 1) {
     const char = command.charAt(index);
     if (quote) {
       if (char === quote) {
         quote = undefined;
       } else if (char === '\\' && quote === '"' && index + 1 < command.length) {
-        index++;
+        index += 1;
         current += command.charAt(index);
       } else {
         current += char;
@@ -106,7 +106,7 @@ export function splitCommand(command: string): string[] {
       quote = char;
       started = true;
     } else if (char === '\\' && index + 1 < command.length) {
-      index++;
+      index += 1;
       current += command.charAt(index);
       started = true;
     } else if (/\s/.test(char)) {
@@ -166,7 +166,7 @@ function pageKey(raw: string): string | undefined {
       ? `client${client[1] ?? ''}${url.search}`
       : `${url.host}${path}${url.search}`;
   } catch {
-    return;
+    // Not a URL: no key.
   }
 }
 
@@ -301,8 +301,7 @@ function refusal(args: string[]): string | undefined {
 }
 
 export type ParsedCommand =
-  | { args: string[]; ok: true }
-  | { error: string; ok: false };
+  { args: string[]; ok: true } | { error: string; ok: false };
 
 // agent-browser's `wait` takes milliseconds or a selector: `wait 3s` waited 25 s
 // for an element called "3s", and `wait 5` waited 5 ms.
@@ -357,6 +356,6 @@ export function parseCommand(command: string): ParsedCommand {
   } catch (error) {
     return { error: errorMessage(error), ok: false };
   }
-  const error = refusal(args);
-  return error ? { error, ok: false } : { args, ok: true };
+  const refused = refusal(args);
+  return refused ? { error: refused, ok: false } : { args, ok: true };
 }

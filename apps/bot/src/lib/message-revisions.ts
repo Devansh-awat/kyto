@@ -1,8 +1,8 @@
+import type { MessageRevision } from '@repo/db/queries';
 import {
   clearThreadRevisions,
   getThreadSubscription,
   listThreadRevisions,
-  type MessageRevision,
   pruneMessageRevisions,
   recordMessageRevision,
 } from '@repo/db/queries';

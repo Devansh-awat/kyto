@@ -1,8 +1,5 @@
-import {
-  type ApprovalRequest,
-  decideApprovalRequest,
-  setApprovalOutcome,
-} from '@repo/db/queries';
+import type { ApprovalRequest } from '@repo/db/queries';
+import { decideApprovalRequest, setApprovalOutcome } from '@repo/db/queries';
 import { env } from '@/env';
 import type { ActionEvent } from '@/harness/types';
 import { executeApproval } from '@/lib/approvals/execute';

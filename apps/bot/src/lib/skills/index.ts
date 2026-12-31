@@ -1,16 +1,17 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import nodePath from 'node:path';
+import type { StoredSkill } from '@repo/db/queries';
 import {
   deleteSkill,
   listSkillRevisions,
   listStoredSkills,
-  type StoredSkill,
   saveSkill,
 } from '@repo/db/queries';
 import { z } from 'zod';
 import logger from '@/lib/logger';
 import { toLogError } from '@/lib/utils/error';
-import { githubSkillSource, type ParsedSkill, parseSkill } from './parse';
+import type { ParsedSkill } from './parse';
+import { githubSkillSource, parseSkill } from './parse';
 
 // Skills: named instructions kyto loads when a task matches (owner's ask,
 // 2026-09-29, after coolton's). The index — name and description of each — is

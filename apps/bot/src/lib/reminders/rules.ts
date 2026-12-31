@@ -1,10 +1,10 @@
-import {
-  computeNextRun,
-  type Reminder,
-  type ReminderKind,
-  type ReminderSchedule,
-  type ReminderWatch,
+import type {
+  Reminder,
+  ReminderKind,
+  ReminderSchedule,
+  ReminderWatch,
 } from '@repo/db/queries';
+import { computeNextRun } from '@repo/db/queries';
 import { errorMessage } from '@/lib/utils/error';
 
 // The rules every way of creating or editing a reminder enforces — the
@@ -38,8 +38,7 @@ export interface ScheduleArgs {
 }
 
 type ScheduleResult =
-  | { ok: true; schedule: ReminderSchedule }
-  | { ok: false; error: string };
+  { ok: true; schedule: ReminderSchedule } | { ok: false; error: string };
 
 export function buildSchedule(
   args: ScheduleArgs & { recurrence: Recurrence },

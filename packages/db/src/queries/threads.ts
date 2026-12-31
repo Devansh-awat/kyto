@@ -1,9 +1,7 @@
 import { eq } from 'drizzle-orm';
 import { db } from '../client';
-import {
-  type ThreadSubscription,
-  threadSubscriptions,
-} from '../schema/threads';
+import type { ThreadSubscription } from '../schema/threads';
+import { threadSubscriptions } from '../schema/threads';
 
 export async function getThreadSubscription(
   threadId: string

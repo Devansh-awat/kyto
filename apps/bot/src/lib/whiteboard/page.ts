@@ -43,7 +43,7 @@ async function buildAssets(): Promise<WhiteboardAssets> {
     minify: true,
     target: 'browser',
   });
-  const output = result.outputs[0];
+  const [output] = result.outputs;
   if (!(result.success && output)) {
     throw new AggregateError(result.logs, 'whiteboard client build failed');
   }

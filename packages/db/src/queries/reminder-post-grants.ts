@@ -1,11 +1,7 @@
 import { and, desc, eq, sql } from 'drizzle-orm';
 import { db } from '../client';
-import {
-  type ApprovalRequest,
-  approvalRequests,
-  type ReminderPostGrant,
-  reminderPostGrants,
-} from '../schema';
+import type { ApprovalRequest, ReminderPostGrant } from '../schema';
+import { approvalRequests, reminderPostGrants } from '../schema';
 
 export type { ReminderPostGrant } from '../schema';
 

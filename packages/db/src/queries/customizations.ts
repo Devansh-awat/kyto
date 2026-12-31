@@ -1,10 +1,7 @@
 import { eq } from 'drizzle-orm';
 import { db } from '../client';
-import {
-  type ModelMode,
-  type UserCustomization,
-  userCustomizations,
-} from '../schema';
+import type { ModelMode, UserCustomization } from '../schema';
+import { userCustomizations } from '../schema';
 
 export type { ModelMode } from '../schema';
 

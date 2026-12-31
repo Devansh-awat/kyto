@@ -111,6 +111,7 @@ export function decryptSecret(stored: string, passphrase?: string): string {
   } catch {
     // Swallow the underlying error: node's message is generic, but its `cause`
     // chain has been known to carry buffers. Never let one reach a log.
+    // biome-ignore lint/style/useErrorCause: the cause may carry key material.
     throw new SecretCryptoError(
       'Could not decrypt secret (wrong key or tampered payload).'
     );

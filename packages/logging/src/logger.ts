@@ -1,10 +1,7 @@
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
-import pino, {
-  transport as createTransport,
-  type Logger as PinoLogger,
-  type TransportTargetOptions,
-} from 'pino';
+import type { Logger as PinoLogger, TransportTargetOptions } from 'pino';
+import pino, { transport as createTransport } from 'pino';
 
 export type Logger = PinoLogger;
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error';

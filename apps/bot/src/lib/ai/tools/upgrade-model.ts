@@ -68,7 +68,7 @@ export function rememberUpgrade(threadId: string): void {
     }
     // Still full: the oldest entry is the least likely to be an active thread.
     if (sticky.size >= STICKY_MAX_THREADS) {
-      const oldest = [...sticky.entries()].sort((a, b) => a[1] - b[1])[0];
+      const [oldest] = [...sticky.entries()].sort((a, b) => a[1] - b[1]);
       if (oldest) {
         sticky.delete(oldest[0]);
       }

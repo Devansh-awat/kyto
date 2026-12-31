@@ -1,12 +1,10 @@
-import {
-  advanceReminder,
-  getDueReminders,
-  type Reminder,
-} from '@repo/db/queries';
+import type { Reminder } from '@repo/db/queries';
+import { advanceReminder, getDueReminders } from '@repo/db/queries';
 import type { KytoBot as Chat } from '@/harness/bot';
 import { fetchUrlText } from '@/lib/ai/tools/url';
 import { slack } from '@/lib/chat';
-import { type ResolvedIdentity, resolveIdentity } from '@/lib/identity';
+import type { ResolvedIdentity } from '@/lib/identity';
+import { resolveIdentity } from '@/lib/identity';
 import logger from '@/lib/logger';
 import { reminderOrigin } from '@/lib/message-origins';
 import { runReminderAgent } from '@/lib/reminders/agent';

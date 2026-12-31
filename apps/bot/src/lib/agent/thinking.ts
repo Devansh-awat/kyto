@@ -1,12 +1,12 @@
+import type { StoredThinkingTurn } from '@repo/db/queries';
 import {
   clearThreadThinking,
   getThreadThinking,
-  type StoredThinkingTurn,
   saveThreadThinking,
 } from '@repo/db/queries';
+import type { RecalledTurn } from '@/lib/agent/thinking-render';
 import {
   MAX_TURN_CHARS,
-  type RecalledTurn,
   renderThinking as renderThinkingBlock,
   tail,
 } from '@/lib/agent/thinking-render';

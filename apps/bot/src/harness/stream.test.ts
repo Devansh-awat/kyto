@@ -268,14 +268,14 @@ describe('streamed reply text', () => {
     const { harness } = fakeSlack({ limit: 12_000 });
     let text = '';
     const refuseBlocks = (args: object) => {
-      const chunks: unknown[] =
+      const sent: unknown[] =
         'chunks' in args && Array.isArray(args.chunks) ? args.chunks : [];
-      if (JSON.stringify(chunks).includes('"type":"blocks"')) {
+      if (JSON.stringify(sent).includes('"type":"blocks"')) {
         return Promise.reject(
           new Error('An API error occurred: invalid_blocks')
         );
       }
-      for (const chunk of chunks) {
+      for (const chunk of sent) {
         text += (chunk as { text?: string }).text ?? '';
       }
       return Promise.resolve({ ok: true, ts: '1.000' });

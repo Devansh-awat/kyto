@@ -14,7 +14,7 @@ export interface ParsedSkill {
 
 function scalar(raw: string): string {
   const value = raw.trim();
-  const quote = value[0];
+  const [quote] = value;
   if ((quote === "'" || quote === '"') && value.at(-1) === quote) {
     const inner = value.slice(1, -1);
     return quote === "'" ? inner.replaceAll("''", "'") : inner;

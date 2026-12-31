@@ -1,6 +1,7 @@
 import { and, asc, eq, lte, sql } from 'drizzle-orm';
 import { db } from '../client';
-import { type ThreadWake, threadWakes } from '../schema';
+import type { ThreadWake } from '../schema';
+import { threadWakes } from '../schema';
 
 export async function createThreadWake(input: {
   asUserAccount: boolean;

@@ -109,7 +109,6 @@ export async function hydrateLoadedTools(threadId: string): Promise<void> {
   const row = await getThreadLoadedTools({ since, threadId }).catch(
     (error: unknown) => {
       logger.warn({ error, threadId }, '[loaded-tools] read failed');
-      return;
     }
   );
   // A concurrent turn in the same thread may have filled it while we read.

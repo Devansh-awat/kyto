@@ -5,10 +5,10 @@ const VISIT_TIMEOUT_MS = 10 * 60 * 1000;
 
 export interface SandboxVisit {
   /** A link to one file that stops working after `seconds`. */
-  fileLink(input: { path: string; seconds: number }): Promise<string>;
-  run(
+  fileLink: (input: { path: string; seconds: number }) => Promise<string>;
+  run: (
     command: string
-  ): Promise<{ exitCode: number; stderr: string; stdout: string }>;
+  ) => Promise<{ exitCode: number; stderr: string; stdout: string }>;
 }
 
 /**

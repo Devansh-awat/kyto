@@ -1,4 +1,5 @@
-import { getMessageOrigin, type MessageOrigin } from '@repo/db/queries';
+import type { MessageOrigin } from '@repo/db/queries';
+import { getMessageOrigin } from '@repo/db/queries';
 import { z } from 'zod';
 import { env } from '@/env';
 import { kytoIdentityOf } from '@/features/thread-cleanup';

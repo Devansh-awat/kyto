@@ -1,6 +1,7 @@
 import { asc, eq, gt, isNull, or } from 'drizzle-orm';
 import { db } from '../client';
-import { type BannedUser, bannedUsers } from '../schema';
+import type { BannedUser } from '../schema';
+import { bannedUsers } from '../schema';
 
 export type { BannedUser } from '../schema';
 

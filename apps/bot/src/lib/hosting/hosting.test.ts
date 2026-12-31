@@ -1,10 +1,9 @@
 import { afterAll, beforeEach, describe, expect, mock, test } from 'bun:test';
 import type { HostedApp } from '@repo/db/queries';
+import * as realQueries from '@repo/db/queries';
 import type { AppRequest } from '@/lib/hosting';
 
 type NewHostedApp = Parameters<typeof realQueries.createHostedApp>[0];
-
-import * as realQueries from '@repo/db/queries';
 
 const env = {
   HOSTING_ORCHARD_PROJECT: 'b85a4ba7-5e13-4503-9601-1dd69515ae87',
@@ -58,8 +57,8 @@ const asked: { payload: Record<string, unknown> }[] = [];
 const realRequests = await import('@/lib/approvals/request');
 mock.module('@/lib/approvals/request', () => ({
   ...realRequests,
-  requestApproval: (request: { payload: Record<string, unknown> }) => {
-    asked.push(request);
+  requestApproval: (approval: { payload: Record<string, unknown> }) => {
+    asked.push(approval);
     return Promise.resolve({ id: asked.length, message: 'queued' });
   },
 }));

@@ -123,8 +123,7 @@ export function isPrivateAddress(address: string): boolean {
 }
 
 export type PublicUrlCheck =
-  | { ok: false; reason: string }
-  | { ok: true; url: URL };
+  { ok: false; reason: string } | { ok: true; url: URL };
 
 /**
  * The cheap, synchronous half: shape, scheme, and anything that is obviously an
@@ -219,7 +218,7 @@ export async function publicFetchFollowed(
   init: RequestInit = {}
 ): Promise<{ finalUrl: string; response: Response }> {
   let current = url;
-  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
     await assertPublicHost(current);
     const response = await fetch(current, { ...init, redirect: 'manual' });
     const location = response.headers.get('location');

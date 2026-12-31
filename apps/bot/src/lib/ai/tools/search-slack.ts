@@ -362,7 +362,7 @@ export function searchSlackTool({ message }: { message: Message }) {
     query: string;
   }) {
     const query = slackQuery(asked);
-    const userId = message.author.userId;
+    const { userId } = message.author;
     const currentChannel = slack.channelIdFromThreadId(message.threadId);
     const parsedRaw = actionTokenSchema.safeParse(message.raw);
     const eventToken = parsedRaw.success

@@ -1,9 +1,9 @@
-import {
-  type Reminder,
-  type ReminderWatch,
-  type ReminderWatchState,
-  saveWatchCheck,
+import type {
+  Reminder,
+  ReminderWatch,
+  ReminderWatchState,
 } from '@repo/db/queries';
+import { saveWatchCheck } from '@repo/db/queries';
 import { fetchPageText } from '@/lib/ai/tools/url';
 import logger from '@/lib/logger';
 import { runReminderCommand } from '@/lib/reminders/bash';
@@ -128,7 +128,8 @@ export async function checkWatch({
     });
     if (fails === FAILS_BEFORE_TELLING) {
       throw new Error(
-        `${fails} checks in a row failed, the last one with: ${errorMessage(error)}`
+        `${fails} checks in a row failed, the last one with: ${errorMessage(error)}`,
+        { cause: error }
       );
     }
     logger.info(

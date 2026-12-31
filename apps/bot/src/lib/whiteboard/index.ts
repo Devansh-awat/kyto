@@ -16,12 +16,13 @@
 import type { Server, ServerWebSocket, WebSocketHandler } from 'bun';
 import { isValidEmbedId } from '@/lib/embeds';
 import logger from '@/lib/logger';
-import { type BoardElement, mergeElements } from './merge';
+import type { BoardElement } from './merge';
+import { mergeElements } from './merge';
+import type { OpenRoom } from './room';
 import {
   getWhiteboardRoom,
   hasCapacity,
   isWhiteboardPublished,
-  type OpenRoom,
   scheduleSave,
 } from './room';
 

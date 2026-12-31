@@ -5,7 +5,8 @@ import {
   saveThreadSandbox,
   touchThreadSandbox,
 } from '@repo/db/queries';
-import { killSandbox, type SandboxStore } from '@repo/sandbox';
+import type { SandboxStore } from '@repo/sandbox';
+import { killSandbox } from '@repo/sandbox';
 import { env } from '@/env';
 import logger from '@/lib/logger';
 import { errorMessage } from '@/lib/utils/error';

@@ -1,6 +1,6 @@
+import type { CodeChannel } from '@repo/db/queries';
 import {
   addCodeChannel,
-  type CodeChannel,
   listCodeChannels,
   removeCodeChannel,
   setCodeChannelCanvasViews,

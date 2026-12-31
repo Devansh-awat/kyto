@@ -5,11 +5,10 @@ import { forgetRepoAccess } from '@/lib/github/collaborator';
 import { vetContribution } from '@/lib/github/contributions';
 import { GITHUB_LOGIN, guardGithubTargets } from '@/lib/github/guard';
 import { brokerableGithubToken } from '@/lib/github/token';
-import {
-  type Contribution,
-  classifyContribution,
-} from '@/lib/github-proxy/contribution';
-import { graphqlTarget, type NodeInfo } from '@/lib/github-proxy/graphql';
+import type { Contribution } from '@/lib/github-proxy/contribution';
+import { classifyContribution } from '@/lib/github-proxy/contribution';
+import type { NodeInfo } from '@/lib/github-proxy/graphql';
+import { graphqlTarget } from '@/lib/github-proxy/graphql';
 import { mayCarryPat } from '@/lib/github-proxy/host';
 import { closeTarget } from '@/lib/github-proxy/own-close';
 import { peekPushRefs, pushRefusalBody } from '@/lib/github-proxy/push-refs';
@@ -228,7 +227,7 @@ function newRepoName(body: string | undefined): string | undefined {
     const owner = typeof parsed.owner === 'string' ? parsed.owner : undefined;
     return owner ? `${owner}/${parsed.name}` : parsed.name;
   } catch {
-    return;
+    // Not JSON: no repository named.
   }
 }
 
@@ -334,11 +333,11 @@ async function closesOwnContribution({
     if (!(info?.type === type && info.repo && info.number !== undefined)) {
       return false;
     }
-    repo = info.repo;
-    number = info.number;
+    ({ repo } = info);
+    ({ number } = info);
   } else {
-    repo = close.repo;
-    number = close.number;
+    ({ repo } = close);
+    ({ number } = close);
   }
   // The guard's own reading of the target must agree: one repo, this one.
   if (repos.length !== 1 || repos[0]?.toLowerCase() !== repo) {
@@ -386,7 +385,6 @@ async function askNodes(
     // place, which the caller treats as "not understood" and REFUSES. A GitHub
     // outage therefore blocks writes rather than waving them through.
     logger.warn({ err: error }, '[github-proxy] node id lookup failed');
-    return;
   }
 }
 
@@ -471,7 +469,6 @@ async function invitationTarget({
             { err: error instanceof Error ? error.message : String(error), id },
             '[github-proxy] failed to list repository invitations'
           );
-          return;
         })
     : undefined;
   if (!repo) {
@@ -857,7 +854,7 @@ export async function handleGithubProxy(
         return refusal({ git: isGit, reason: vetting.reason, status: 403 });
       }
       sent = new TextEncoder().encode(contribution.withText(vetting.text));
-      record = vetting.record;
+      ({ record } = vetting);
     }
     const response = await forward({ body: sent, request, target });
     // GraphQL answers 200 even when the mutation failed, so a body carrying

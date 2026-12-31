@@ -2,8 +2,8 @@ import { tool } from 'ai';
 import { z } from 'zod';
 import type { ThreadHandle as Thread } from '@/harness/thread';
 import { abandonQuestion, waitForAnswers } from '@/lib/ask-question/pending';
+import type { AskState } from '@/lib/ask-question/state';
 import {
-  type AskState,
   buildAskBlocks,
   buildAskMetadata,
   isComplete,
@@ -78,7 +78,7 @@ export function askQuestionTool({
     ) => {
       const resolved = askUserIds
         .map(normalizeUserId)
-        .filter((id): id is string => Boolean(id));
+        .filter((userId): userId is string => Boolean(userId));
       if (resolved.length === 0) {
         return {
           error:

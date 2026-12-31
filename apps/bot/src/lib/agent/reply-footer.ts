@@ -1,4 +1,5 @@
-import { type ModelAttempt, PRIMARY_ATTEMPT, UPGRADE_ATTEMPTS } from '@repo/ai';
+import type { ModelAttempt } from '@repo/ai';
+import { PRIMARY_ATTEMPT, UPGRADE_ATTEMPTS } from '@repo/ai';
 import { attemptKey } from '@/lib/agent/routing';
 import { hackclubOutage } from '@/lib/ai/hackclub-status';
 import { buildReplyFooter } from '@/lib/feedback/footer';

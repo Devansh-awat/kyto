@@ -15,8 +15,7 @@ export const editorsSchema = z
   );
 
 export type EditorsResult =
-  | { ok: true; editors: string[] | null }
-  | { ok: false; error: string };
+  { ok: true; editors: string[] | null } | { ok: false; error: string };
 
 /** Turn the `editors` argument into raw Slack user ids, rejecting non-ids. */
 export function parseEditors(editors: string[] | undefined): EditorsResult {

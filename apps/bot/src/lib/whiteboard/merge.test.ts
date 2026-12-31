@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { type BoardElement, mergeElements } from './merge';
+import type { BoardElement } from './merge';
+import { mergeElements } from './merge';
 
 function element(
   id: string,

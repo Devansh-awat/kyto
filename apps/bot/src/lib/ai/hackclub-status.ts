@@ -61,14 +61,12 @@ export function hackclubOutage(): Promise<string | undefined> {
       ) {
         return 'Hack Club AI is out of credit';
       }
-      return;
     })
     .catch((error: unknown): undefined => {
       logger.warn(
         { err: errorMessage(error) },
         '[hackclub-status] status check failed'
       );
-      return;
     });
   cached = { at: Date.now(), outage };
   return outage;

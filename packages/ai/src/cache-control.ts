@@ -15,7 +15,7 @@ const CACHE_CONTROL = { ttl: '1h', type: 'ephemeral' } as const;
 // no-op) when there is nothing to attach to — an empty string or empty content
 // array — so a caller can fall back to the next message.
 function markCacheBreakpoint(message: Record<string, unknown>): boolean {
-  const content = message.content;
+  const { content } = message;
   if (typeof content === 'string') {
     if (content.length === 0) {
       return false;
@@ -67,7 +67,7 @@ export function addCacheControl(
   payload: Record<string, unknown>,
   { historyMessages = 0 }: { historyMessages?: number } = {}
 ): boolean {
-  const messages = payload.messages;
+  const { messages } = payload;
   if (!Array.isArray(messages)) {
     return false;
   }

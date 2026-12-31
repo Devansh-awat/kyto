@@ -27,7 +27,7 @@ export interface RepetitionGuard {
    * Feed one streamed text delta. Returns true once the output has degenerated,
    * and keeps returning true after that.
    */
-  push(text: string): boolean;
+  push: (text: string) => boolean;
 }
 
 export function createRepetitionGuard(): RepetitionGuard {

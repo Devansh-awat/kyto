@@ -139,7 +139,8 @@ async function download({
   let next = 0;
   const worker = async () => {
     while (next < wanted.length) {
-      const at = wanted[next++] ?? 0;
+      const at = wanted[next] ?? 0;
+      next += 1;
       const url = emoji[at]?.url ?? '';
       const response = await fetch(url, {
         signal: AbortSignal.timeout(DOWNLOAD_MS),
@@ -278,7 +279,7 @@ export function matchEmojiTool({
             })
         );
         const tops = matched.map(([first]) => first);
-        if (tops.every((top) => !top)) {
+        if (tops.every((candidate) => !candidate)) {
           return {
             error: `No emoji picture could be compared: ${compared.stderr.trim().split('\n').at(-1) || 'none downloaded'}`,
             success: false,

@@ -1,7 +1,7 @@
 import type { SandboxContext } from '@repo/ai';
+import type { HostedApp } from '@repo/db/queries';
 import {
   getHostedApp,
-  type HostedApp,
   listHostedApps,
   updateHostedApp,
 } from '@repo/db/queries';

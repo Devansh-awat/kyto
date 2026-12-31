@@ -34,8 +34,7 @@ const FOCUS_OFF = /^(?:off|clear|none|stop)(?:\s+|$)/i;
 const SHOW_TOGGLE = /^(on|off)(?:\s+|$)/i;
 
 export type ParsedFlags =
-  | { error: string; ok: false }
-  | { flags: MessageFlags; ok: true };
+  { error: string; ok: false } | { flags: MessageFlags; ok: true };
 
 // kyto's own model names; `MODEL_CHOICES` is keyed by exactly these.
 export const SHARED_MODEL_NAMES = ['deepseek', 'glm'] as const;
@@ -148,7 +147,7 @@ function readFlags({
             ok: false,
           };
     }
-    let value = match[2];
+    let [, , value] = match;
     if (value === undefined) {
       const next = NEXT_TOKEN.exec(text);
       value = next?.[1];

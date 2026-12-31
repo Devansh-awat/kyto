@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { streamAttempt } from './agent';
-import { type SpendRecord, setSpendSink } from './spend';
+import type { SpendRecord } from './spend';
+import { setSpendSink } from './spend';
 
 // A local OpenAI-compatible endpoint: refuses the request when the prompt
 // says so, else streams a short answer with usage.

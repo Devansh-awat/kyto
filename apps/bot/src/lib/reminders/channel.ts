@@ -49,5 +49,4 @@ export async function reminderChannelRefusal({
   if (!(await membersCanPost(channelId))) {
     return `Only admins can post in <#${channelId}>.`;
   }
-  return;
 }

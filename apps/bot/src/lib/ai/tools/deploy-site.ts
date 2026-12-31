@@ -43,8 +43,7 @@ const pageSchema = z
   );
 
 type SiteAccess =
-  | { allowed: true; claimed: boolean }
-  | { allowed: false; reason: string };
+  { allowed: true; claimed: boolean } | { allowed: false; reason: string };
 
 async function siteExistsOnDisk(name: string): Promise<boolean> {
   try {

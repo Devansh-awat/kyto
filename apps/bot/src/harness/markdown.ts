@@ -95,7 +95,7 @@ const TABLE_ROW = /^\s*\|.*\|\s*$/;
  * the top level, outside code only.
  */
 export function createFenceNormalizer({ slack }: { slack: boolean }): {
-  line(line: string): string;
+  line: (line: string) => string;
 } {
   let open = false;
   let previous = '';

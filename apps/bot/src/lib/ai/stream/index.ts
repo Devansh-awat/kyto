@@ -3,17 +3,15 @@ import type { StreamChunk } from '@/harness/types';
 import logger from '@/lib/logger';
 import { deepErrorText, errorStatus } from '@/lib/utils/error';
 import { clamp } from '@/lib/utils/text';
-import { type CardBudget, createCardBudget } from './cards';
-import {
-  createInlineReasoningSplitter,
-  type SplitResult,
-} from './inline-reasoning';
-import {
-  type ClosedReasoning,
-  createReasoningTracker,
-} from './reasoning-tracker';
+import type { CardBudget } from './cards';
+import { createCardBudget } from './cards';
+import type { SplitResult } from './inline-reasoning';
+import { createInlineReasoningSplitter } from './inline-reasoning';
+import type { ClosedReasoning } from './reasoning-tracker';
+import { createReasoningTracker } from './reasoning-tracker';
 import { renderTask } from './tasks';
-import { createStreamTimer, type StreamTiming } from './timing';
+import type { StreamTiming } from './timing';
+import { createStreamTimer } from './timing';
 import { createToolComplaintFilter } from './tool-complaints';
 import { createToolMarkupFilter } from './tool-markup';
 
@@ -34,7 +32,7 @@ const FULLSTREAM_SNIPPET_MAX = 240;
 function fullStreamSnippet(part: { type: string } & Record<string, unknown>) {
   let text: string | undefined;
   if (typeof part.text === 'string') {
-    text = part.text;
+    ({ text } = part);
   } else if (typeof part.toolName === 'string') {
     text = `tool:${part.toolName}`;
   }
@@ -266,13 +264,13 @@ export async function* renderStream({
     // markup here instead. That is never a reply (tool-markup.ts).
     const clean = toolMarkup.push(split.text);
     droppedMarkup += clean.dropped;
-    let text = clean.text;
+    let { text } = clean;
     // …and on a NO-TOOLS call, a model told to just finish the prose sometimes
     // narrates the missing toolset instead ("no tools loaded").
     if (toolComplaints) {
       const kept = toolComplaints.push(text);
       droppedComplaints += kept.dropped;
-      text = kept.text;
+      ({ text } = kept);
     }
     // A skipped turn intentionally produces no reply, and some providers emit
     // placeholder garbage (e.g. "(Empty response: ...)") in this slot when the
@@ -315,7 +313,7 @@ export async function* renderStream({
         }
       }
       if (part.type === 'error') {
-        const error = (part as { error?: unknown }).error;
+        const { error } = part as { error?: unknown };
         const message = clamp(deepErrorText(error), ERROR_LOG_MAX_LENGTH) ?? '';
         const status = errorStatus(error);
         tally.errors.push(message);

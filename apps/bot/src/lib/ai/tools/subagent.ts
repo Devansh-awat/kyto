@@ -1,9 +1,8 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import type { ModelAttempt, SandboxContext } from '@repo/ai';
 import {
   drawnAttempts,
   HACKCLUB_PROVIDER,
-  type ModelAttempt,
-  type SandboxContext,
   streamAttempt,
   subagentAttempts,
   subagentSystemPrompt,
@@ -75,8 +74,7 @@ const WAKE_POLL_MS = 1000;
 
 // The result a subagent run resolves to (also what a foreground call returns).
 type SubagentResult =
-  | { report: string; success: true }
-  | { error: string; success: false };
+  { report: string; success: true } | { error: string; success: false };
 
 // A subagent run, tracked so `checkSubagent` can collect a
 // background one later, and `resume` can ask any finished one a follow-up.
@@ -319,7 +317,7 @@ export function runSubagentTool({
           status: 'running',
         };
       }
-      const id = record.id;
+      const { id } = record;
       const label = record.name ?? name;
       const prior = record.conversation;
       const priorTokens = record.contextTokens;
@@ -402,19 +400,19 @@ export function runSubagentTool({
               },
               maxToolCalls: MAX_SUBAGENT_TOOL_CALLS,
             });
-            close = built.close;
+            ({ close } = built);
             const knownTools = new Set(Object.keys(built.tools));
 
             // The cards of the subagent's OWN plan message. Its ids live in that
             // message alone, so they need no namespacing — a concurrent subagent
             // (or the parent) is streaming into a different message entirely.
             const card = (
-              id: string,
+              cardId: string,
               title: string,
               status: 'complete' | 'error' | 'in_progress',
               output?: string
             ): StreamChunk => ({
-              id,
+              id: cardId,
               output: status === 'in_progress' ? '' : (output ?? ''),
               status,
               title,
@@ -593,16 +591,16 @@ export function runSubagentTool({
             const postedPlan = await slack.stream(thread.id, tracked(), {
               onRotate: () => {
                 const closing = [...openCards].map(
-                  ([id, title]): StreamChunk => ({
-                    id,
+                  ([cardId, title]): StreamChunk => ({
+                    id: cardId,
                     output: 'Stopped before it finished.',
                     status: 'complete',
                     title,
                     type: 'task_update',
                   })
                 );
-                for (const id of openCards.keys()) {
-                  closedCards.add(id);
+                for (const cardId of openCards.keys()) {
+                  closedCards.add(cardId);
                 }
                 openCards.clear();
                 return closing;
@@ -743,11 +741,11 @@ export function runSubagentTool({
       const { jobs } = registryFor();
       if (!id) {
         return {
-          jobs: [...jobs.values()].map((job) => ({
-            id: job.id,
-            name: job.name,
-            running: job.status === 'running',
-            status: job.status,
+          jobs: [...jobs.values()].map((each) => ({
+            id: each.id,
+            name: each.name,
+            running: each.status === 'running',
+            status: each.status,
           })),
           success: true,
         };

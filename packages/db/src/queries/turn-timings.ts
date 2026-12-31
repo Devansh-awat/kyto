@@ -1,6 +1,7 @@
 import { desc, eq, lt } from 'drizzle-orm';
 import { db } from '../client';
-import { type TurnTiming, turnTimings } from '../schema';
+import type { TurnTiming } from '../schema';
+import { turnTimings } from '../schema';
 
 export type { TurnTiming } from '../schema';
 

@@ -23,7 +23,7 @@ mock.module('@repo/db/queries', () => ({
     return Promise.resolve();
   },
   getThreadSubscription: async (threadId: string) => {
-    calls.reads++;
+    calls.reads += 1;
     const seen = rows.get(threadId) ?? null;
     if (readGate) {
       await readGate;
@@ -40,7 +40,7 @@ mock.module('@repo/db/queries', () => ({
     respondOnThreadMessages: boolean;
     threadId: string;
   }) => {
-    calls.writes++;
+    calls.writes += 1;
     const stored = rows.get(threadId);
     rows.set(threadId, {
       focusUserIds: stored?.focusUserIds ?? null,
@@ -55,7 +55,7 @@ const { ThreadHandle } = await import('./thread');
 
 let next = 0;
 function handle() {
-  next++;
+  next += 1;
   return new ThreadHandle({
     harness: {} as never,
     id: `slack:C1:${next}.0`,
@@ -172,7 +172,7 @@ describe('a read racing a write', () => {
       // Had the stale read been cached, this would say 'app' for 30 s, and a
       // ping of the app would skip its write and leave the account following.
       expect((await thread.state)?.respondAs).toBe('user');
-      const writes = calls.writes;
+      const { writes } = calls;
       await thread.setState({
         respondAs: 'app',
         respondOnThreadMessages: true,

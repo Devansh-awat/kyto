@@ -1,11 +1,11 @@
 import { eq } from 'drizzle-orm';
 import { db } from '../client';
-import {
-  type NewSandboxSession,
-  type SandboxSession,
-  type SandboxStatus,
-  sandboxSessions,
+import type {
+  NewSandboxSession,
+  SandboxSession,
+  SandboxStatus,
 } from '../schema';
+import { sandboxSessions } from '../schema';
 
 function statusTimestamps(status?: SandboxStatus) {
   if (status === 'paused') {

@@ -32,8 +32,7 @@ interface RichTextBlock {
 }
 
 export type UnderlinePart =
-  | { markdown: string }
-  | { block: RichTextBlock; fallback: string };
+  { markdown: string } | { block: RichTextBlock; fallback: string };
 
 const UNDERLINE = /<u>[\s\S]*?<\/u>/i;
 const FENCE = /^\s*(?:```|~~~)/;

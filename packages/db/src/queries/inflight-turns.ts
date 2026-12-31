@@ -1,11 +1,11 @@
 import { and, eq, gt, lt, or, sql } from 'drizzle-orm';
 import { db } from '../client';
-import {
-  type InflightCheckpoint,
-  type InflightEffect,
-  type InflightTurn,
-  inflightTurns,
+import type {
+  InflightCheckpoint,
+  InflightEffect,
+  InflightTurn,
 } from '../schema';
+import { inflightTurns } from '../schema';
 
 export type {
   InflightCheckpoint,

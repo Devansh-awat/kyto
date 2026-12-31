@@ -25,7 +25,7 @@ function outputOf(message: ModelMessage | undefined): string {
   if (!(message && Array.isArray(message.content))) {
     return '';
   }
-  const part = message.content[0];
+  const [part] = message.content;
   return part?.type === 'tool-result' && part.output.type === 'text'
     ? part.output.value
     : '';

@@ -3,12 +3,8 @@ import { getMcpServerById, hasMcpThreadGrant } from '@repo/db/queries';
 import type { ThreadHandle } from '@/harness/thread';
 import { mrkdwn, plainText } from '@/harness/views';
 import type { McpToolGate } from '@/lib/ai/mcp';
-import {
-  type McpRule,
-  type McpServerRules,
-  parseMcpRules,
-  resolveMcpRule,
-} from '@/lib/ai/mcp-permissions';
+import type { McpRule, McpServerRules } from '@/lib/ai/mcp-permissions';
+import { parseMcpRules, resolveMcpRule } from '@/lib/ai/mcp-permissions';
 import logger from '@/lib/logger';
 import { reviewMcpCall } from '@/lib/mcp-permissions/review';
 import { toLogError } from '@/lib/utils/error';

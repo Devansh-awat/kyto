@@ -184,7 +184,6 @@ async function saveAvatar({
     return path;
   } catch (error) {
     logger.warn({ error, userId }, '[getUser] could not save the avatar');
-    return;
   }
 }
 

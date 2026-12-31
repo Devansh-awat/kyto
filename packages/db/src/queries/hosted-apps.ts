@@ -1,6 +1,7 @@
 import { asc, eq } from 'drizzle-orm';
 import { db } from '../client';
-import { type HostedApp, hostedApps, type NewHostedApp } from '../schema';
+import type { HostedApp, NewHostedApp } from '../schema';
+import { hostedApps } from '../schema';
 
 export type { HostedApp } from '../schema';
 

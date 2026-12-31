@@ -4,8 +4,8 @@ import { env } from '@/env';
 import type { ThreadHandle as Thread } from '@/harness/thread';
 import { slack } from '@/lib/chat';
 import logger from '@/lib/logger';
+import type { CanvasBlock } from '@/lib/slack/canvas-markdown';
 import {
-  type CanvasBlock,
   parseCanvas,
   planCanvasEdit,
   renderCanvas,
@@ -16,12 +16,8 @@ import {
   mayReadChannel,
   PRIVATE_CHANNEL_REFUSAL,
 } from '@/lib/slack/channel-access';
-import {
-  askerMayUseFile,
-  type FileNeed,
-  type SlackFile,
-  slackFileSchema,
-} from '@/lib/slack/file-access';
+import type { FileNeed, SlackFile } from '@/lib/slack/file-access';
+import { askerMayUseFile, slackFileSchema } from '@/lib/slack/file-access';
 import { toChatSlackChannelId, toRawSlackChannelId } from '@/lib/slack/ids';
 import { joinRefusal } from '@/lib/slack/rule-tags';
 import { errorMessage } from '@/lib/utils/error';

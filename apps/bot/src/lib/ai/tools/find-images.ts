@@ -121,7 +121,7 @@ export function findImagesTool({
       const isPrivate = await slack.webClient
         .apiCall('conversations.info', { channel: channelId })
         .then((info) => {
-          const channel = channelInfoSchema.parse(info).channel;
+          const { channel } = channelInfoSchema.parse(info);
           return channel
             ? Boolean(channel.is_private || channel.is_im || channel.is_mpim)
             : true;
@@ -131,7 +131,7 @@ export function findImagesTool({
         for (
           let page = 1;
           page <= MAX_PAGES && images.length < wanted;
-          page++
+          page += 1
         ) {
           const result = filesListSchema.parse(
             await slack.webClient.apiCall('files.list', {

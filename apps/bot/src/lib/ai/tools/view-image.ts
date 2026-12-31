@@ -194,7 +194,7 @@ export function viewImageTool({
             path: resolved,
           });
           image.bytes = picture.bytes;
-          note = picture.note;
+          ({ note } = picture);
         } else if (region || size > MAX_VISION_BYTES) {
           const fit = await fitted({ context, path: resolved, region });
           image.bytes = fit.bytes;

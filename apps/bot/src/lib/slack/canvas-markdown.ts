@@ -91,7 +91,7 @@ function parseHtml(html: string): Node {
     }
     const tag = (name ?? '').toLowerCase();
     if (closing) {
-      const open = stack.findLastIndex((node) => node.tag === tag);
+      const open = stack.findLastIndex((ancestor) => ancestor.tag === tag);
       if (open > 0) {
         stack.length = open;
       }
@@ -140,7 +140,7 @@ function inline(node: Node): string {
       return mark(text, '`');
     case 'a':
     case 'lnk': {
-      const href = node.attrs.href;
+      const { href } = node.attrs;
       if (href) {
         return text && text !== href ? `[${text}](${href})` : href;
       }
@@ -353,7 +353,7 @@ export function withoutTitle({
   markdown: string;
 }): string {
   const title = TITLE.exec(markdown);
-  const first = blocks[0];
+  const [first] = blocks;
   const same =
     title &&
     first?.kind === 'heading' &&
@@ -504,7 +504,7 @@ export function planCanvasEdit({
     }
     offset = to + SEPARATOR.length;
   }
-  const first = touched[0];
+  const [first] = touched;
   const last = touched.at(-1);
   if (!(first && last)) {
     return { error: 'There is nothing to change there.' };

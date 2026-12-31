@@ -1,8 +1,11 @@
-import { type ModelAttempt, streamAttempt } from '@repo/ai';
+import type { ModelAttempt } from '@repo/ai';
+import { streamAttempt } from '@repo/ai';
 import type { ToolSet } from 'ai';
 import type { StreamChunk } from '@/harness/types';
-import { type GatheredResult, renderCarryover } from '@/lib/agent/carryover';
-import { renderStream, type StreamTally } from '@/lib/ai/stream';
+import type { GatheredResult } from '@/lib/agent/carryover';
+import { renderCarryover } from '@/lib/agent/carryover';
+import type { StreamTally } from '@/lib/ai/stream';
+import { renderStream } from '@/lib/ai/stream';
 import logger from '@/lib/logger';
 import { errorMessage } from '@/lib/utils/error';
 

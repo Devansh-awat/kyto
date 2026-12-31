@@ -1,9 +1,9 @@
 import { randomBytes } from 'node:crypto';
+import type { HostedApp } from '@repo/db/queries';
 import {
   createHostedApp,
   deleteHostedApp,
   getHostedApp,
-  type HostedApp,
   listHostedApps,
   updateHostedApp,
 } from '@repo/db/queries';
@@ -14,24 +14,20 @@ import { decryptSecret, encryptSecret } from '@/lib/byok/crypto';
 import { bot } from '@/lib/chat';
 import logger from '@/lib/logger';
 import { errorMessage, toLogError } from '@/lib/utils/error';
-import {
-  type Bundle,
-  codeUrl,
-  deleteBundle,
-  listFiles,
-  saveBundle,
-} from './bundle';
+import type { Bundle } from './bundle';
+import { codeUrl, deleteBundle, listFiles, saveBundle } from './bundle';
+import type { EnvVar } from './orchard';
 import {
   APP_PORT,
   createDeployment,
   deleteDeployment,
-  type EnvVar,
   hostingEnabled,
   setVariables,
   switchDeployment,
   tokenWorks,
 } from './orchard';
-import { bootCommand, isRuntime, RUNTIMES, type RuntimeName } from './runtimes';
+import type { RuntimeName } from './runtimes';
+import { bootCommand, isRuntime, RUNTIMES } from './runtimes';
 
 // Programs kyto keeps running for people, on the owner's own server (owner's
 // call 2026-12-23): anyone may ask, the owner approves each app once, only the
@@ -243,7 +239,7 @@ export async function hostFolder(request: AppRequest): Promise<string> {
     );
     if (mine.length >= MAX_PER_PERSON) {
       throw new Error(
-        `This person already has ${mine.length} apps (${mine.map((app) => app.name).join(', ')}), which is the limit. One has to be removed first.`
+        `This person already has ${mine.length} apps (${mine.map((owned) => owned.name).join(', ')}), which is the limit. One has to be removed first.`
       );
     }
   }
@@ -290,7 +286,7 @@ export async function startApprovedApp(
 ): Promise<{ detail: string; ok: boolean }> {
   const { appId, bundleHash } = hostApprovalSchema.parse(payload);
   const app = await getHostedApp({ id: appId });
-  if (!app || app.status !== 'waiting' || app.bundleHash !== bundleHash) {
+  if (app?.status !== 'waiting' || app.bundleHash !== bundleHash) {
     return {
       detail:
         'The app was removed or changed since this was asked, so it was not started.',

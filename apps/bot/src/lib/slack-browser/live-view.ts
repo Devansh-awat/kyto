@@ -105,8 +105,9 @@ class ScreencastHub {
     params?: Record<string, unknown>;
     sessionId?: string;
   }): Promise<unknown> {
-    const id = ++this.nextId;
-    const socket = this.socket;
+    this.nextId += 1;
+    const id = this.nextId;
+    const { socket } = this;
     if (socket?.readyState !== WebSocket.OPEN) {
       return Promise.reject(new Error(`CDP is not connected for ${method}`));
     }
@@ -186,7 +187,7 @@ class ScreencastHub {
         '[slack-browser] live view first frame'
       );
     }
-    this.framesSent++;
+    this.framesSent += 1;
     this.lastFrame = frame;
     for (const viewer of this.viewers) {
       viewer.send(frame);

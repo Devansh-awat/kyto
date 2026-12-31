@@ -83,7 +83,8 @@ export function getChannelInfoTool({
         let next = 0;
         const worker = async () => {
           while (next < detailed.length) {
-            const index = next++;
+            const index = next;
+            next += 1;
             const id = detailed[index] ?? '';
             const author = await bot.getUser(id);
             // A failed lookup leaves isBot unknown, never "human".
@@ -166,7 +167,8 @@ export function getChannelsInfoTool({
       let next = 0;
       const worker = async () => {
         while (next < channelIds.length) {
-          const index = next++;
+          const index = next;
+          next += 1;
           const given = channelIds[index] ?? '';
           const chatChannelId = toChatSlackChannelId(given);
           const raw = toRawSlackChannelId(chatChannelId);
@@ -254,7 +256,8 @@ export function findChannelsTool() {
       let next = 0;
       const worker = async () => {
         while (next < queries.length) {
-          const at = next++;
+          const at = next;
+          next += 1;
           const query = queries[at] ?? '';
           const channels = await channelsNamed(query);
           results[at] = {

@@ -356,7 +356,8 @@ export async function readWindow({
   let next = 0;
   const worker = async () => {
     while (next < wanted.length) {
-      const root = wanted[next++];
+      const root = wanted[next];
+      next += 1;
       if (!root) {
         return;
       }

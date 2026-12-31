@@ -68,10 +68,10 @@ function commandTimeoutMs(): number {
  * caller so this package stays free of a database dependency.
  */
 export interface SandboxStore {
-  clear(threadId: string): Promise<void>;
+  clear: (threadId: string) => Promise<void>;
   /** The sandbox id last used by this thread, if any. */
-  load(threadId: string): Promise<string | null>;
-  save(threadId: string, sandboxId: string): Promise<void>;
+  load: (threadId: string) => Promise<string | null>;
+  save: (threadId: string, sandboxId: string) => Promise<void>;
 }
 
 /**
@@ -530,7 +530,7 @@ export class LazySandbox {
   }
 
   takeNotice(): string | undefined {
-    const notice = this.notice;
+    const { notice } = this;
     this.notice = undefined;
     return notice;
   }
@@ -658,7 +658,7 @@ export class LazySandbox {
       await pending.catch(() => undefined);
     }
     await Promise.all(this.aborting);
-    const sandbox = this.sandbox;
+    const { sandbox } = this;
     this.sandbox = null;
     if (!sandbox) {
       return;

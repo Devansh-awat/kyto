@@ -34,8 +34,8 @@ import {
 } from '@/lib/onboarding';
 import { handleSecret, secretQuestion } from '@/lib/secret';
 import { kytoIsAgentOf } from '@/lib/slack/code-channel-api';
+import type { ChannelTags } from '@/lib/slack/rule-tags';
 import {
-  type ChannelTags,
   channelTags,
   leaveTaggedChannel,
   memberRefusalFor,
@@ -689,7 +689,6 @@ bot.onSlashCommand(async ({ channelId, command, text, triggerId, userId }) => {
       userId,
     });
   }
-  return;
 });
 
 bot.onAction([OPT_IN_ACCEPT_ACTION, OPT_IN_NO_JOIN_ACTION], acceptOptIn);

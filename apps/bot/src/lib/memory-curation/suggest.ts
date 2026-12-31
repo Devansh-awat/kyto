@@ -1,12 +1,11 @@
 import { drawnAttempts, streamAttempt } from '@repo/ai';
+import type { Memory, SuggestedMemory } from '@repo/db/queries';
 import {
   createMemorySuggestions,
   listMemoryCurations,
   listMemorySuggestions,
   listUnsuggestedMemories,
-  type Memory,
   recordMemoryCuration,
-  type SuggestedMemory,
   setMemorySuggestion,
 } from '@repo/db/queries';
 import { z } from 'zod';

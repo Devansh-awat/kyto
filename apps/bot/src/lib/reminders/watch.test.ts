@@ -59,7 +59,7 @@ test('one ping when it becomes true, not one per check', () => {
   ]) {
     const checked = judgeWatch({ output, state, watch });
     fires.push(checked.fire);
-    state = checked.state;
+    ({ state } = checked);
   }
   expect(fires).toEqual([false, true, false, false, true]);
 });

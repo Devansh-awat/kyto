@@ -111,7 +111,7 @@ export async function offerOptIn({
 }
 
 export async function acceptOptIn(event: ActionEvent): Promise<void> {
-  const userId = event.user.userId;
+  const { userId } = event.user;
   if (event.actionId === OPT_IN_NO_JOIN_ACTION) {
     // Written BEFORE the in-memory grant: a consent that is only in memory is
     // gone at the next restart, and then they are asked all over again.

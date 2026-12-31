@@ -1,10 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
+import type { InflightCheckpoint, InflightEffect } from '@repo/db/queries';
 import {
   claimOrphanedTurns,
   finishInflightTurn,
   heartbeatInflightTurn,
-  type InflightCheckpoint,
-  type InflightEffect,
   markInstanceInterrupted,
   pruneInflightTurns,
   setInflightCheckpoint,

@@ -47,7 +47,6 @@ export function parsePushCommands(
     }
     refs.push(ref);
   }
-  return;
 }
 
 /** What the pushing git said it understands, from its first command line. */

@@ -27,7 +27,7 @@ describe('clipOutput', () => {
   test('says how much is missing, in numbers', () => {
     const text = manyLines(4000);
     const result = clipOutput(text);
-    const stats = result.stats;
+    const { stats } = result;
     if (!stats) {
       throw new Error('expected stats');
     }
@@ -67,7 +67,7 @@ describe('clipOutput', () => {
       .split('')
       .join('\n');
     const result = clipOutput(text);
-    const stats = result.stats;
+    const { stats } = result;
     if (!stats) {
       throw new Error('expected stats');
     }

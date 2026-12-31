@@ -1,6 +1,7 @@
 import { and, eq } from 'drizzle-orm';
 import { db } from '../client';
-import { type ChannelAnchor, channelAnchors } from '../schema';
+import type { ChannelAnchor } from '../schema';
+import { channelAnchors } from '../schema';
 
 export async function listChannelAnchors(): Promise<ChannelAnchor[]> {
   return await db.select().from(channelAnchors);

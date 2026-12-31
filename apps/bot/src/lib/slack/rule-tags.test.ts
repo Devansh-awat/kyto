@@ -11,8 +11,8 @@ const info = mock(
 );
 const posted: string[] = [];
 const left: string[] = [];
-const conversations = slack.webClient.conversations;
-const chat = slack.webClient.chat;
+const { conversations } = slack.webClient;
+const { chat } = slack.webClient;
 const original = {
   info: conversations.info,
   leave: conversations.leave,
@@ -21,20 +21,20 @@ const original = {
   userAccountId: slack.userAccountId,
 };
 conversations.info = info as unknown as typeof conversations.info;
-conversations.leave = (({ channel }: { channel: string }) => {
-  left.push(`app:${channel}`);
+conversations.leave = ((args: { channel: string }) => {
+  left.push(`app:${args.channel}`);
   return Promise.resolve({ ok: true });
 }) as unknown as typeof conversations.leave;
-chat.postMessage = (({ channel }: { channel: string }) => {
-  posted.push(channel);
+chat.postMessage = ((args: { channel: string }) => {
+  posted.push(args.channel);
   return Promise.resolve({ ok: true });
 }) as unknown as typeof chat.postMessage;
 slack.userAccountId = 'U0ACCOUNT1';
 slack.requireUserAccountClient = () =>
   ({
     conversations: {
-      leave: ({ channel }: { channel: string }) => {
-        left.push(`account:${channel}`);
+      leave: (args: { channel: string }) => {
+        left.push(`account:${args.channel}`);
         return Promise.resolve({ ok: true });
       },
     },

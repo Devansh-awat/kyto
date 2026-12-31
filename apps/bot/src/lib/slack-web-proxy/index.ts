@@ -349,7 +349,7 @@ const socketHandlers = {
     raw: string | Buffer
   ): void {
     const frame = typeof raw === 'string' ? raw : raw.toString();
-    const upstream = socket.data.upstream;
+    const { upstream } = socket.data;
     if (upstream?.readyState === WebSocket.OPEN) {
       upstream.send(withRealToken(frame));
     } else {

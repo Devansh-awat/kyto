@@ -166,7 +166,6 @@ export async function eraseUserData({
         { err: errorMessage(error), userId },
         '[erase] could not resolve the DM channel; skipping thread data'
       );
-      return;
     });
 
   let thinkingThreads = 0;

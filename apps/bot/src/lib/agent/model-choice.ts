@@ -1,7 +1,7 @@
+import type { ModelAttempt } from '@repo/ai';
 import {
   catalogAttempt,
   GLM_FLASH_MODEL,
-  type ModelAttempt,
   PRIMARY_ATTEMPT,
   REASONING_EFFORTS,
 } from '@repo/ai';

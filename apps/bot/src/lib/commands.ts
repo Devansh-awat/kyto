@@ -3,13 +3,12 @@ import { env } from '@/env';
 import type { ThreadHandle as Thread } from '@/harness/thread';
 import type { Message } from '@/harness/types';
 import { stopTurn } from '@/lib/agent';
+import type { MemoryMode, ReasoningEffort } from '@/lib/agent/model-choice';
 import {
   hasOwnModels,
   isReasoningEffort,
   isSharedModel,
-  type MemoryMode,
   MODEL_CHOICES,
-  type ReasoningEffort,
   updateThreadModelChoice,
 } from '@/lib/agent/model-choice';
 import { leaveThread } from '@/lib/ai/tools/leave-thread';
@@ -17,7 +16,8 @@ import { removeAllowedUser } from '@/lib/allowed-users';
 import { runBanCommand } from '@/lib/bans';
 import { slack } from '@/lib/chat';
 import { createDebugSnapshot, debugSnapshotUrl } from '@/lib/debug-snapshot';
-import { type ParsedFlags, parseFlags } from '@/lib/flags';
+import type { ParsedFlags } from '@/lib/flags';
+import { parseFlags } from '@/lib/flags';
 import { helpText } from '@/lib/help';
 import logger from '@/lib/logger';
 import { channelTags, rfcReport } from '@/lib/slack/rule-tags';
@@ -192,7 +192,7 @@ export async function handleCommand({
   if (command.type === 'spend') {
     // A reply inside a thread asks about THAT thread; a top-level message (the
     // root of its own new thread) asks about the whole bill.
-    const rootTs = thread.id.split(':')[2];
+    const [, , rootTs] = thread.id.split(':');
     const threadId = rootTs && message.id !== rootTs ? thread.id : undefined;
     // The bill is the owner's; anyone else sees only their own usage (#190).
     const isOwner =
@@ -284,7 +284,7 @@ async function runOptOut({
     });
     return;
   }
-  const userId = message.author.userId;
+  const { userId } = message.author;
   await removeOptIn(userId).catch((error: unknown) => {
     logger.warn(
       { ...toLogError(error), userId },
@@ -353,7 +353,7 @@ async function runFlags({
     return await reply(parsed.error);
   }
   const { flags } = parsed;
-  const userId = message.author.userId;
+  const { userId } = message.author;
   if (flags.noRedact) {
     // Not saved with the thread's settings: the turn reads it off its own
     // message (lib/agent), so it lasts exactly one reply.

@@ -128,12 +128,12 @@ export function githubAccessTools({
   isOwner: boolean;
   userId: string;
 }) {
-  /** The claim for `repo`, if this person may change it; else why not. */
-  async function ownClaim(repo: string) {
-    const claim = await getGithubRepo(repo);
+  /** The claim for repo `name`, if this person may change it; else why not. */
+  async function ownClaim(name: string) {
+    const claim = await getGithubRepo(name);
     if (!claim) {
       return {
-        error: `"${repo}" isn't claimed by anyone, so there's nothing to change: writes to it aren't gated.`,
+        error: `"${name}" isn't claimed by anyone, so there's nothing to change: writes to it aren't gated.`,
       };
     }
     // Not canEdit: an editor may WRITE to the repo, but releasing the claim

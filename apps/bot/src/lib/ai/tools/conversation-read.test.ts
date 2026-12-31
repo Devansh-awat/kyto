@@ -1,10 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 import type { Message } from '@/harness/types';
+import type { Reader } from './conversation-read';
 import {
   describeReactions,
   indexMessages,
   parseMoment,
-  type Reader,
   readWindow,
 } from './conversation-read';
 

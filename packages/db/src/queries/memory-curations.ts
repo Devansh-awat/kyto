@@ -1,11 +1,7 @@
 import { and, desc, eq, gte, sql } from 'drizzle-orm';
 import { db } from '../client';
-import {
-  type CurationChange,
-  type MemoryCuration,
-  memories,
-  memoryCurations,
-} from '../schema';
+import type { CurationChange, MemoryCuration } from '../schema';
+import { memories, memoryCurations } from '../schema';
 
 export type { CurationChange, MemoryCuration, MemorySnapshot } from '../schema';
 

@@ -46,7 +46,7 @@ const roots: string[] = [];
  * `apps/bot` and made the typecheck case pass in one and fail in the other.
  */
 function repoTsc(): string {
-  let dir = import.meta.dir;
+  let { dir } = import.meta;
   while (dir !== '/') {
     const candidate = nodePath.join(dir, 'node_modules', '.bin', 'tsc');
     if (existsSync(candidate)) {

@@ -1,6 +1,7 @@
 import { and, asc, desc, eq, inArray, isNull, or } from 'drizzle-orm';
 import { db } from '../client';
-import { type Memory, memories } from '../schema';
+import type { Memory } from '../schema';
+import { memories } from '../schema';
 
 export type { Memory } from '../schema';
 
@@ -23,7 +24,7 @@ export interface MemoryScope {
 // performed, so an omitted scope simply narrows what is visible. That direction
 // matters: a caller that forgets to pass the channel gets LESS, never more.
 function visibleTo(userId: string, scope: MemoryScope = {}) {
-  const channelId = scope.channelId;
+  const { channelId } = scope;
   const groupIds = scope.groupIds ?? [];
   return or(
     eq(memories.createdBy, userId),

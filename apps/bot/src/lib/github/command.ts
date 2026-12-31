@@ -69,7 +69,7 @@ const GIT_VALUE_FLAGS = new Set([
 
 /** The subcommand, skipping git's global flags AND the values they consume. */
 function gitVerb(tokens: string[]): string | undefined {
-  for (let index = 1; index < tokens.length; index++) {
+  for (let index = 1; index < tokens.length; index += 1) {
     const token = tokens[index];
     if (token === undefined) {
       continue;
@@ -83,7 +83,6 @@ function gitVerb(tokens: string[]): string | undefined {
     }
     return token;
   }
-  return;
 }
 
 // gh commands that only CONTRIBUTE — open a PR, file an issue, comment. Those
@@ -214,7 +213,7 @@ function createdRepos(tokens: string[]): string[] {
   if (args[0] !== 'repo' || args[1] !== 'create') {
     return [];
   }
-  const slug = args[2];
+  const [, , slug] = args;
   return slug && SLUG.test(slug) ? [slug] : [];
 }
 

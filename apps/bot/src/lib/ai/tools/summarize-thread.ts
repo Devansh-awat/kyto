@@ -58,7 +58,7 @@ export function summarizeThreadTool({
       let text = '';
       for (const attempt of drawnAttempts()) {
         try {
-          const result = streamAttempt({
+          const summary = streamAttempt({
             attempt,
             holder: {},
             prompt: `${input.instructions ? `${input.instructions}\n\n` : ''}Summarize this thread clearly and concisely. Preserve decisions, open questions, and action items when present.\n\n${transcript}`,
@@ -66,7 +66,7 @@ export function summarizeThreadTool({
             system: 'You summarize Slack threads accurately and concisely.',
             tools: {},
           });
-          text = (await result.text).trim();
+          text = (await summary.text).trim();
         } catch {
           // The next model.
         }

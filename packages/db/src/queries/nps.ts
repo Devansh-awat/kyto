@@ -1,11 +1,7 @@
 import { and, desc, eq, isNull } from 'drizzle-orm';
 import { db } from '../client';
-import {
-  type NpsResponse,
-  type NpsSurvey,
-  npsResponses,
-  npsSurveys,
-} from '../schema';
+import type { NpsResponse, NpsSurvey } from '../schema';
+import { npsResponses, npsSurveys } from '../schema';
 
 export async function createNpsSurvey(row: {
   channelId: string;

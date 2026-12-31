@@ -78,7 +78,7 @@ export function showWorkingOn({
   }
   const send = () => {
     entry.timer = undefined;
-    const wanted = entry.wanted;
+    const { wanted } = entry;
     if (!wanted || wanted === entry.sent) {
       return;
     }

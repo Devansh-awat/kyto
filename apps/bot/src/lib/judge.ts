@@ -6,8 +6,7 @@ import { errorMessage } from '@/lib/utils/error';
 const MODEL_TIMEOUT_MS = 12_000;
 
 export type Judgement =
-  | { by: string; scores: Record<string, number> }
-  | { refused: string };
+  { by: string; scores: Record<string, number> } | { refused: string };
 
 const answerSchema = z.record(z.string(), z.number().min(0).max(100));
 

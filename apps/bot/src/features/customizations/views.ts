@@ -20,6 +20,11 @@ import type {
   UserModelCredential,
 } from '@repo/db/queries';
 import { mrkdwn, plainText } from '@/harness/views';
+import type {
+  McpCategory,
+  McpRule,
+  McpServerRules,
+} from '@/lib/ai/mcp-permissions';
 import {
   formatMcpRules,
   formatToolOverrides,
@@ -27,12 +32,10 @@ import {
   MCP_CATEGORY_LABELS,
   MCP_RULE_LABELS,
   MCP_RULES,
-  type McpCategory,
-  type McpRule,
-  type McpServerRules,
   parseMcpRules,
 } from '@/lib/ai/mcp-permissions';
-import { IDENTITY_TYPES, type IdentityType } from '@/lib/identity';
+import type { IdentityType } from '@/lib/identity';
+import { IDENTITY_TYPES } from '@/lib/identity';
 import { describeWatch } from '@/lib/reminders/rules';
 import type { SlackBlock, SlackHomeView, SlackModalView } from '@/types/views';
 import type { ErasePreview } from './erase';
@@ -73,7 +76,7 @@ const EVENT_SOURCE_LABELS: Record<string, string> = {
 
 function describeReminderSchedule(reminder: Reminder): string {
   if (reminder.recurrence === 'event') {
-    const trigger = reminder.trigger;
+    const { trigger } = reminder;
     const where =
       trigger && 'channel' in trigger
         ? ` in ${[trigger.channel, ...(trigger.channels ?? [])].map((id) => `<#${id}>`).join(', ')}`

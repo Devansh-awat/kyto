@@ -34,7 +34,7 @@ describe('createCardBudget', () => {
     // Otherwise a turn making one call at a time would never overflow and the
     // plan would grow without bound.
     const cards = budget();
-    for (let at = 0; at < 3; at++) {
+    for (let at = 0; at < 3; at += 1) {
       cards.show({ id: `t${at}`, kind: 'tool', title: 'x' });
       cards.finish(`t${at}`);
     }
@@ -90,7 +90,7 @@ describe('endMessage', () => {
   test('finalizes each overflow row it opened, and only those', () => {
     const cards = budget();
     fill(cards, 'tool', 4);
-    for (let at = 0; at < 3; at++) {
+    for (let at = 0; at < 3; at += 1) {
       cards.finish(`tool-${at}`);
     }
     const closers = cards.endMessage();
@@ -171,7 +171,7 @@ describe('the default budget', () => {
     // Owner's call: no cap at all. The overflow row is now something only an
     // explicitly limited caller can ever produce.
     const cards = createCardBudget();
-    for (let at = 0; at < 500; at++) {
+    for (let at = 0; at < 500; at += 1) {
       expect(cards.show({ id: `t${at}`, kind: 'tool', title: 'x' })).toBe(true);
       expect(
         cards.show({ id: `r${at}`, kind: 'reasoning', title: 'Thinking' })

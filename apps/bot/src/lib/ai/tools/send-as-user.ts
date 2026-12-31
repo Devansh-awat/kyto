@@ -711,7 +711,7 @@ export function sendAsUserTool({
           if (parsed.error) {
             return { error: parsed.error, success: false };
           }
-          blocks = parsed.blocks;
+          ({ blocks } = parsed);
           if (SLACK_FILE_URL.test(rawBlocks)) {
             return {
               error:
@@ -860,7 +860,7 @@ export function editAsUserTool({
           if (parsed.error) {
             return { error: parsed.error, success: false };
           }
-          blocks = parsed.blocks;
+          ({ blocks } = parsed);
         }
         const target = resolveChannelArg(channelId);
         if ('error' in target) {

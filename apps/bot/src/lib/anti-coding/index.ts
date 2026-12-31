@@ -25,7 +25,8 @@ import { askJev } from '@/lib/jev';
 import logger from '@/lib/logger';
 import { CODING_THRESHOLD, isCodingWork } from './decide';
 import { isNotCodingCall } from './not-coding';
-import { type CodingAction, renderCodingState } from './state';
+import type { CodingAction } from './state';
+import { renderCodingState } from './state';
 
 // Jev answers in a few hundred ms. Past this the turn goes ahead unscored rather
 // than making every message wait on a slow classifier.

@@ -276,7 +276,7 @@ export function renderCard(
         charts += 1;
         const title = clip(element.title, CHART_TITLE_CHARS);
         summary.push(title);
-        const chart = element.chart;
+        const { chart } = element;
         if (chart.type === 'pie') {
           blocks.push({
             chart: {

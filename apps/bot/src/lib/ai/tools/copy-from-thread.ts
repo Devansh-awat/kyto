@@ -1,7 +1,8 @@
 import nodePath from 'node:path/posix';
 import type { SandboxContext } from '@repo/ai';
 import { getThreadSandbox } from '@repo/db/queries';
-import { type SandboxVisit, sandboxNow, visitSandbox } from '@repo/sandbox';
+import type { SandboxVisit } from '@repo/sandbox';
+import { sandboxNow, visitSandbox } from '@repo/sandbox';
 import { tool } from 'ai';
 import { z } from 'zod';
 import { env } from '@/env';

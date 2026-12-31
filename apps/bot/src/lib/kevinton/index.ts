@@ -1,9 +1,5 @@
-import {
-  drawnAttempts,
-  type SandboxContext,
-  streamAttempt,
-  subagentSystemPrompt,
-} from '@repo/ai';
+import type { SandboxContext } from '@repo/ai';
+import { drawnAttempts, streamAttempt, subagentSystemPrompt } from '@repo/ai';
 import { corePrompt } from '@repo/ai/prompts/core';
 import { stepsCostUsd } from '@repo/ai/usage-cost';
 import {
@@ -14,7 +10,8 @@ import {
   releaseKevintonClaim,
 } from '@repo/db/queries';
 import { LazySandbox } from '@repo/sandbox';
-import { type ToolSet, tool } from 'ai';
+import type { ToolSet } from 'ai';
+import { tool } from 'ai';
 import { z } from 'zod';
 import { env } from '@/env';
 import type { Message } from '@/harness/types';

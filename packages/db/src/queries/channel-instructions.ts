@@ -1,6 +1,7 @@
 import { desc, eq } from 'drizzle-orm';
 import { db } from '../client';
-import { type ChannelInstructions, channelInstructions } from '../schema';
+import type { ChannelInstructions } from '../schema';
+import { channelInstructions } from '../schema';
 
 export type { ChannelInstructions } from '../schema';
 

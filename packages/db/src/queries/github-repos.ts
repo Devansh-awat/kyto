@@ -1,6 +1,7 @@
 import { eq, inArray } from 'drizzle-orm';
 import { db } from '../client';
-import { type GithubRepo, githubRepos } from '../schema';
+import type { GithubRepo } from '../schema';
+import { githubRepos } from '../schema';
 
 export type { GithubRepo } from '../schema';
 

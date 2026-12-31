@@ -9,12 +9,8 @@
 // forgotten. Everything else about this is deliberately boring: an injection
 // that reaches the model can't get here, because the model has no ban tool.
 
-import {
-  type BannedUser,
-  createBan,
-  listBans,
-  removeBan,
-} from '@repo/db/queries';
+import type { BannedUser } from '@repo/db/queries';
+import { createBan, listBans, removeBan } from '@repo/db/queries';
 import { env } from '@/env';
 import { bot } from '@/lib/chat';
 import logger from '@/lib/logger';

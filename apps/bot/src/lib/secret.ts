@@ -55,7 +55,7 @@ export async function handleSecret({
   if (question === null) {
     return false;
   }
-  const userId = message.author.userId;
+  const { userId } = message.author;
   if (!slackOauthConfigured()) {
     await tell(
       thread,

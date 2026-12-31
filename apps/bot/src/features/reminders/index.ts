@@ -1,9 +1,8 @@
+import type { Reminder, ReminderSchedule } from '@repo/db/queries';
 import {
   createReminder,
   getReminder,
   isReminderEditableBy,
-  type Reminder,
-  type ReminderSchedule,
   updateReminder,
 } from '@repo/db/queries';
 import { z } from 'zod';
@@ -14,17 +13,14 @@ import { bot, slack } from '@/lib/chat';
 import logger from '@/lib/logger';
 import { reminderChannelRefusal } from '@/lib/reminders/channel';
 import { refreshEventReminders } from '@/lib/reminders/events';
-import {
-  buildSchedule,
-  changesWhatReminderRuns,
-  type ScheduleArgs,
-} from '@/lib/reminders/rules';
+import type { ScheduleArgs } from '@/lib/reminders/rules';
+import { buildSchedule, changesWhatReminderRuns } from '@/lib/reminders/rules';
 import { fireReminder } from '@/lib/reminders/scheduler';
 import { errorMessage, toLogError } from '@/lib/utils/error';
+import type { EveryUnit } from './views';
 import {
   buildReminderModal,
   EVERY_UNITS,
-  type EveryUnit,
   hasRepeatingSchedule,
   REMINDER_MODAL_CALLBACK,
   UNIT_SECONDS,
@@ -57,7 +53,7 @@ function parseMetadata(text: string | undefined): string | undefined {
   try {
     return metadataSchema.safeParse(JSON.parse(text)).data?.id;
   } catch {
-    return;
+    // Not our metadata.
   }
 }
 
@@ -91,8 +87,7 @@ async function userTimezone(userId: string): Promise<string> {
 
 function isTimezone(name: string): boolean {
   try {
-    new Intl.DateTimeFormat('en-US', { timeZone: name });
-    return true;
+    return Boolean(new Intl.DateTimeFormat('en-US', { timeZone: name }));
   } catch {
     return false;
   }
@@ -248,7 +243,7 @@ const sameSchedule = (existing: Reminder, next: ReminderSchedule): boolean =>
 bot.onModalSubmit(
   REMINDER_MODAL_CALLBACK,
   async (event: ModalSubmitEvent): Promise<ModalSubmitResult> => {
-    const userId = event.user.userId;
+    const { userId } = event.user;
     const id = parseMetadata(event.privateMetadata);
     const found = id ? await editable({ id, userId }) : undefined;
     if (id && !found) {
@@ -389,6 +384,5 @@ bot.onModalSubmit(
       };
     }
     await publishHome({ userId }).catch(() => undefined);
-    return;
   }
 );

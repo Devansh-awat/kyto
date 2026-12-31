@@ -53,13 +53,37 @@
       "correctness": {
         "noUnusedImports": "error"
       },
+      "style": {
+        // Small error and helper classes sit beside the code that throws them.
+        "noExcessiveClassesPerFile": "off",
+        // Groups are read by position, right where the pattern is.
+        "useNamedCaptureGroup": "off",
+        // Methods of the harness are its API, whether or not they read `this`.
+        "useThisInClassMethods": "off",
+        // With `i`, Unicode mode matches lookalikes: /slack\.com/iu accepts a
+        // host spelled with U+017F (long s). Host, command and secret checks
+        // rely on ASCII case.
+        "useUnicodeRegex": "off"
+      },
       "performance": {
+        // Sequential on purpose: Slack rate limits, ordered posts, fallbacks.
+        "noAwaitInLoops": "off",
         "noBarrelFile": "off",
         "noNamespaceImport": "off",
         "useTopLevelRegex": "off"
       },
       "suspicious": {
-        "noEmptyBlockStatements": "error"
+        "noEmptyBlockStatements": "error",
+        // The harness, tools and agent loop refer to each other; dynamic
+        // imports cover the places where load order matters.
+        "noImportCycles": "off",
+        // Attempt callbacks share the turn's state with the loop by design.
+        "noLoopFunc": "off",
+        // Reports promises that already handle their own rejection.
+        "noNestedPromises": "off",
+        // Wrong about JSON.stringify and fields changed across an await, and
+        // it asks for the fail-closed defaults on model scores to be removed.
+        "noUnnecessaryConditions": "off"
       }
     }
   },

@@ -63,7 +63,6 @@ export function createFileReads() {
       if (at !== Bun.hash(text)) {
         return `${path} changed since you last read it (a command, a formatter or a subagent touched it), so nothing was changed. Read it again and redo the change against the current text.`;
       }
-      return;
     },
   };
 }
@@ -136,7 +135,7 @@ export function readFileTool({
       let used = 0;
       let nextLine: number | undefined;
       let nextColumn: number | undefined;
-      for (let number = startLine; number <= last; number++) {
+      for (let number = startLine; number <= last; number += 1) {
         const line = lines[number - 1] ?? '';
         const from = number === startLine ? column : 0;
         const rest = line.length - from;

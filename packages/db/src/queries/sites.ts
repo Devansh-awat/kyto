@@ -1,6 +1,7 @@
 import { eq } from 'drizzle-orm';
 import { db } from '../client';
-import { type Site, sites } from '../schema';
+import type { Site } from '../schema';
+import { sites } from '../schema';
 
 export type { Site } from '../schema';
 

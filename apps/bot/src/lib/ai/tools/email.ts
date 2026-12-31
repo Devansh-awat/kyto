@@ -1,11 +1,8 @@
 import { AgentMailClient } from 'agentmail';
 import { tool } from 'ai';
 import { z } from 'zod';
-import {
-  emailRedactor,
-  type Redaction,
-  redactionNote,
-} from '@/lib/email/redact';
+import type { Redaction } from '@/lib/email/redact';
+import { emailRedactor, redactionNote } from '@/lib/email/redact';
 import { errorMessage } from '@/lib/utils/error';
 
 // Email runs on the host (not the sandbox): AgentMail is a plain HTTP API, so a

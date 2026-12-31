@@ -17,7 +17,7 @@ export function stabilizeToolOrder(
   payload: Record<string, unknown>,
   state: { names: string[] }
 ): boolean {
-  const tools = payload.tools;
+  const { tools } = payload;
   if (!Array.isArray(tools) || tools.length === 0) {
     return false;
   }

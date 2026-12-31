@@ -193,7 +193,7 @@ export async function killThreadProcesses(threadId: string): Promise<number> {
     if (procs.length === 0) {
       continue;
     }
-    const context = registry.context;
+    const { context } = registry;
     const pids = procs.map((proc) => proc.pid).join(' ');
     await context.session.run({
       command: `for p in ${pids}; do kill -9 -$p 2>/dev/null || kill -9 $p 2>/dev/null; done; true`,
@@ -545,7 +545,7 @@ export function backgroundProcessTools({
     depth,
     id,
     proc,
-    wake,
+    wake: target,
   }: {
     context: SandboxContext;
     depth: number;
@@ -556,9 +556,9 @@ export function backgroundProcessTools({
     const { getTurn, USER_ACCOUNT_TURN_SUFFIX } = await import(
       '@/lib/agent/turns'
     );
-    const slot = wake.asUserAccount
-      ? `${wake.thread.id}${USER_ACCOUNT_TURN_SUFFIX}`
-      : wake.thread.id;
+    const slot = target.asUserAccount
+      ? `${target.thread.id}${USER_ACCOUNT_TURN_SUFFIX}`
+      : target.thread.id;
     // While the turn that started it runs, it checks the job itself — and two
     // commands at once on one sandbox session are not safe (readManaged).
     const launchingTurn = getTurn({ threadId: slot });
@@ -622,14 +622,14 @@ export function backgroundProcessTools({
           ids: jobs.map((job) => job.id),
           stderrChars: result.stderr.length,
           stdoutChars: result.stdout.length,
-          threadId: wake.thread.id,
+          threadId: target.thread.id,
         },
         '[background] waking the thread about a background job'
       );
       await runTurn({
-        asUserAccount: wake.asUserAccount,
-        message: processReport({ depth, jobs, wake }),
-        thread: wake.thread,
+        asUserAccount: target.asUserAccount,
+        message: processReport({ depth, jobs, wake: target }),
+        thread: target.thread,
       });
       return;
     }
@@ -689,7 +689,6 @@ export function backgroundProcessTools({
         { err: errorMessage(error), threadId: key },
         '[background] could not check for finished jobs'
       );
-      return;
     }
   }
 

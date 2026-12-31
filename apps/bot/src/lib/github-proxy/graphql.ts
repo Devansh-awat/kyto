@@ -191,7 +191,7 @@ export async function graphqlTarget({
     if (!(input.success && query.includes('$input'))) {
       return refused;
     }
-    let owner = viewerLogin;
+    let newOwner = viewerLogin;
     if (input.data.ownerId) {
       const info = (await resolveNodes([input.data.ownerId])).get(
         input.data.ownerId
@@ -199,9 +199,9 @@ export async function graphqlTarget({
       if (!info?.login) {
         return refused;
       }
-      owner = info.login;
+      newOwner = info.login;
     }
-    const repo = `${owner}/${input.data.name}`.toLowerCase();
+    const repo = `${newOwner}/${input.data.name}`.toLowerCase();
     const parts = repo.split('/');
     if (
       parts.length !== 2 ||

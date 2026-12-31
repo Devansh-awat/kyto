@@ -75,10 +75,12 @@ export class UserAccountGateway {
   }): Promise<void> {
     try {
       const socket = await this.open();
+      const id = this.nextId;
+      this.nextId += 1;
       socket.send(
         JSON.stringify({
           channel,
-          id: this.nextId++,
+          id,
           // `typing` is accepted without an error and shown to nobody.
           type: 'user_typing',
           ...(threadTs ? { thread_ts: threadTs } : {}),
@@ -146,7 +148,8 @@ export class UserAccountGateway {
           socket.close();
           return;
         }
-        socket.send(JSON.stringify({ id: this.nextId++, type: 'ping' }));
+        socket.send(JSON.stringify({ id: this.nextId, type: 'ping' }));
+        this.nextId += 1;
       })
       .catch(() => undefined);
   }
@@ -186,7 +189,7 @@ export class UserAccountGateway {
           _x_sonic: 'true',
         })
       );
-      const domain = host.split('.')[0];
+      const [domain] = host.split('.');
       const workspace =
         boot.workspaces.find((candidate) => candidate.domain === domain) ??
         (boot.workspaces.length === 1 ? boot.workspaces[0] : undefined);

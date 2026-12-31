@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { createLogger, type Logger } from '@repo/logging/logger';
+import type { Logger } from '@repo/logging/logger';
+import { createLogger } from '@repo/logging/logger';
 import { env } from '@/env';
 
 // Which thread the code now running is working for. Set around a whole turn

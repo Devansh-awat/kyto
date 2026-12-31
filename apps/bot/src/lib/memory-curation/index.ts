@@ -1,10 +1,9 @@
 import { drawnAttempts, streamAttempt, subagentAttempts } from '@repo/ai';
+import type { CurationChange, Memory } from '@repo/db/queries';
 import {
-  type CurationChange,
   deleteMemory,
   listAuthorsDueCuration,
   listMemoriesByAuthor,
-  type Memory,
   memoryIdsWithFiles,
   recordMemoryCuration,
   updateMemory,

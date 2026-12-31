@@ -9,7 +9,8 @@
 import { CaptureUpdateAction, Excalidraw } from '@excalidraw/excalidraw';
 import { createElement, useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { type BoardElement, mergeElements } from './merge';
+import type { BoardElement } from './merge';
+import { mergeElements } from './merge';
 
 // The same merge rule the server runs — imported, not reimplemented, because
 // two copies of "which edit wins" that disagree is exactly how a shared canvas
@@ -53,7 +54,7 @@ function pick<T>(list: readonly T[]): T {
 }
 
 const config = JSON.parse(
-  document.getElementById('kyto-whiteboard')?.textContent ?? '{}'
+  document.querySelector('#kyto-whiteboard')?.textContent ?? '{}'
 ) as { id?: string };
 
 // Derived from the page's own location rather than baked in at publish time, so
@@ -194,7 +195,7 @@ interface ExcalidrawApi {
   updateScene: (scene: Record<string, unknown>) => void;
 }
 
-const root = document.getElementById('root');
+const root = document.querySelector('#root');
 if (root) {
   createRoot(root).render(createElement(Board));
 }

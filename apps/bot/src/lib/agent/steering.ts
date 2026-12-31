@@ -138,7 +138,11 @@ export function queuedInput(
     return;
   }
   const run: TurnInput[] = [];
-  for (let index = activeTurn.pendingMessages.length - 1; index >= 0; index--) {
+  for (
+    let index = activeTurn.pendingMessages.length - 1;
+    index >= 0;
+    index -= 1
+  ) {
     const candidate = activeTurn.pendingMessages[index];
     if (candidate?.message.author.userId !== latest.message.author.userId) {
       break;

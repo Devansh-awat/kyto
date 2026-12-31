@@ -1,6 +1,7 @@
 import { and, count, desc, eq, gte, isNotNull, ne } from 'drizzle-orm';
 import { db } from '../client';
-import { type GithubContribution, githubContributions } from '../schema';
+import type { GithubContribution } from '../schema';
+import { githubContributions } from '../schema';
 
 export type { GithubContribution } from '../schema';
 

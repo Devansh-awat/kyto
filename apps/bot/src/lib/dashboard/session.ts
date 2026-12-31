@@ -55,8 +55,7 @@ function secretsMatch(candidate: string, expected: string): boolean {
 }
 
 export type LoginResult =
-  | { ok: true; cookie: string }
-  | { ok: false; reason: string };
+  { ok: true; cookie: string } | { ok: false; reason: string };
 
 export function login(password: string): LoginResult {
   const expected = env.DASHBOARD_PASSWORD;
@@ -110,7 +109,6 @@ function readCookie(request: Request): string | undefined {
       return rest.join('=');
     }
   }
-  return;
 }
 
 /** The caller's live session, or null. Also the logout hook. */

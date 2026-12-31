@@ -1,11 +1,11 @@
 import { tool } from 'ai';
 import { z } from 'zod';
+import type { Skill } from '@/lib/skills';
 import {
   fetchGithubSkill,
   getSkill,
   listSkills,
   removeSkill,
-  type Skill,
   skillHistory,
   skillOrigin,
   writeSkill,

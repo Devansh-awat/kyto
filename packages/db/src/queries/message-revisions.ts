@@ -1,6 +1,7 @@
 import { and, asc, eq, gt, lt } from 'drizzle-orm';
 import { db } from '../client';
-import { type MessageRevision, messageRevisions } from '../schema';
+import type { MessageRevision } from '../schema';
+import { messageRevisions } from '../schema';
 
 export type { MessageRevision } from '../schema';
 

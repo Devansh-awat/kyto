@@ -122,7 +122,7 @@ function soleField(query: string): { args: string; name: string } | null {
   let args = '';
   let argsOwner = -1;
   for (const token of text.matchAll(/[_A-Za-z][_0-9A-Za-z]*|\S/g)) {
-    const value = token[0];
+    const [value] = token;
     if (value === '{') {
       braces += 1;
       if (braces === 1 && parens === 0) {

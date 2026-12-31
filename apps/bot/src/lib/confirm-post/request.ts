@@ -3,11 +3,10 @@ import { mrkdwn, plainText } from '@/harness/views';
 import { slack } from '@/lib/chat';
 import logger from '@/lib/logger';
 import { toLogError } from '@/lib/utils/error';
+import type { ConfirmOutcome, PendingPost } from './pending';
 import {
   CONFIRM_WAIT_MS,
-  type ConfirmOutcome,
   discardPendingPost,
-  type PendingPost,
   stashPendingPost,
 } from './pending';
 

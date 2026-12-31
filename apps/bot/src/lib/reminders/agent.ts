@@ -1,12 +1,12 @@
+import type { ModelAttempt, SandboxContext } from '@repo/ai';
 import {
   drawnAttempts,
-  type ModelAttempt,
-  type SandboxContext,
   SKIP_TOOL_NAME,
   streamAttempt,
   subagentSystemPrompt,
 } from '@repo/ai';
-import { listReminderPostGrants, type Reminder } from '@repo/db/queries';
+import type { Reminder } from '@repo/db/queries';
+import { listReminderPostGrants } from '@repo/db/queries';
 import { LazySandbox } from '@repo/sandbox';
 import type { ToolSet } from 'ai';
 import { z } from 'zod';
@@ -197,7 +197,6 @@ async function synthesizeReport({
     return stripToolComplaints(text).trim() || undefined;
   } catch (error) {
     logger.warn({ err: error, reminderId }, '[reminders] report nudge failed');
-    return;
   }
 }
 
@@ -266,7 +265,7 @@ async function runAgent(
       }),
       pickPreloadTools({ conversation: reminder.text }),
     ]);
-    close = built.close;
+    ({ close } = built);
     const words = new Set(reminder.text.match(/[\w-]+/g) ?? []);
     built.preload([
       ...preload.tools,

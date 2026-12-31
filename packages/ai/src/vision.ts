@@ -1,7 +1,8 @@
 // Describe images as text for a model that can't see them (and for
 // `lookupEmoji`'s question). Runs on the cheap non-turn rungs, Gemini behind.
 
-import { type ImageInput, streamAttempt } from './agent';
+import type { ImageInput } from './agent';
+import { streamAttempt } from './agent';
 import {
   drawnAttempts,
   modelSupportsVision,

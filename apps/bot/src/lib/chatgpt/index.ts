@@ -1,3 +1,4 @@
+import type { ModelAttempt } from '@repo/ai';
 import {
   buildChatgptAuthUrl,
   CHATGPT_OAUTH,
@@ -6,7 +7,6 @@ import {
   chatgptAttempt,
   generateOauthState,
   generatePkce,
-  type ModelAttempt,
 } from '@repo/ai';
 import {
   getChatgptAccount,
@@ -110,7 +110,7 @@ function decodeJwtPayload(jwt: string): Record<string, unknown> | undefined {
       Buffer.from(parts[1] as string, 'base64url').toString('utf8')
     ) as Record<string, unknown>;
   } catch {
-    return;
+    // Not a JWT we can read.
   }
 }
 
@@ -382,7 +382,6 @@ async function readFreshTokens(
         userId,
       }).catch(() => undefined);
     }
-    return;
   }
 }
 

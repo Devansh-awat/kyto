@@ -111,6 +111,6 @@ export async function buildAllowlist(): Promise<void> {
       { ...toLogError(error), channel },
       '[allowlist] failed to build opt-in cache'
     );
-    throw new Error('Failed to build opt-in allowlist');
+    throw new Error('Failed to build opt-in allowlist', { cause: error });
   }
 }

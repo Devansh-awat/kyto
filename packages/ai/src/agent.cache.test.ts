@@ -13,7 +13,7 @@ interface Message {
 }
 
 function cached(message: Message): boolean {
-  const content = message.content;
+  const { content } = message;
   if (!Array.isArray(content)) {
     return false;
   }

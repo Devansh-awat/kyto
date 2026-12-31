@@ -51,7 +51,7 @@ function parseMetadata(text: string | undefined): string | undefined {
     const parsed = metadataSchema.safeParse(JSON.parse(text));
     return parsed.success ? parsed.data.channelId : undefined;
   } catch {
-    return;
+    // Not our metadata.
   }
 }
 
@@ -168,6 +168,5 @@ bot.onModalSubmit(
       '[channel-instructions] saved'
     );
     await publishHome({ userId: event.user.userId }).catch(() => undefined);
-    return;
   }
 );

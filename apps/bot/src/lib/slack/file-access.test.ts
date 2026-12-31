@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
-import { type FileNeed, mayUseFile, type SlackFile } from './file-access';
+import type { FileNeed, SlackFile } from './file-access';
+import { mayUseFile } from './file-access';
 
 const KYTO = 'UKYTO';
 const AUTHOR = 'U_AUTHOR';

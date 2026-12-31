@@ -1,9 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import {
-  graphqlTarget as classify,
-  looksLikeNodeId,
-  type NodeInfo,
-} from './graphql';
+import type { NodeInfo } from './graphql';
+import { graphqlTarget as classify, looksLikeNodeId } from './graphql';
 
 const body = (query: string, variables: Record<string, unknown> = {}) =>
   JSON.stringify({ query, variables });

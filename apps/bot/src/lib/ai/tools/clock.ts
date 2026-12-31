@@ -29,7 +29,6 @@ export function nowTool({
         timezone ??
         (await askerTimezone().catch((error: unknown) => {
           logger.warn({ err: error }, '[now] asker timezone lookup failed');
-          return;
         }));
       if (!zone) {
         result.note =

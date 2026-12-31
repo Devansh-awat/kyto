@@ -3,7 +3,12 @@ import { createStreamTimer, describeReasoning } from './timing';
 
 function clock() {
   let t = 0;
-  return { now: () => t, set: (v: number) => (t = v) };
+  return {
+    now: () => t,
+    set: (v: number) => {
+      t = v;
+    },
+  };
 }
 
 describe('createStreamTimer', () => {

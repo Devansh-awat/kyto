@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { createProgress, type StatusLineInput } from './progress';
+import type { StatusLineInput } from './progress';
+import { createProgress } from './progress';
 
 const MINUTE = 60_000;
 

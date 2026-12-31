@@ -225,7 +225,7 @@ function parseMetadata(raw: string | undefined) {
   try {
     return metadataSchema.safeParse(JSON.parse(raw ?? '')).data;
   } catch {
-    return;
+    // Not our metadata.
   }
 }
 
@@ -258,7 +258,7 @@ bot.onModalSubmit(NPS_CALLBACK, async (event): Promise<ModalSubmitResult> => {
     return { action: 'clear' };
   }
   const { channelId } = metadata;
-  const userId = event.user.userId;
+  const { userId } = event.user;
   const question = event.values[QUESTION_BLOCK]?.trim().slice(0, 140);
   const days = Number(event.values[DAYS_BLOCK]);
   if (!question) {
@@ -310,7 +310,7 @@ bot.onModalSubmit(POLL_CALLBACK, async (event): Promise<ModalSubmitResult> => {
     return { action: 'clear' };
   }
   const { channelId } = metadata;
-  const userId = event.user.userId;
+  const { userId } = event.user;
   const question = event.values[QUESTION_BLOCK]?.trim().slice(0, 300);
   const options = (event.values[OPTIONS_BLOCK] ?? '')
     .split('\n')

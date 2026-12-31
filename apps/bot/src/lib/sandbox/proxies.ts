@@ -23,7 +23,7 @@ export interface SandboxProxies {
   bootstrapCommand: string | undefined;
   /** Re-sent on EVERY command, so a resumed sandbox never uses a revoked token. */
   env: Record<string, string>;
-  revoke(): void;
+  revoke: () => void;
 }
 
 /**

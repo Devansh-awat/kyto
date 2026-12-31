@@ -13,7 +13,7 @@ const realPublicUrl = await import('@/lib/public-url');
 mock.module('@/lib/public-url', () => ({
   ...realPublicUrl,
   publicFetch: () => {
-    tokenPosts++;
+    tokenPosts += 1;
     if (unreachable) {
       return Promise.reject(unreachable);
     }
@@ -56,7 +56,7 @@ describe('a refused refresh grant', () => {
     refuse = true;
     tokenPosts = 0;
     const server = serverWith('dead-refresh');
-    for (let turn = 0; turn < 3; turn++) {
+    for (let turn = 0; turn < 3; turn += 1) {
       const out = (await withMcpOauth(server)) as { authorization?: string };
       expect(out.authorization).toBe('Bearer old-access');
     }

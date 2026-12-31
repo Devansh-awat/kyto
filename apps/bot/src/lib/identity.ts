@@ -1,4 +1,5 @@
-import { getIdentityProfiles, type IdentityProfile } from '@repo/db/queries';
+import type { IdentityProfile } from '@repo/db/queries';
+import { getIdentityProfiles } from '@repo/db/queries';
 import logger from '@/lib/logger';
 
 // kyto's per-message-type presentation. The name is ALWAYS plain "kyto" — a

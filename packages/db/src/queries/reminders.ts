@@ -1,17 +1,17 @@
 import { and, eq, isNull, lte, ne, or, sql } from 'drizzle-orm';
 import type { PgUpdateSetSource } from 'drizzle-orm/pg-core';
 import { db } from '../client';
-import {
-  type NewReminder,
-  type Reminder,
-  type ReminderKind,
-  type ReminderTrigger,
-  type ReminderWatch,
-  type ReminderWatchState,
-  reminderEventMarks,
-  reminders,
+import type {
+  NewReminder,
+  Reminder,
+  ReminderKind,
+  ReminderTrigger,
+  ReminderWatch,
+  ReminderWatchState,
 } from '../schema';
-import { computeNextRun, type ReminderSchedule } from './reminder-schedule';
+import { reminderEventMarks, reminders } from '../schema';
+import type { ReminderSchedule } from './reminder-schedule';
+import { computeNextRun } from './reminder-schedule';
 
 export type {
   Reminder,

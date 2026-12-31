@@ -1,5 +1,6 @@
 import nodePath from 'node:path/posix';
-import { describeImages, type ImageInput, type SandboxContext } from '@repo/ai';
+import type { ImageInput, SandboxContext } from '@repo/ai';
+import { describeImages } from '@repo/ai';
 import {
   clearEmojiSubmission,
   getEmojiSubmitter,
@@ -75,7 +76,7 @@ function resolveAlias(
   name: string
 ): { name: string; url?: string } {
   let current = name;
-  for (let hop = 0; hop < 5; hop++) {
+  for (let hop = 0; hop < 5; hop += 1) {
     const value = emoji[current];
     if (!value) {
       return { name: current };

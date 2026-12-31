@@ -370,7 +370,7 @@ export function kevintonTools({
     }
   };
 
-  const which = z
+  const notebookName = z
     .enum(['channel', 'global'])
     .describe(
       `\`channel\` is THIS channel's notebook (max ${MAX_CHANNEL_NOTEBOOK_CHARS} chars; both kytos read it here). \`global\` is workspace-wide (max ${MAX_GLOBAL_NOTEBOOK_CHARS} chars; kyto's user account reads it in EVERY channel and DM).${globalNotebookAllowed ? '' : ' This thread is a DM, so the global notebook is read-only here.'}`
@@ -378,7 +378,10 @@ export function kevintonTools({
   const notebook = {
     appendNotebook: tool({
       description: "Add lines to the end of one of kyto's notebooks.",
-      inputSchema: z.object({ notebook: which, text: z.string().min(1) }),
+      inputSchema: z.object({
+        notebook: notebookName,
+        text: z.string().min(1),
+      }),
       execute: (fields) => runNotebook({ action: 'append', ...fields }),
     }),
     readNotebooks: tool({
@@ -392,7 +395,7 @@ export function kevintonTools({
         "Swap one exact, unique `find` for `text` in one of kyto's notebooks (empty text deletes it).",
       inputSchema: z.object({
         find: z.string().min(1).describe('The exact, unique text to replace.'),
-        notebook: which,
+        notebook: notebookName,
         text: z.string().describe('The replacement; empty deletes `find`.'),
       }),
       execute: (fields) => runNotebook({ action: 'replace', ...fields }),
@@ -400,7 +403,7 @@ export function kevintonTools({
     rewriteNotebook: tool({
       description:
         "Replace the whole of one of kyto's notebooks. Use it to condense.",
-      inputSchema: z.object({ notebook: which, text: z.string() }),
+      inputSchema: z.object({ notebook: notebookName, text: z.string() }),
       execute: (fields) => runNotebook({ action: 'rewrite', ...fields }),
     }),
   };

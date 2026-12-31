@@ -306,7 +306,8 @@ async function readPage({
       contentType = 'text/plain';
     } catch (error) {
       throw new Error(
-        `That URL is a PDF kyto couldn't read as text (${errorMessage(error)}). Download it into the sandbox and run pdftotext instead.`
+        `That URL is a PDF kyto couldn't read as text (${errorMessage(error)}). Download it into the sandbox and run pdftotext instead.`,
+        { cause: error }
       );
     }
     if (!text) {
@@ -537,7 +538,7 @@ async function readCappedBytes(response: Response): Promise<ArrayBuffer> {
   const chunks: Uint8Array[] = [];
   let bytes = 0;
   try {
-    for (;;) {
+    while (true) {
       const { done, value } = await reader.read();
       if (done) {
         break;
@@ -569,7 +570,7 @@ async function readCapped(response: Response): Promise<string> {
   let text = '';
   let bytes = 0;
   try {
-    for (;;) {
+    while (true) {
       const { done, value } = await reader.read();
       if (done) {
         break;

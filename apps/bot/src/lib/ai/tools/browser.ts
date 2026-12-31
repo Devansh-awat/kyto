@@ -63,11 +63,12 @@ export function chainAgentBrowser(command: string): string {
   const segments: string[] = [];
   let current = '';
   let quote = '';
-  for (let i = 0; i < command.length; i++) {
+  for (let i = 0; i < command.length; i += 1) {
     const ch = command.charAt(i);
     if (quote) {
       if (ch === '\\' && quote === '"') {
-        current += ch + command.charAt(++i);
+        i += 1;
+        current += ch + command.charAt(i);
         continue;
       }
       if (ch === quote) {
@@ -76,7 +77,8 @@ export function chainAgentBrowser(command: string): string {
     } else if (ch === '"' || ch === "'") {
       quote = ch;
     } else if (ch === '\\') {
-      current += ch + command.charAt(++i);
+      i += 1;
+      current += ch + command.charAt(i);
       continue;
     } else if (ch === ';' || (ch === '&' && command.charAt(i + 1) === '&')) {
       i += ch === '&' ? 1 : 0;
@@ -205,7 +207,6 @@ async function postLiveView({
     return url;
   } catch (error) {
     logger.warn(toLogError(error), '[browser] live view failed');
-    return;
   }
 }
 
@@ -251,8 +252,11 @@ export function browserTools({
         abortSignal: AbortSignal.timeout(30_000),
         command: RESET_COMMAND,
       })
-    ).catch((error: unknown) => {
-      logger.warn(toLogError(error), '[browser] reset after a timeout failed');
+    ).catch((resetError: unknown) => {
+      logger.warn(
+        toLogError(resetError),
+        '[browser] reset after a timeout failed'
+      );
     });
     const next =
       timeouts >= MAX_TIMEOUTS_PER_TURN

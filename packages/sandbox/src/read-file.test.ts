@@ -21,7 +21,7 @@ function sandboxStreaming(chunks: Uint8Array[]) {
             },
             pull(controller) {
               const next = chunks[pulled];
-              pulled++;
+              pulled += 1;
               if (next) {
                 controller.enqueue(next);
               } else {

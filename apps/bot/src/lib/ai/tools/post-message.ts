@@ -14,12 +14,13 @@ import { membersCanPost } from '@/lib/ai/tools/channels';
 import { requestApproval } from '@/lib/approvals/request';
 import { slack } from '@/lib/chat';
 import { requestPostConfirmation } from '@/lib/confirm-post/request';
-import { type ResolvedIdentity, resolveIdentity } from '@/lib/identity';
+import type { ResolvedIdentity } from '@/lib/identity';
+import { resolveIdentity } from '@/lib/identity';
 import { resolvePostIdentity } from '@/lib/post-identity';
+import type { PostTarget as GrantTarget } from '@/lib/reminders/post-grants';
 import {
   describePostTarget,
   ensurePostGrant,
-  type PostTarget as GrantTarget,
 } from '@/lib/reminders/post-grants';
 import {
   blockKitProblems,
@@ -32,8 +33,8 @@ import {
   toRawSlackUserId,
 } from '@/lib/slack/ids';
 import { resolveChannel } from '@/lib/slack/names';
+import type { ChannelMetadata } from '@/lib/slack/rule-tags';
 import {
-  type ChannelMetadata,
   joinRefusalFor,
   memberRefusal,
   rememberChannelTags,
@@ -47,10 +48,10 @@ interface PostTarget {
 
 interface ChannelMembershipClient {
   conversations: {
-    info(options: { channel: string }): Promise<{
+    info: (options: { channel: string }) => Promise<{
       channel?: ChannelMetadata & { is_member?: boolean };
     }>;
-    join(options: { channel: string }): Promise<unknown>;
+    join: (options: { channel: string }) => Promise<unknown>;
   };
 }
 

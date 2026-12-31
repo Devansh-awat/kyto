@@ -651,7 +651,7 @@ export class KytoBot {
   }
 
   private handleSlashCommand(envelope: SocketEnvelope): void {
-    const body = envelope.body;
+    const { body } = envelope;
     const text = typeof body.text === 'string' ? body.text : '';
     const userId = typeof body.user_id === 'string' ? body.user_id : '';
     const reply = this.slashHandler
@@ -682,7 +682,7 @@ export class KytoBot {
   }
 
   private handleInteractive(envelope: SocketEnvelope): void {
-    const body = envelope.body;
+    const { body } = envelope;
     if (body.type === 'view_submission') {
       this.handleViewSubmission(envelope).catch((error: unknown) => {
         this.slackLogger.error(
@@ -799,7 +799,7 @@ export class KytoBot {
   }
 
   private async handleViewSubmission(envelope: SocketEnvelope): Promise<void> {
-    const body = envelope.body;
+    const { body } = envelope;
     const view = (body.view ?? {}) as {
       callback_id?: string;
       private_metadata?: string;
@@ -817,7 +817,7 @@ export class KytoBot {
     const values: Record<string, string | undefined> = {};
     const multiValues: Record<string, string[]> = {};
     for (const [blockId, actions] of Object.entries(view.state?.values ?? {})) {
-      const element = Object.values(actions)[0];
+      const [element] = Object.values(actions);
       values[blockId] = modalStateValue(element);
       multiValues[blockId] = modalStateValues(element);
     }
@@ -844,7 +844,7 @@ export class KytoBot {
         { callbackId: view.callback_id, err: error },
         '[harness] modal handler threw'
       );
-      const firstBlock = Object.keys(values)[0];
+      const [firstBlock] = Object.keys(values);
       await envelope.ack(
         firstBlock
           ? {

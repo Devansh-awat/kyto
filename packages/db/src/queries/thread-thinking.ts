@@ -1,6 +1,7 @@
 import { eq } from 'drizzle-orm';
 import { db } from '../client';
-import { type StoredThinkingTurn, threadThinking } from '../schema';
+import type { StoredThinkingTurn } from '../schema';
+import { threadThinking } from '../schema';
 import { threadsInChannel } from './thread-ids';
 
 export type { StoredThinkingTurn, ThreadThinking } from '../schema';

@@ -94,9 +94,9 @@ function legacySseFixture({
     } else {
       raw = input.url;
     }
-    const url = new URL(raw);
+    const requested = new URL(raw);
     const method = init?.method ?? 'GET';
-    calls.push({ method, path: url.pathname });
+    calls.push({ method, path: requested.pathname });
     if (method === 'GET') {
       const body = new ReadableStream<Uint8Array>({
         start(controller) {
@@ -123,7 +123,7 @@ function legacySseFixture({
         })
       );
     }
-    if (url.pathname === '/mcp') {
+    if (requested.pathname === '/mcp') {
       return Promise.resolve(new Response(null, { status: 404 }));
     }
     const request = JSON.parse(String(init?.body ?? '{}')) as {

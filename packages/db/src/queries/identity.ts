@@ -1,5 +1,6 @@
 import { db } from '../client';
-import { type IdentityProfile, identityProfiles } from '../schema/identity';
+import type { IdentityProfile } from '../schema/identity';
+import { identityProfiles } from '../schema/identity';
 
 export type { IdentityProfile } from '../schema/identity';
 

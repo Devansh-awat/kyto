@@ -1,5 +1,5 @@
+import type { ChannelGroupWithChannels } from '@repo/db/queries';
 import {
-  type ChannelGroupWithChannels,
   getChatgptAccount,
   getIdentityProfiles,
   getSlackGrant,

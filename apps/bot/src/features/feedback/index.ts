@@ -101,7 +101,7 @@ async function onRating({
     rating,
     threadId: event.threadId,
   };
-  const userId = event.user.userId;
+  const { userId } = event.user;
   try {
     await recordReplyFeedback({ ...metadata, userId });
   } catch (error) {
@@ -192,7 +192,7 @@ bot.onModalSubmit(SUBMIT_CALLBACK, async (event) => {
   if (!comment) {
     return { action: 'clear' };
   }
-  const userId = event.user.userId;
+  const { userId } = event.user;
   try {
     await recordReplyFeedback({ ...parsed.data, comment, userId });
   } catch (error) {

@@ -1,9 +1,9 @@
 import { describe, expect, test } from 'bun:test';
+import type { GatheredResult } from './carryover';
 import {
   CARRYOVER_MAX_RESULTS,
   CARRYOVER_OUTPUT_MAX,
   carriedMessages,
-  type GatheredResult,
   isPrivateObservation,
   OBSERVATION_TURN_MAX,
   renderCarryover,

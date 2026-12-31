@@ -103,7 +103,6 @@ export function sniffImageType(bytes: Uint8Array): string | undefined {
   if (ascii(0, 4) === 'RIFF' && ascii(8, 12) === 'WEBP') {
     return 'image/webp';
   }
-  return;
 }
 
 export function promptWithAttachments({

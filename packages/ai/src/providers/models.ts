@@ -1,5 +1,6 @@
 import { createOpenRouter } from '@openrouter/ai-sdk-provider';
-import { customProvider, type Provider } from 'ai';
+import type { Provider } from 'ai';
+import { customProvider } from 'ai';
 import { keys } from '../keys';
 
 const env = keys();

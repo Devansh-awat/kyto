@@ -1,4 +1,9 @@
 import { mkdir, readdir, rm, writeFile } from 'node:fs/promises';
+import type {
+  ModelAttempt,
+  ResolvedModelHolder,
+  SandboxContext,
+} from '@repo/ai';
 import {
   byokEffortFormat,
   catalogAttempt,
@@ -11,26 +16,21 @@ import {
   learnImageRefusal,
   MAX_STEPS,
   MERCURY_MODEL,
-  type ModelAttempt,
   modelSupportsVision,
   PRIMARY_ATTEMPT,
   PRIMARY_MODEL,
   pickReasoningEffort,
-  type ResolvedModelHolder,
-  type SandboxContext,
   streamAttempt,
   systemPrompt,
   UPGRADE_ATTEMPTS,
   VERCEL_PROVIDER,
 } from '@repo/ai';
-import { comparePrefix, type PrefixUnit } from '@repo/ai/cache-probe';
+import type { PrefixUnit } from '@repo/ai/cache-probe';
+import { comparePrefix } from '@repo/ai/cache-probe';
 import type { SentContext } from '@repo/ai/sent-context';
 import { stepsCacheWrites, stepsCostUsd } from '@repo/ai/usage-cost';
-import {
-  type InflightCheckpoint,
-  type InflightEffect,
-  saveThreadPromptSize,
-} from '@repo/db/queries';
+import type { InflightCheckpoint, InflightEffect } from '@repo/db/queries';
+import { saveThreadPromptSize } from '@repo/db/queries';
 import { LazySandbox } from '@repo/sandbox';
 import { env } from '@/env';
 import {
@@ -44,9 +44,9 @@ import { addressedState, isAddressedToKyto } from '@/lib/agent/addressed';
 import { createAttemptRouter } from '@/lib/agent/attempt-router';
 import { noteReply } from '@/lib/agent/awaited-reply';
 import { refuseBorrowedAccess } from '@/lib/agent/borrowed-access';
+import type { GatheredResult } from '@/lib/agent/carryover';
 import {
   carriedMessages,
-  type GatheredResult,
   isPrivateObservation,
   renderContinuation,
   renderObservations,
@@ -125,22 +125,20 @@ import {
 import { promptWithAttachments, seedAttachments } from '@/lib/ai/attachments';
 import { hackclubOutage } from '@/lib/ai/hackclub-status';
 import { requestHints } from '@/lib/ai/hints';
-import {
-  renderStream,
-  type StreamError,
-  type StreamTally,
-} from '@/lib/ai/stream';
+import type { StreamError, StreamTally } from '@/lib/ai/stream';
+import { renderStream } from '@/lib/ai/stream';
 import { createCardBudget } from '@/lib/ai/stream/cards';
+import type { ReasoningCounts } from '@/lib/ai/stream/timing';
 import {
   addReasoningCounts,
   describeReasoning,
   emptyReasoningCounts,
-  type ReasoningCounts,
 } from '@/lib/ai/stream/timing';
-import { type EffortPicks, pickPreloadTools } from '@/lib/ai/tool-preload';
+import type { EffortPicks } from '@/lib/ai/tool-preload';
+import { pickPreloadTools } from '@/lib/ai/tool-preload';
+import type { Escalation } from '@/lib/ai/tools/upgrade-model';
 import {
   claimStickyUpgrade,
-  type Escalation,
   rememberUpgrade,
 } from '@/lib/ai/tools/upgrade-model';
 import { buildTools } from '@/lib/ai/toolset';
@@ -2009,7 +2007,7 @@ async function executeTurn(
               resultsAfterCompaction = gatheredResults.length;
               thinkingAfterCompaction = attemptThinking.length;
               const previous = savingCompaction ?? Promise.resolve();
-              const summary = event.summary;
+              const { summary } = event;
               savingCompaction = previous.then(() =>
                 saveCompaction({
                   coveredCount,
@@ -2939,7 +2937,7 @@ async function executeTurn(
           spendContext?.sharedCap === 'reached' &&
           !controller.signal.aborted
         ) {
-          throw new SharedCapError(DAILY_SHARED_CAP_USD);
+          throw new SharedCapError(DAILY_SHARED_CAP_USD, { cause: error });
         }
         router.markFailed(currentAttempt);
         // The prompt kyto BUILT is malformed — the SDK refused it before any
@@ -3430,7 +3428,7 @@ async function executeTurn(
         string | StreamChunk
       > {
         while (!pending.done) {
-          const value = pending.value;
+          const { value } = pending;
           if (
             typeof value !== 'string' &&
             value.type === 'task_update' &&

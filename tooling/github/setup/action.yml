@@ -13,7 +13,7 @@ runs:
         echo "STORE_PATH=${HOME}/.bun/install/cache" >> "$GITHUB_ENV"
 
     - name: Setup Bun cache
-      uses: actions/cache@v4
+      uses: actions/cache@v6
       with:
         path: ${{ env.STORE_PATH }}
         key: ${{ runner.os }}-bun-${{ hashFiles('**/bun.lock') }}

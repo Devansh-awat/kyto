@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { ActionEvent } from '@/harness/types';
 import { plainText } from '@/harness/views';
 import { settleAnswers } from '@/lib/ask-question/pending';
+import type { AskState } from '@/lib/ask-question/state';
 import {
   ASK_OPTION_ACTIONS,
   ASK_OTHER_ACTION,
@@ -9,7 +10,6 @@ import {
   ASK_OTHER_INPUT,
   ASK_OTHER_MODAL,
   ASK_SUBMIT_ACTION,
-  type AskState,
   buildAskBlocks,
   buildAskMetadata,
   isComplete,
@@ -97,7 +97,7 @@ bot.onAction(ASK_OPTION_ACTIONS, async (event) => {
   if (!state) {
     return;
   }
-  const userId = event.user.userId;
+  const { userId } = event.user;
   if (!state.askUserIds.includes(userId)) {
     await refuseOutsider(event);
     return;
@@ -130,7 +130,7 @@ bot.onAction(ASK_SUBMIT_ACTION, async (event) => {
   if (!state) {
     return;
   }
-  const userId = event.user.userId;
+  const { userId } = event.user;
   if (!state.askUserIds.includes(userId)) {
     await refuseOutsider(event);
     return;
@@ -248,7 +248,7 @@ bot.onModalSubmit(ASK_OTHER_MODAL, async (event) => {
   if (!state) {
     return;
   }
-  const userId = event.user.userId;
+  const { userId } = event.user;
   if (!state.askUserIds.includes(userId) || state.done.includes(userId)) {
     return;
   }

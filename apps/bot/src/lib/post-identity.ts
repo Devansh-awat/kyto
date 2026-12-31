@@ -41,7 +41,7 @@ async function lookupProfile(
       const res = (await slack.webClient.apiCall('bots.info', { bot: id })) as {
         bot?: { name?: string; icons?: Record<string, string> };
       };
-      const bot = res.bot;
+      const { bot } = res;
       return {
         iconUrl: bot?.icons?.image_72 ?? bot?.icons?.image_48,
         username: bot?.name,
@@ -61,7 +61,7 @@ async function lookupProfile(
         };
       };
     };
-    const user = res.user;
+    const { user } = res;
     const profile = user?.profile;
     return {
       iconUrl: profile?.image_512 ?? profile?.image_192,

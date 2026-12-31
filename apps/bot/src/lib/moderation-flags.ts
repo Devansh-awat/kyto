@@ -17,10 +17,7 @@ export const responseSchema = z.object({
 });
 
 type ModerationSource =
-  | 'message'
-  | 'custom instructions'
-  | 'tool result'
-  | 'reply';
+  'message' | 'custom instructions' | 'tool result' | 'reply';
 
 export interface ModerationItem {
   source: ModerationSource;

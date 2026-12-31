@@ -20,14 +20,14 @@
     "@slack/web-api": "^8.10.0",
     "@t3-oss/env-core": "catalog:",
     "agent-browser": "0.45.1",
-    "agentmail": "^0.5.67",
+    "agentmail": "^0.5.72",
     "ai": "catalog:",
     "dotenv": "catalog:",
     "exa-js": "^2.31.0",
     "quickjs-emscripten": "^0.32.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "unpdf": "^3.1.0",
+    "unpdf": "^3.1.1",
     "zod": "catalog:"
   },
   "devDependencies": {

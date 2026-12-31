@@ -15,11 +15,8 @@
 // public start route, the link is shown only to the server's owner.
 
 import { createHash, randomBytes } from 'node:crypto';
-import {
-  getMcpServerById,
-  setMcpServerOauth,
-  type UserMcpServer,
-} from '@repo/db/queries';
+import type { UserMcpServer } from '@repo/db/queries';
+import { getMcpServerById, setMcpServerOauth } from '@repo/db/queries';
 import { z } from 'zod';
 import { env } from '@/env';
 import {
@@ -167,7 +164,6 @@ async function serverMetadata(issuer: string) {
       return parsed.data;
     }
   }
-  return;
 }
 
 function base64url(bytes: Buffer): string {
@@ -315,7 +311,7 @@ function decodeState(raw: string | null) {
       ? parsed.data
       : undefined;
   } catch {
-    return;
+    // Tampered with, or sealed under another key: no value.
   }
 }
 
@@ -431,7 +427,7 @@ function readStored(server: UserMcpServer): StoredOauth | undefined {
       ? parsed.data
       : undefined;
   } catch {
-    return;
+    // Tampered with, or sealed under another key: no value.
   }
 }
 
@@ -463,7 +459,7 @@ async function freshAccessToken(
   if (!(expiring && stored.refreshToken)) {
     return stored.accessToken;
   }
-  const refreshToken = stored.refreshToken;
+  const { refreshToken } = stored;
   const failedAt = failedRefreshes.get(refreshToken);
   if (failedAt !== undefined && Date.now() - failedAt < REFRESH_BACKOFF_MS) {
     return stored.accessToken;

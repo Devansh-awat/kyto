@@ -231,12 +231,12 @@ export function redactEmailResult({
     if ('from' in value && typeof value.from === 'string') {
       senders = [value.from];
     } else if ('senders' in value && Array.isArray(value.senders)) {
-      senders = value.senders;
+      ({ senders } = value);
     }
     const here = senders
       ? senders.length === 0 ||
         senders.some(
-          (sender) => typeof sender !== 'string' || isGuardedSender(sender)
+          (from_) => typeof from_ !== 'string' || isGuardedSender(from_)
         )
       : guarded;
     return Object.fromEntries(

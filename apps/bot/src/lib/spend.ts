@@ -1,14 +1,10 @@
 import { MERCURY_MODEL, PRIMARY_MODEL } from '@repo/ai';
-import {
-  type SpendGate,
-  type SpendRecord,
-  setSpendGate,
-  setSpendSink,
-} from '@repo/ai/spend';
+import type { SpendGate, SpendRecord } from '@repo/ai/spend';
+import { setSpendGate, setSpendSink } from '@repo/ai/spend';
+import type { SpendGroup } from '@repo/db/queries';
 import {
   callStats,
   recordModelSpend,
-  type SpendGroup,
   summarizeModelSpend,
   sumProviderSpendSince,
   sumUserSharedSpendSince,

@@ -38,7 +38,7 @@ function describeContent(content: unknown): string {
       })
       .join(',')}]`;
   }
-  return content == null ? 'null' : typeof content;
+  return content === null || content === undefined ? 'null' : typeof content;
 }
 
 /**
@@ -71,7 +71,6 @@ export function describeMalformedPrompt(error: unknown): string | undefined {
     }
     cursor = record.cause;
   }
-  return;
 }
 const BODY_KEYS = ['responseBody', 'data', 'statusCode'] as const;
 const WRAPPER_KEYS = ['lastError', 'cause'] as const;
@@ -90,7 +89,7 @@ export function deepErrorText(error: unknown, depth = 0): string {
   if (typeof error === 'string') {
     return error;
   }
-  if (error == null || depth > UNWRAP_DEPTH) {
+  if (error === null || error === undefined || depth > UNWRAP_DEPTH) {
     return '';
   }
   const pieces: string[] = [];
@@ -100,12 +99,12 @@ export function deepErrorText(error: unknown, depth = 0): string {
   const record = error as Record<string, unknown>;
   for (const key of BODY_KEYS) {
     const value = record[key];
-    if (value != null) {
+    if (value !== null && value !== undefined) {
       pieces.push(typeof value === 'string' ? value : JSON.stringify(value));
     }
   }
   for (const key of WRAPPER_KEYS) {
-    if (record[key] != null) {
+    if (record[key] !== null && record[key] !== undefined) {
       pieces.push(deepErrorText(record[key], depth + 1));
     }
   }
@@ -123,7 +122,7 @@ export function deepErrorText(error: unknown, depth = 0): string {
  * the status a log needs to say "429, rate limited" is never on the outer error.
  */
 export function errorStatus(error: unknown, depth = 0): number | undefined {
-  if (error == null || depth > UNWRAP_DEPTH) {
+  if (error === null || error === undefined || depth > UNWRAP_DEPTH) {
     return;
   }
   const record = error as Record<string, unknown>;
@@ -144,7 +143,6 @@ export function errorStatus(error: unknown, depth = 0): number | undefined {
       }
     }
   }
-  return;
 }
 
 function toError(error: unknown): Error {

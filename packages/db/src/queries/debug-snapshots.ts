@@ -1,6 +1,7 @@
 import { eq, lt } from 'drizzle-orm';
 import { db } from '../client';
-import { type DebugSnapshot, debugSnapshots } from '../schema';
+import type { DebugSnapshot } from '../schema';
+import { debugSnapshots } from '../schema';
 
 export type { DebugSnapshot } from '../schema';
 

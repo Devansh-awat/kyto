@@ -18,11 +18,8 @@ import {
   executeSendAsUser,
 } from '@/lib/ai/tools/send-as-user';
 import { bot, slack } from '@/lib/chat';
-import {
-  type PendingPost,
-  peekPendingPost,
-  takePendingPost,
-} from '@/lib/confirm-post/pending';
+import type { PendingPost } from '@/lib/confirm-post/pending';
+import { peekPendingPost, takePendingPost } from '@/lib/confirm-post/pending';
 import {
   CONFIRM_CANCEL_ACTION,
   CONFIRM_SEND_ACTION,
@@ -161,7 +158,7 @@ async function answerAsUserRequest(
   decision: 'always' | 'cancel' | 'once'
 ): Promise<void> {
   const id = event.value;
-  const userId = event.user.userId;
+  const { userId } = event.user;
   if (!id) {
     return;
   }

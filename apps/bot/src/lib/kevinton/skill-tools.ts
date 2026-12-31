@@ -3,10 +3,10 @@ import { z } from 'zod';
 import { judge } from '@/lib/judge';
 import logger from '@/lib/logger';
 import { redactSecrets } from '@/lib/redact';
+import type { Skill } from '@/lib/skills';
 import {
   getSkill,
   KEVINTON_SOURCE,
-  type Skill,
   skillOrigin,
   writeSkill,
 } from '@/lib/skills';

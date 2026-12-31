@@ -47,7 +47,8 @@ export function createReasoningTracker() {
      */
     open(providerId: string): { id: string; orphaned?: ClosedReasoning } {
       const orphaned = close(providerId);
-      const id = `reasoning-${counter++}`;
+      const id = `reasoning-${counter}`;
+      counter += 1;
       open.set(providerId, id);
       collected.set(id, '');
       return orphaned ? { id, orphaned } : { id };

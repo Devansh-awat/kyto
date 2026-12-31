@@ -1,4 +1,5 @@
-import { getThreadPromptSize, type MessageRevision } from '@repo/db/queries';
+import type { MessageRevision } from '@repo/db/queries';
+import { getThreadPromptSize } from '@repo/db/queries';
 import { z } from 'zod';
 import { mrkdwnToMarkdown } from '@/harness/markdown';
 import type { ThreadHandle as Thread } from '@/harness/thread';

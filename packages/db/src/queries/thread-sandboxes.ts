@@ -1,6 +1,7 @@
 import { eq, lt } from 'drizzle-orm';
 import { db } from '../client';
-import { type ThreadSandbox, threadSandboxes } from '../schema';
+import type { ThreadSandbox } from '../schema';
+import { threadSandboxes } from '../schema';
 import { threadsInChannel } from './thread-ids';
 
 export type { ThreadSandbox } from '../schema';

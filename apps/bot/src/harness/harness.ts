@@ -106,13 +106,13 @@ function observePosts({
   // The SDK binds `chat.postMessage` & co. to the ORIGINAL apiCall when the
   // client is built, so the override above never sees them: wrap them too.
   // Missing this recorded nothing at all for the "Get info" shortcut.
-  const postMessage = client.chat.postMessage;
+  const { postMessage } = client.chat;
   client.chat.postMessage = async (options) => {
     const result = await postMessage(options);
     report({ method: 'chat.postMessage', options, result });
     return result;
   };
-  const startStream = client.chat.startStream;
+  const { startStream } = client.chat;
   client.chat.startStream = async (options) => {
     const result = await startStream(options);
     report({ method: 'chat.startStream', options, result });
@@ -247,7 +247,7 @@ function collectBlocks(event: RawSlackMessage): unknown[] {
   const blocks: unknown[] = Array.isArray(event.blocks)
     ? [...event.blocks]
     : [];
-  const attachments = (event as { attachments?: unknown }).attachments;
+  const { attachments } = event as { attachments?: unknown };
   if (Array.isArray(attachments)) {
     for (const attachment of attachments) {
       const nested = (attachment as { blocks?: unknown } | null)?.blocks;
@@ -265,7 +265,7 @@ function collectBlocks(event: RawSlackMessage): unknown[] {
 // a "what did it post?" question down a slow Slack-browser detour (#146); the
 // read-only API already returns these fields.
 function extractCardText(event: RawSlackMessage): string | undefined {
-  const attachments = (event as { attachments?: unknown }).attachments;
+  const { attachments } = event as { attachments?: unknown };
   if (!Array.isArray(attachments)) {
     return;
   }
@@ -1048,12 +1048,7 @@ export class SlackHarness {
         .info({ channel })
         .catch(() => undefined);
       const found = info?.channel;
-      if (
-        !found ||
-        found.is_private !== false ||
-        found.is_im ||
-        found.is_mpim
-      ) {
+      if (found?.is_private !== false || found.is_im || found.is_mpim) {
         throw error;
       }
       this.logger.info(
@@ -1693,7 +1688,6 @@ export class SlackHarness {
                 { channel, err: accountError },
                 '[harness] the account could not post there either'
               );
-              return;
             })
           : undefined;
       if (!viaAccount) {
@@ -2052,7 +2046,7 @@ export class SlackHarness {
         // wrong" on a reply that went on fine (#30, #123). Bare only if that is
         // refused too, or it spins until Slack expires it.
         if (streamer.ts) {
-          const ts = streamer.ts;
+          const { ts } = streamer;
           const settled =
             settle.length > 0 && (structuredSupported || closesCards)
               ? await this.webClient
@@ -2236,18 +2230,18 @@ export class SlackHarness {
         const head = rest.slice(0, room);
         const atLine = head.lastIndexOf('\n') + 1;
         const atWord = head.lastIndexOf(' ') + 1;
-        let cut = room;
+        let cutAt = room;
         if (atLine > room / 2) {
-          cut = atLine;
+          cutAt = atLine;
         } else if (atWord > room / 2) {
-          cut = atWord;
+          cutAt = atWord;
         } else if (currentTextChars > 0) {
           // Nothing worth cutting at in what's left: this message just ends.
-          cut = 0;
+          cutAt = 0;
         }
-        if (cut > 0) {
-          await sendReplyText(rest.slice(0, cut));
-          rest = rest.slice(cut);
+        if (cutAt > 0) {
+          await sendReplyText(rest.slice(0, cutAt));
+          rest = rest.slice(cutAt);
         }
         await rotate();
         rest = rest.replace(LEADING_BLANK_LINES, '');

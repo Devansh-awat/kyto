@@ -1,41 +1,32 @@
 import { createOpenAI } from '@ai-sdk/openai';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
-import {
-  generateText,
-  hasToolCall,
-  type ModelMessage,
-  stepCountIs,
-  streamText,
-  type ToolCallRepairFunction,
-  type ToolSet,
-} from 'ai';
+import type { ModelMessage, ToolCallRepairFunction, ToolSet } from 'ai';
+import { generateText, hasToolCall, stepCountIs, streamText } from 'ai';
 import { z } from 'zod';
 import { addCacheControl } from './cache-control';
-import {
-  comparePrefix,
-  type PrefixDivergence,
-  type PrefixUnit,
-  prefixUnits,
-} from './cache-probe';
+import type { PrefixDivergence, PrefixUnit } from './cache-probe';
+import { comparePrefix, prefixUnits } from './cache-probe';
 import { createCallMeter } from './call-stats';
+import type { CompactionEvent } from './context-trim';
 import {
   applyTrim,
   COMPACT_AT,
   COMPACT_HELPED_AT,
   COMPACT_INSTRUCTION,
-  type CompactionEvent,
   compactedMessages,
   estimateMessageTokens,
   LONG_CONTEXT_PRICE_STEP,
   planTrim,
   TRIM_TARGET,
 } from './context-trim';
-import { fetchWithGatewayRetry, type GatewayRetryInfo } from './gateway-retry';
+import type { GatewayRetryInfo } from './gateway-retry';
+import { fetchWithGatewayRetry } from './gateway-retry';
 import {
   acceptNullOptionals,
   isOpenAiModel,
   nullableToolSchemas,
 } from './nullable-optionals';
+import type { ModelAttempt } from './providers/attempts';
 import {
   GEMINI_PROVIDER,
   GLM_FLASH_MODEL,
@@ -43,7 +34,6 @@ import {
   HIGH_EFFORT_MAX_OUTPUT_TOKENS,
   MAX_OUTPUT_TOKENS,
   MERCURY_MODEL,
-  type ModelAttempt,
   modelSupportsVision,
   PRIMARY_MODEL,
   VERCEL_MAX_OUTPUT_TOKENS,
@@ -55,7 +45,8 @@ import {
   BYOK_HIGH_EFFORT_OUTPUT_TOKENS,
 } from './providers/byok';
 import { CHATGPT_PROVIDER } from './providers/chatgpt';
-import { replayableContext, type SentContext } from './sent-context';
+import type { SentContext } from './sent-context';
+import { replayableContext } from './sent-context';
 import { openSpendGate, reportSpend } from './spend';
 import { stabilizeToolOrder } from './tool-order';
 import { stepsCostUsd } from './usage-cost';
@@ -623,7 +614,6 @@ export function streamAttempt({
       summaryMeter.onError(error);
       summaryMeter.close(abortSignal?.aborted ? 'aborted' : 'error');
       billSummary([]);
-      return;
     }
   };
   let defaultOutputTokens =
@@ -709,12 +699,12 @@ export function streamAttempt({
             stepNumber,
             steps,
           }) => {
-            const result: {
+            const step: {
               activeTools?: never[];
               messages?: ModelMessage[];
             } = {};
             if (activeTools) {
-              result.activeTools = activeTools() as never[] | undefined;
+              step.activeTools = activeTools() as never[] | undefined;
             }
             // Same filter as the initial images: prepareStep's messages are not
             // re-validated by the SDK, so a bad part here dies later and less
@@ -836,7 +826,7 @@ export function streamAttempt({
             // rewrote the start of the prompt and lost the cache on every view
             // past the eighth (#328).
             if (stepMessages !== messages) {
-              result.messages = stepMessages;
+              step.messages = stepMessages;
             }
             if (onSentContext) {
               const sentRequest = compacted
@@ -862,7 +852,7 @@ export function streamAttempt({
               });
             }
             sentLength = stepMessages.length;
-            return result;
+            return step;
           },
         }
       : {}),
@@ -1545,7 +1535,6 @@ async function readRequestBody(
       .text()
       .catch(() => undefined);
   }
-  return;
 }
 
 // Re-attach captured Gemini thought signatures to the assistant tool calls in a
@@ -1647,7 +1636,7 @@ function recordSignatureLine(
   } catch {
     return;
   }
-  const choices = (chunk as { choices?: unknown }).choices;
+  const { choices } = chunk as { choices?: unknown };
   if (!Array.isArray(choices)) {
     return;
   }
@@ -1658,7 +1647,7 @@ function recordSignatureLine(
       continue;
     }
     for (const call of toolCalls) {
-      const id = (call as { id?: unknown }).id;
+      const { id } = call as { id?: unknown };
       const signature = (
         call as {
           extra_content?: { google?: { thought_signature?: unknown } };
@@ -1741,5 +1730,4 @@ async function readResolvedModel(
   } finally {
     await reader.cancel().catch(() => undefined);
   }
-  return;
 }

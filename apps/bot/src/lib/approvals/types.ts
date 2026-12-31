@@ -14,11 +14,7 @@ import { z } from 'zod';
  * post as a bot.
  */
 export type ApprovalKind =
-  | 'post'
-  | 'broadcast'
-  | 'github'
-  | 'host'
-  | 'reminderPost';
+  'post' | 'broadcast' | 'github' | 'host' | 'reminderPost';
 
 const APPROVAL_KINDS: readonly ApprovalKind[] = [
   'post',

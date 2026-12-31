@@ -188,7 +188,6 @@ async function runCheck({
     // logged: `@/lib/logger` pulls in the validated env, and keeping this module
     // env-free is what lets its tests run the REAL checkers anywhere. If the
     // sandbox is actually dead, the next real tool call says so loudly.
-    return;
   }
 }
 

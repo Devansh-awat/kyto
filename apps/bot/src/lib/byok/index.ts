@@ -1,13 +1,9 @@
-import {
-  type ByokProviderId,
-  byokAttempt,
-  isByokProviderId,
-  type ModelAttempt,
-} from '@repo/ai';
+import type { ByokProviderId, ModelAttempt } from '@repo/ai';
+import { byokAttempt, isByokProviderId } from '@repo/ai';
+import type { ModelMode } from '@repo/db/queries';
 import {
   getUserCustomization,
   listUserModelCredentialSecrets,
-  type ModelMode,
   setCredentialValidation,
 } from '@repo/db/queries';
 import { byokConfigured, decryptSecret } from '@/lib/byok/crypto';

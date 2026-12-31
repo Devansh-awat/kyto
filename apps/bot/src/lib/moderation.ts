@@ -3,11 +3,8 @@ import { env } from '@/env';
 import type { ThreadHandle as Thread } from '@/harness/thread';
 import { bot } from '@/lib/chat';
 import logger from '@/lib/logger';
-import {
-  flaggedItems,
-  type ModerationItem,
-  responseSchema,
-} from '@/lib/moderation-flags';
+import type { ModerationItem } from '@/lib/moderation-flags';
+import { flaggedItems, responseSchema } from '@/lib/moderation-flags';
 import { toLogError } from '@/lib/utils/error';
 
 // Hack Club's proxy of OpenAI's moderation API: free, not logged, 5000 calls per

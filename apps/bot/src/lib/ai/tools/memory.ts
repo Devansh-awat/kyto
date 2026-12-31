@@ -1,5 +1,6 @@
 import nodePath from 'node:path/posix';
 import type { SandboxContext } from '@repo/ai';
+import type { Memory } from '@repo/db/queries';
 import {
   createMemory,
   deleteMemory,
@@ -9,7 +10,6 @@ import {
   getMemoryFiles,
   listMemoriesByAuthor,
   listMemoryCurations,
-  type Memory,
   setMemoryFiles,
   updateMemory,
 } from '@repo/db/queries';
@@ -317,7 +317,7 @@ export function editMemoryTool(actor: MemoryActor) {
         // the paragraph it meant to change wiped the rest of the note while
         // the tool said updated:true (#314, twice). Now only the matched
         // passage can change.
-        let body = row.body;
+        let { body } = row;
         if (oldString === '') {
           if (newString !== '') {
             body = row.body.endsWith('\n')

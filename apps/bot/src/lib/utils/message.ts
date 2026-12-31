@@ -3,7 +3,7 @@ import type { Message } from '@/harness/types';
 const leadingMentions = /^\s*(?:<@[A-Z0-9][A-Z0-9._-]*(?:\|[^>]+)?>\s*)+/;
 
 export function rawSlackText(message: Message): string | undefined {
-  const raw = message.raw;
+  const { raw } = message;
   if (
     !raw ||
     typeof raw !== 'object' ||

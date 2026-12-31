@@ -1,4 +1,5 @@
-import { asSchema, type JSONSchema7, jsonSchema, type ToolSet } from 'ai';
+import type { JSONSchema7, ToolSet } from 'ai';
+import { asSchema, jsonSchema } from 'ai';
 
 type JSONSchema7Definition = JSONSchema7 | boolean;
 
@@ -106,7 +107,7 @@ export function dropNullOptionals(
   schema: JSONSchema7
 ): unknown {
   if (Array.isArray(value)) {
-    const items = schema.items;
+    const { items } = schema;
     return isSchema(items)
       ? value.map((item) => dropNullOptionals(item, items))
       : value;

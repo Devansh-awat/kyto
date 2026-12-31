@@ -1,5 +1,5 @@
+import type { ApprovalRequest } from '@repo/db/queries';
 import {
-  type ApprovalRequest,
   createApprovalRequest,
   getApprovalRequest,
   setApprovalMessage,
@@ -190,7 +190,7 @@ export async function requestApproval({
     threadId,
   });
   try {
-    const channel = slack.decodeThreadId(threadId).channel;
+    const { channel } = slack.decodeThreadId(threadId);
     // The card goes where the OWNER can click it. Asked in someone else's DM
     // or a private channel the owner isn't in, a card posted there was never
     // seen (#38 and #40 sat pending for days): it goes to the owner's DM

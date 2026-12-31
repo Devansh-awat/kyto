@@ -117,7 +117,6 @@ async function githubFetch({
       { err: errorMessage(error), path },
       '[github] contribution lookup failed'
     );
-    return;
   }
 }
 

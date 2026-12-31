@@ -11,19 +11,19 @@ import { handleHostedCode } from '@/lib/hosting/bundle';
 import logger from '@/lib/logger';
 import { handleReminderWebhook } from '@/lib/reminders/events';
 import { recordSiteHit, recordSiteView } from '@/lib/sites/analytics';
+import type { SlackViewSocketData } from '@/lib/slack-browser/live-view';
 import {
   handleSlackViewRequest,
   isSlackViewSocket,
-  type SlackViewSocketData,
   slackViewSocketHandlers,
 } from '@/lib/slack-browser/live-view';
 import { handleSlackOauth } from '@/lib/slack-oauth';
 import { handleSlackProxy } from '@/lib/slack-proxy';
+import type { WhiteboardSocketData } from '@/lib/whiteboard';
 import {
   isWhiteboardSocket,
   upgradeWhiteboardSocket,
   WHITEBOARD_SOCKET_PREFIX,
-  type WhiteboardSocketData,
   whiteboardSocketHandlers,
 } from '@/lib/whiteboard';
 import {

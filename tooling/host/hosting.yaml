@@ -107,8 +107,8 @@ spec:
       containers:
         - name: webhook
           image: oven/bun:1-alpine
-          command: [bun, /app/server.ts]
-          ports: [{ containerPort: 8443 }]
+          command: [ bun, /app/server.ts ]
+          ports: [ { containerPort: 8443 } ]
           readinessProbe:
             httpGet: { path: /, port: 8443, scheme: HTTPS }
           resources:
@@ -116,7 +116,7 @@ spec:
             limits: { memory: 128Mi }
           securityContext:
             allowPrivilegeEscalation: false
-            capabilities: { drop: [ALL] }
+            capabilities: { drop: [ ALL ] }
             readOnlyRootFilesystem: true
             runAsNonRoot: true
             runAsUser: 1000
@@ -136,7 +136,7 @@ metadata:
   namespace: kyto-hosting
 spec:
   selector: { app: gvisor-webhook }
-  ports: [{ port: 443, targetPort: 8443 }]
+  ports: [ { port: 443, targetPort: 8443 } ]
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: MutatingWebhookConfiguration
@@ -146,7 +146,7 @@ metadata:
     cert-manager.io/inject-ca-from: kyto-hosting/gvisor-webhook
 webhooks:
   - name: gvisor.kyto-hosting.svc
-    admissionReviewVersions: [v1]
+    admissionReviewVersions: [ v1 ]
     clientConfig:
       service: { name: gvisor-webhook, namespace: kyto-hosting }
     failurePolicy: Fail
@@ -154,9 +154,9 @@ webhooks:
       matchLabels:
         kubernetes.io/metadata.name: gmail-kyto-hosts-stuff-e71b8b
     rules:
-      - apiGroups: ['']
-        apiVersions: [v1]
-        operations: [CREATE]
-        resources: [pods, persistentvolumeclaims]
+      - apiGroups: [ "" ]
+        apiVersions: [ v1 ]
+        operations: [ CREATE ]
+        resources: [ pods, persistentvolumeclaims ]
     sideEffects: None
     timeoutSeconds: 5

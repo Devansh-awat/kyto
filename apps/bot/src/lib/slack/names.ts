@@ -147,6 +147,6 @@ export async function resolveWorkspaceName(): Promise<string | undefined> {
     }
     return name;
   } catch {
-    return;
+    // The name is a nicety; go without it.
   }
 }

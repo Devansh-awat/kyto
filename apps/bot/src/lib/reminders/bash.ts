@@ -78,7 +78,7 @@ export async function runReminderCommand({
     const result = await runOnce(command, env.E2B_API_KEY);
     return { ...result, ms: Date.now() - started };
   }
-  const threadId = reminder.threadId;
+  const { threadId } = reminder;
   return await withThreadSandbox(threadId, async () => {
     const started = Date.now();
     // A GitHub write from a reminder is guarded as the person who CREATED it —

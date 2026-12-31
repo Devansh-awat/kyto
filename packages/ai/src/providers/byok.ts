@@ -1,4 +1,5 @@
-import { GEMINI_PROVIDER, type ModelAttempt } from './attempts';
+import type { ModelAttempt } from './attempts';
+import { GEMINI_PROVIDER } from './attempts';
 
 /**
  * BYOK: a user's OWN model key, used for their own turns.

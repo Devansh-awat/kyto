@@ -49,11 +49,11 @@ import type { ModalSubmitEvent, ModalSubmitResult } from '@/harness/types';
 import { mrkdwn, plainText } from '@/harness/views';
 import { forgetMcpFailure, normalizeMcpAuthorization } from '@/lib/ai/mcp';
 import { startMcpOauth } from '@/lib/ai/mcp-oauth';
+import type { McpServerRules } from '@/lib/ai/mcp-permissions';
 import {
   DEFAULT_MCP_RULES,
   MCP_CATEGORIES,
   MCP_RULES,
-  type McpServerRules,
   parseToolOverrides,
 } from '@/lib/ai/mcp-permissions';
 import { validateCredential } from '@/lib/byok';
@@ -248,7 +248,7 @@ bot.onAction('home_clear_prompt', async (event) => {
 // App Home has nowhere to put an ephemeral, so the receipt is DM'd instead.
 const eraseHandler =
   (includeSettings: boolean) => async (event: { user: { userId: string } }) => {
-    const userId = event.user.userId;
+    const { userId } = event.user;
     try {
       const result = await eraseUserData({ includeSettings, userId });
       await publishHome({ userId });
@@ -494,7 +494,6 @@ bot.onModalSubmit(
       '[mcp] shares updated'
     );
     await publishHome({ userId: event.user.userId }).catch(() => undefined);
-    return;
   }
 );
 
@@ -599,7 +598,6 @@ bot.onModalSubmit(
         { ...toLogError(error), name, userId: event.user.userId },
         'Failed to create channel group'
       );
-      return;
     });
     if (!created) {
       return {
@@ -613,7 +611,6 @@ bot.onModalSubmit(
       groupId: created.id,
     }).catch(() => undefined);
     await publishHome({ userId: event.user.userId }).catch(() => undefined);
-    return;
   }
 );
 
@@ -680,7 +677,6 @@ bot.onModalSubmit(
       '[channel-groups] updated'
     );
     await publishHome({ userId: event.user.userId }).catch(() => undefined);
-    return;
   }
 );
 
@@ -701,7 +697,7 @@ async function forgetSavedMcpFailure(input: {
 // server's own owner: it carries an encrypted state bound to them.
 bot.onAction('home_oauth_mcp', async (event) => {
   const name = event.value;
-  const userId = event.user.userId;
+  const { userId } = event.user;
   if (!(name && event.triggerId)) {
     return;
   }
@@ -749,7 +745,7 @@ bot.onAction('home_oauth_mcp', async (event) => {
 
 bot.onAction('home_oauth_signout_mcp', async (event) => {
   const name = event.value;
-  const userId = event.user.userId;
+  const { userId } = event.user;
   if (!name) {
     return;
   }
@@ -799,7 +795,7 @@ function parseJson(text: string | undefined): unknown {
   try {
     return JSON.parse(text);
   } catch {
-    return;
+    // Not JSON: treated as absent.
   }
 }
 
@@ -880,7 +876,6 @@ bot.onModalSubmit(
     // described credentials that no longer exist.
     await forgetSavedMcpFailure({ name, userId: event.user.userId });
     await publishHome({ userId: event.user.userId }).catch(() => undefined);
-    return;
   }
 );
 
@@ -933,7 +928,6 @@ bot.onModalSubmit(
     }
     await forgetSavedMcpFailure({ name, userId: event.user.userId });
     await publishHome({ userId: event.user.userId }).catch(() => undefined);
-    return;
   }
 );
 
@@ -1164,7 +1158,6 @@ bot.onModalSubmit(
       };
     }
     await publishHome({ userId: event.user.userId }).catch(() => undefined);
-    return;
   }
 );
 
@@ -1228,7 +1221,6 @@ bot.onModalSubmit(
       };
     }
     await publishHome({ userId: event.user.userId }).catch(() => undefined);
-    return;
   }
 );
 
@@ -1277,7 +1269,6 @@ bot.onModalSubmit(
       }
     );
     await publishHome({ userId: event.user.userId }).catch(() => undefined);
-    return;
   }
 );
 
@@ -1297,7 +1288,7 @@ bot.onAction('home_unlink_chatgpt', async (event) => {
 // a DM rather than shown in the App Home view, so the URL is never re-rendered
 // into a view someone else could be shown by a stale publish.
 bot.onAction('home_connect_slack', async (event) => {
-  const userId = event.user.userId;
+  const { userId } = event.user;
   const url = slackAuthorizeUrl(userId);
   if (!url) {
     return;
@@ -1441,6 +1432,5 @@ bot.onModalSubmit(
       };
     }
     await publishHome({ userId: event.user.userId }).catch(() => undefined);
-    return;
   }
 );

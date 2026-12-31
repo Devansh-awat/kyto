@@ -152,7 +152,7 @@ export function isPromptConstructionError(error: unknown): boolean {
     ) {
       return true;
     }
-    cause = record.cause;
+    ({ cause } = record);
   }
   return false;
 }

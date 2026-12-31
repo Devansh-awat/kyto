@@ -1,6 +1,7 @@
 import { and, eq, gte, lt, sql } from 'drizzle-orm';
 import { db } from '../client';
-import { type SiteView, siteHits, siteViews } from '../schema';
+import type { SiteView } from '../schema';
+import { siteHits, siteViews } from '../schema';
 
 export type { SiteView } from '../schema';
 

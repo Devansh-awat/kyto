@@ -1,6 +1,7 @@
 import { eq, inArray } from 'drizzle-orm';
 import { db } from '../client';
-import { type MemoryFiles, memoryFiles } from '../schema';
+import type { MemoryFiles } from '../schema';
+import { memoryFiles } from '../schema';
 
 export type { MemoryFiles } from '../schema';
 

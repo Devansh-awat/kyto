@@ -66,7 +66,7 @@ async function readOne({
   const info = filesInfoSchema.parse(
     await slack.webClient.apiCall('files.info', { file: canvasId })
   );
-  const file = info.file;
+  const { file } = info;
   if (!(info.ok && file?.url_private_download)) {
     return `<linked_canvas id="${canvasId}">kyto could not open this canvas.</linked_canvas>`;
   }

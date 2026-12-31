@@ -494,7 +494,7 @@ async function pollChannelTags(): Promise<number> {
   let left = 0;
   const seen = new Set<string>();
   let cursor: string | undefined;
-  for (let page = 0; page < MAX_LIST_PAGES; page++) {
+  for (let page = 0; page < MAX_LIST_PAGES; page += 1) {
     const reply = await slack.webClient.users.conversations({
       cursor,
       exclude_archived: true,
@@ -507,7 +507,7 @@ async function pollChannelTags(): Promise<number> {
       rememberChannelTags(tags);
       if (memberRefusalFor(tags)) {
         await leaveTaggedChannel(tags.channelId);
-        left++;
+        left += 1;
       }
     }
     cursor = reply.response_metadata?.next_cursor || undefined;
@@ -526,7 +526,7 @@ async function pollChannelTags(): Promise<number> {
       continue;
     }
     if (await enforceMembership(id)) {
-      left++;
+      left += 1;
     }
   }
   return left;

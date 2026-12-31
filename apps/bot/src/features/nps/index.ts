@@ -38,7 +38,7 @@ bot.onAction(NPS_SCORE_ACTIONS, async (event) => {
   if (!survey) {
     return;
   }
-  const userId = event.user.userId;
+  const { userId } = event.user;
 
   if (isNpsClosed(survey)) {
     await event.thread
@@ -128,7 +128,7 @@ bot.onModalSubmit(NPS_COMMENT_CALLBACK, async (event) => {
       errors: { [NPS_COMMENT_BLOCK]: 'This survey has closed.' },
     };
   }
-  const userId = event.user.userId;
+  const { userId } = event.user;
   try {
     await recordNpsComment({ comment, surveyId, userId });
   } catch (error) {

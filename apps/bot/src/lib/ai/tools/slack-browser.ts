@@ -3,10 +3,8 @@ import { z } from 'zod';
 import type { ThreadHandle } from '@/harness/thread';
 import { postLiveView } from '@/lib/browser/live-view-post';
 import logger from '@/lib/logger';
-import {
-  type SlackBrowserSession,
-  startSlackBrowser,
-} from '@/lib/slack-browser';
+import type { SlackBrowserSession } from '@/lib/slack-browser';
+import { startSlackBrowser } from '@/lib/slack-browser';
 import {
   clientUrl,
   conversationUrl,

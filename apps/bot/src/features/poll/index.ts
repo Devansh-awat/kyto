@@ -32,7 +32,7 @@ bot.onAction(POLL_VOTE_ACTIONS, async (event) => {
     return;
   }
 
-  const userId = event.user.userId;
+  const { userId } = event.user;
   // Clicking the current choice clears it (toggle); otherwise switch the vote.
   if (state.votes[userId] === optionIndex) {
     delete state.votes[userId];

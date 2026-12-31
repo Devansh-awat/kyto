@@ -1,13 +1,11 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
+import type { Reminder, ReminderKind, ReminderTrigger } from '@repo/db/queries';
 import {
   claimEventFire,
   claimEventMark,
   getMessageOrigin,
   getReminder,
   listActiveEventReminders,
-  type Reminder,
-  type ReminderKind,
-  type ReminderTrigger,
 } from '@repo/db/queries';
 import { z } from 'zod';
 import { env } from '@/env';
@@ -258,7 +256,7 @@ export async function onSlackMessage(rawEvent: unknown): Promise<void> {
   }
   const author = user ?? botId ?? 'unknown';
   const matching = cache.filter((reminder) => {
-    const trigger = reminder.trigger;
+    const { trigger } = reminder;
     return (
       trigger?.source === 'slack_message' &&
       watchesChannel({ channel, trigger }) &&
@@ -406,7 +404,7 @@ async function onThreadReply({
   threadTs: string;
 }): Promise<void> {
   const matching = cache.filter((reminder) => {
-    const trigger = reminder.trigger;
+    const { trigger } = reminder;
     return (
       trigger?.source === 'slack_replies' &&
       watchesChannel({ channel, trigger }) &&
@@ -519,7 +517,7 @@ export async function onSlackReaction(rawEvent: unknown): Promise<void> {
     return;
   }
   const matching = cache.filter((reminder) => {
-    const trigger = reminder.trigger;
+    const { trigger } = reminder;
     return (
       trigger?.source === 'slack_reaction' &&
       watchesChannel({ channel, trigger }) &&
@@ -549,7 +547,7 @@ export async function onSlackReaction(rawEvent: unknown): Promise<void> {
   const message = fetched?.success ? fetched.data.message : undefined;
   const link = await permalink(channel, ts);
   for (const reminder of matching) {
-    const trigger = reminder.trigger;
+    const { trigger } = reminder;
     if (trigger?.source !== 'slack_reaction') {
       continue;
     }

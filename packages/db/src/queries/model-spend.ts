@@ -1,7 +1,8 @@
 import { and, eq, gte, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from '../client';
-import { type ModelSpend, modelSpend } from '../schema';
+import type { ModelSpend } from '../schema';
+import { modelSpend } from '../schema';
 
 export type { ModelSpend } from '../schema';
 

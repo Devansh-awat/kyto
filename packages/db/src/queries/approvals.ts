@@ -1,6 +1,7 @@
 import { and, desc, eq } from 'drizzle-orm';
 import { db } from '../client';
-import { type ApprovalRequest, approvalRequests } from '../schema';
+import type { ApprovalRequest } from '../schema';
+import { approvalRequests } from '../schema';
 
 export type { ApprovalRequest } from '../schema';
 

@@ -1,8 +1,9 @@
 {
   "name": "kyto-slack",
-  "license": "SEE LICENSE IN LICENSE",
-  "description": "A helpful AI Slack Bot built with AI SDK.",
   "private": true,
+  "description": "A helpful AI Slack Bot built with AI SDK.",
+  "license": "SEE LICENSE IN LICENSE",
+  "type": "module",
   "workspaces": {
     "packages": [
       "apps/*",
@@ -24,7 +25,7 @@
       "@t3-oss/env-core": "^0.13.11",
       "@types/bun": "^1.5.0",
       "@types/node": "^26.6.12",
-      "ai": "^7.1.21",
+      "ai": "^7.1.23",
       "cspell": "^10.7.0",
       "dotenv": "^18.0.10",
       "lefthook": "^2.3.3",
@@ -35,39 +36,46 @@
       "@ai-sdk/openai-compatible": "^3.0.112"
     }
   },
-  "type": "module",
   "scripts": {
-    "clean": "git clean -xdf node_modules",
-    "clean:workspaces": "turbo run clean",
-    "dev": "turbo run dev",
     "build": "turbo run build",
-    "typecheck": "turbo run typecheck",
-    "dev:bot": "turbo run dev --filter=bot",
-    "start": "bun run start:bot",
-    "start:bot": "bun --filter=bot run start",
-    "update-pkgs": "taze -w -r",
-    "update:major": "taze -w -r major",
-    "db:push": "turbo run db:push --filter=@repo/db",
-    "db:studio": "turbo run db:studio --filter=@repo/db",
-    "db:generate": "turbo run db:generate --filter=@repo/db",
-    "docs:preview": "fumadocs-preview",
     "build:template": "bun --filter=@repo/sandbox run build:template",
     "check": "ultracite check .",
     "check:knip": "DATABASE_URL=postgres://user:password@localhost:5432/kyto knip",
     "check:spelling": "cspell -c .cspell.jsonc --no-progress --no-summary --no-must-find-files --unique --cache .",
     "check:unsafe": "ultracite fix --unsafe .",
     "check:write": "ultracite fix .",
+    "clean": "git clean -xdf node_modules",
+    "clean:workspaces": "turbo run clean",
+    "db:generate": "turbo run db:generate --filter=@repo/db",
+    "db:push": "turbo run db:push --filter=@repo/db",
+    "db:studio": "turbo run db:studio --filter=@repo/db",
+    "dev": "turbo run dev",
+    "dev:bot": "turbo run dev --filter=bot",
+    "docs:preview": "fumadocs-preview",
     "fix": "ultracite fix .",
-    "prepare": "lefthook install || true"
+    "prepare": "lefthook install || true",
+    "start": "bun run start:bot",
+    "start:bot": "bun --filter=bot run start",
+    "typecheck": "turbo run typecheck",
+    "update:major": "taze -w -r major",
+    "update-pkgs": "taze -w -r"
+  },
+  "overrides": {
+    "esbuild": "^0.28.2",
+    "glob": "^15.0.20",
+    "katex": "^0.19.4",
+    "lodash-es": "^4.18.1",
+    "minimatch": "^11.0.28",
+    "nanoid": "^5.1.16"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.4.15",
+    "@biomejs/biome": "2.6.12",
     "@commitlint/cli": "catalog:",
     "@commitlint/config-conventional": "catalog:",
     "@commitlint/types": "catalog:",
     "@repo/cspell-config": "workspace:*",
     "@repo/tsconfig": "workspace:*",
-    "@turbo/gen": "^2.11.17",
+    "@turbo/gen": "^2.11.18",
     "@types/bun": "catalog:",
     "@types/node": "catalog:",
     "cspell": "catalog:",
@@ -75,17 +83,9 @@
     "knip": "^6.59.0",
     "lefthook": "catalog:",
     "taze": "^21.4.0",
-    "turbo": "^2.11.17",
+    "turbo": "^2.11.18",
     "typescript": "^7.1.2",
-    "ultracite": "7.7.0"
-  },
-  "overrides": {
-    "esbuild": "^0.28.2",
-    "glob": "^14.0.9",
-    "katex": "^0.19.4",
-    "lodash-es": "^4.18.1",
-    "minimatch": "^11.0.28",
-    "nanoid": "^5.1.16"
+    "ultracite": "8.4.2"
   },
   "packageManager": "bun@1.5.0"
 }

@@ -1,8 +1,10 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { type ModelMessage, tool } from 'ai';
+import type { ModelMessage } from 'ai';
+import { tool } from 'ai';
 import { z } from 'zod';
 import { streamAttempt } from './agent';
-import { COMPACT_INSTRUCTION, type CompactionEvent } from './context-trim';
+import type { CompactionEvent } from './context-trim';
+import { COMPACT_INSTRUCTION } from './context-trim';
 import { PRIMARY_MODEL } from './providers/attempts';
 import type { SentContext } from './sent-context';
 

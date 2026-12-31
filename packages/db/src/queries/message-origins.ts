@@ -1,6 +1,7 @@
 import { and, eq, lt } from 'drizzle-orm';
 import { db } from '../client';
-import { type MessageOrigin, messageOrigins } from '../schema';
+import type { MessageOrigin } from '../schema';
+import { messageOrigins } from '../schema';
 
 export type { MessageOrigin } from '../schema';
 

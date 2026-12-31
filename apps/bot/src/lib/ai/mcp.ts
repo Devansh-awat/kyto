@@ -1,14 +1,14 @@
 import type { UserMcpServer } from '@repo/db/queries';
 import type { Logger } from '@repo/logging/logger';
-import { jsonSchema, type Tool, tool } from 'ai';
+import type { Tool } from 'ai';
+import { jsonSchema, tool } from 'ai';
 import { z } from 'zod';
 import type { McpServerForTurn } from '@/lib/ai/mcp-scope';
 import { redactEmailResult, redactionNote } from '@/lib/email/redact';
 import { assertPublicHost } from '@/lib/public-url';
+import type { McpCategory, McpRule } from './mcp-permissions';
 import {
   classifyMcpTool,
-  type McpCategory,
-  type McpRule,
   parseMcpRules,
   resolveMcpRule,
 } from './mcp-permissions';
@@ -162,7 +162,7 @@ class McpConnection {
   private readonly server: UserMcpServer;
   private sessionId: string | undefined;
   private initialized: Promise<void> | undefined;
-  private nextId = 1;
+  private nextId = 0;
   private transport: 'http' | 'sse' = 'http';
   private sseEndpoint: string | undefined;
   private sseController: AbortController | undefined;
@@ -216,7 +216,10 @@ class McpConnection {
       timeoutMs?: number;
     } = {}
   ): Promise<unknown> {
-    const id = notification ? undefined : this.nextId++;
+    if (!notification) {
+      this.nextId += 1;
+    }
+    const id = notification ? undefined : this.nextId;
     // Re-checked at CONNECT time, not only when the entry was saved: a hostname
     // that resolved to a public address yesterday can resolve to 127.0.0.1
     // today, and this fetch runs from inside kyto's own network with the
@@ -281,9 +284,10 @@ class McpConnection {
     } else {
       try {
         payload = await response.json();
-      } catch {
+      } catch (error) {
         throw new LegacySseFallbackError(
-          `MCP server's reply to ${method} was not valid JSON.`
+          `MCP server's reply to ${method} was not valid JSON.`,
+          { cause: error }
         );
       }
     }
@@ -394,7 +398,7 @@ class McpConnection {
       );
     }
     const contentType = response.headers.get('content-type') ?? '';
-    const body = response.body;
+    const { body } = response;
     if (!(contentType.includes('text/event-stream') && body)) {
       await body?.cancel().catch(() => undefined);
       throw new Error('MCP server did not open an event stream.');
@@ -533,7 +537,10 @@ class McpConnection {
     if (!endpoint) {
       throw new Error('MCP SSE session has no message endpoint.');
     }
-    const id = notification ? undefined : this.nextId++;
+    if (!notification) {
+      this.nextId += 1;
+    }
+    const id = notification ? undefined : this.nextId;
     await assertPublicHost(endpoint);
     // Register the reply slot BEFORE the POST. A legacy server acks with 202 and
     // pushes the reply as a `message` event on the GET stream, and that event can
@@ -751,7 +758,7 @@ async function* sseEvents(
   const decoder = new TextDecoder();
   let buffer = '';
   try {
-    for (;;) {
+    while (true) {
       const { done, value } = await reader.read();
       if (done) {
         return;
@@ -780,7 +787,7 @@ async function readSseResponse(
   response: Response,
   id: number
 ): Promise<unknown> {
-  const body = response.body;
+  const { body } = response;
   if (!body) {
     throw new Error('MCP SSE response had no body.');
   }
@@ -998,7 +1005,7 @@ export async function buildMcpTools({
                 args: fields
                   ? Object.fromEntries(
                       Object.entries(fields).filter(
-                        ([key, value]) => value !== '' || required.has(key)
+                        ([field, value]) => value !== '' || required.has(field)
                       )
                     )
                   : args,

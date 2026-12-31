@@ -1,7 +1,7 @@
+import type { Reminder } from '@repo/db/queries';
 import {
   hasReminderPostGrant,
   latestReminderPostRequest,
-  type Reminder,
 } from '@repo/db/queries';
 import { env } from '@/env';
 import { requestApproval } from '@/lib/approvals/request';
