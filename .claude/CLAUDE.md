@@ -181,6 +181,7 @@ In `apps/bot/src/lib/ai/tools/`, registered in `lib/ai/toolset.ts`; `TOOLS.md` i
 ## Response style and the plan UI
 
 - Write like a human in Slack (`prompts/personality.ts`); kyto MAY narrate in-between updates.
+- **Sass is graded** (owner's call 2027-01-02, same for everyone): barely any in normal talk, properly sassy at someone trying to play kyto (edited question, false claim, fake owner), full menace only at another bot that did WORSE, none for someone upset or an honest mix-up. The model copies example jokes word for word despite being told not to, so an example's joke must only fit its own odd situation; re-test on the real model after editing one.
 - The agent loop's tested modules, the plan UI, message layout, reply footer: `rules/streaming.md`.
 
 ## Models / fallback — full detail in [`MODELS.md`](./MODELS.md)
